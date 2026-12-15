@@ -1,0 +1,322 @@
+#include "boss_swamp.h"
+#include "boss_swamp_internal.h"
+
+#include <math.h>
+
+#include "audio.h"
+#include "boss_death.h"
+#include "camera.h"
+#include "swamp_stage.h"
+
+namespace swamp::boss {
+
+Encounter bog;
+
+namespace {
+
+constexpr int FINAL_CHECKPOINT = 4;
+constexpr float RUN_IN_X = 10460.0f;
+constexpr float EXIT_X = 10565.0f;
+constexpr float WARNING_X = 11040.0f;
+constexpr int DIALOG_DELAY = 90;
+constexpr int BAR_FILL_TICKS = 154; // One pip per 0.04 s.
+constexpr int FIGHT_MUSIC_LEAD = 66; // startFightTimer: 1.1 s after the bar fills.
+constexpr float HURT_RADIUS = 25.352118f * 0.71f;
+constexpr float HURT_SEGMENT = (67.60565f * 0.5f - 25.352118f) * 0.71f;
+constexpr float HURT_Y = -17.0f;
+constexpr float SHELL_HALF_WIDTH = 2.75f;
+constexpr float SHELL_HALF_HEIGHT = 21.0f;
+uint32_t rng;
+
+void enter(Phase phase)
+{
+	bog.phase = phase;
+	bog.ticks = 0;
+}
+
+void appear(float dt)
+{
+	if (bog.x >= SPAWN_X - 100.0f)
+	{
+		bog.vx = -150.0f;
+		move(dt);
+	}
+	else
+	{
+		bog.vx = 0.0f;
+		animPlay(bog.body, SB_IDLE);
+	}
+	advance(bog.body);
+	if (bog.ticks >= DIALOG_DELAY)
+	{
+		enter(Phase::Dialogue);
+		dialogStart(swampBossDialog, sizeof(swampBossDialog) / sizeof(swampBossDialog[0]));
+	}
+}
+
+void updateIntro()
+{
+	if (bog.body.id == SB_INTRO)
+	{
+		advance(bog.body);
+		if (!bog.introCry && bog.body.frame == 2)
+		{
+			bog.introCry = true;
+			audioPlaySfx(SFX_SWAMP_CRY);
+		}
+		if (bog.body.frame >= 12)
+			animPlay(bog.body, SB_IDLE);
+	}
+	else
+		advance(bog.body);
+
+	const int shown = bog.ticks < BAR_FILL_TICKS ? bog.ticks * MAX_HP / BAR_FILL_TICKS : MAX_HP;
+	if (shown > bog.bar)
+		audioPlaySfx(SFX_BAR_TICK);
+	bog.bar = shown;
+	if (bog.ticks == BAR_FILL_TICKS)
+		audioSetBgm(7); // BossBattleSong, shared by the Mavericks.
+	if (bog.ticks >= BAR_FILL_TICKS + FIGHT_MUSIC_LEAD)
+		enter(Phase::Fight);
+}
+
+void updateDeath()
+{
+	if (bossDeathActive())
+		return;
+	advance(bog.body);
+	if (bog.body.frame >= 2)
+	{
+		clearShots(true);
+		bog.flashActive = false;
+		bog.action = Action::Idle;
+		bossDeathStart(bog.x, bog.y - 24.0f);
+	}
+}
+
+float capsuleReach(float top, float bottom)
+{
+	const float cy = bog.y + HURT_Y;
+	const float dy = fmaxf(fmaxf(top - cy, cy - bottom), 0.0f);
+	return dy < HURT_RADIUS ? HURT_SEGMENT + sqrtf(HURT_RADIUS * HURT_RADIUS - dy * dy) : 0.0f;
+}
+
+} // namespace
+
+bool advance(SpriteAnim& anim)
+{
+	return animAdvance(anim, swampBossAnims, swampBossSteps);
+}
+
+float randomFloat(float lo, float hi)
+{
+	rng = rng * 1664525u + 1013904223u;
+	return lo + (hi - lo) * (float)(rng >> 8) / 16777216.0f;
+}
+
+int randomInt(int lo, int hi)
+{
+	return (int)randomFloat((float)lo, (float)(hi + 1));
+}
+
+void reset()
+{
+	clearTitle();
+	audioStopLoops();
+	clearShots(false);
+	bindShots();
+	bog = {};
+	bog.x = SPAWN_X;
+	bog.y = SPAWN_Y;
+	bog.hp = MAX_HP;
+	bog.direction = -1;
+	bog.shellOffset = 24;
+	bog.location = 2;
+	bog.firstAction = true;
+	bog.body.id = SB_WALK;
+	bog.mouth.id = SB_MOUTH;
+	rng = (uint32_t)svcGetSystemTick();
+}
+
+void overrideInput(PlayerInput& input, const Player& player)
+{
+	if (bog.phase != Phase::RunIn || player.hp <= 0)
+		return;
+	input = {};
+	input.right = 1;
+}
+
+bool locksControls()
+{
+	return bog.phase >= Phase::Warning && bog.phase != Phase::Fight;
+}
+
+bool freezesWorld()
+{
+	return bog.phase >= Phase::Warning && bog.phase != Phase::Fight &&
+	       (bog.phase != Phase::Dying || !bossDeathActive());
+}
+
+void updateDialogue()
+{
+	if (bog.phase != Phase::Dialogue)
+		return;
+	animPlay(bog.body, SB_IDLE);
+	advance(bog.mouth);
+	// boss_mouth.gd holds the body on idle frame zero while the mouth is visible.
+	if (dialogSpeakerTalking(DLG_BOG))
+		bog.body = { SB_IDLE, 0, 0 };
+	else
+		advance(bog.body);
+}
+
+void update(Player& player, int checkpoint, float dt, bool worldFrozen)
+{
+	if (player.hp <= 0)
+	{
+		clearShots(false);
+		return;
+	}
+	if (bossDeathFinished() && bog.phase == Phase::Dying)
+		gameStateDefeatBoss(MAV_SWAMP);
+	++bog.ticks;
+	const float x = player.x - PLAYER_GODOT_X_OFFSET;
+	switch (bog.phase)
+	{
+		case Phase::Dormant:
+			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X && player.y > -2250.0f)
+				enter(Phase::RunIn);
+			break;
+		case Phase::RunIn:
+			if (worldFrozen)
+				break;
+			if (gameStateBossDefeated(MAV_SWAMP) && x >= EXIT_X)
+			{
+				enter(Phase::Exit);
+				audioStopLoops();
+				bossDeathStartExitTeleport();
+			}
+			else if (x >= WARNING_X)
+			{
+				enter(Phase::Warning);
+				audioSetBgm(-1);
+			}
+			break;
+		case Phase::Warning:
+			if (bog.ticks == 12 || bog.ticks == 94 || bog.ticks == 180)
+				audioPlaySfx(SFX_WARNING);
+			if (bog.ticks >= WARNING_TICKS)
+			{
+				enter(Phase::Appear);
+				swamp::closeArena();
+				audioSetBgm(9);
+			}
+			break;
+		case Phase::Appear:
+			appear(dt);
+			break;
+		case Phase::Dialogue:
+			if (dialogFinished())
+			{
+				enter(Phase::Intro);
+				audioSetBgm(-1);
+				animPlay(bog.body, SB_INTRO);
+			}
+			break;
+		case Phase::Intro:
+			updateIntro();
+			break;
+		case Phase::Fight:
+			if (!worldFrozen)
+				fight(player, dt);
+			break;
+		case Phase::Dying:
+			updateDeath();
+			break;
+		case Phase::Exit:
+			break;
+	}
+}
+
+bool laserTouches(const collision::Rect& target)
+{
+	if (bog.phase != Phase::Fight || bog.action != Action::LaserFire)
+		return false;
+	// LaserMain + LaserDamage + LaserCollision transforms from swamp_boss.tscn.
+	const float cx = bog.x + (bog.direction < 0 ? -519.441f : 518.559f);
+	const float cy = bog.y - 19.75f;
+	return collision::overlap(target, { cx - 495.0f, cy - 25.25f, cx + 495.0f, cy + 25.25f });
+}
+
+void damagePlayer(Player& player)
+{
+	if (bog.phase != Phase::Fight || bog.hp <= 0 || player.hp <= 0)
+		return;
+	const collision::Rect r = collision::playerRect(player);
+	const float reach = capsuleReach(r.top, r.bottom);
+	if (reach > 0.0f && r.left < bog.x + reach && r.right > bog.x - reach)
+		playerDamage(&player, 4, bog.x);
+	if (laserTouches(r))
+		playerDamage(&player, 8, bog.x);
+}
+
+void trace(BusterSweep& sweep)
+{
+	if (bog.phase != Phase::Fight || bog.hp <= 0)
+		return;
+	const float shell = bog.x + bog.shellOffset;
+	sweep.test(shell - SHELL_HALF_WIDTH, bog.y - 22.0f - SHELL_HALF_HEIGHT,
+	           shell + SHELL_HALF_WIDTH, bog.y - 22.0f + SHELL_HALF_HEIGHT, BUSTER_SWAMP_BOSS, 0, true);
+	const float reach = capsuleReach(sweep.y - sweep.halfH, sweep.y + sweep.halfH);
+	if (reach > 0.0f)
+		sweep.test(bog.x - reach, bog.y + HURT_Y - HURT_RADIUS, bog.x + reach,
+		           bog.y + HURT_Y + HURT_RADIUS, BUSTER_SWAMP_BOSS, 0, bog.invuln > 0);
+	traceShots(sweep);
+}
+
+int hp(int index)
+{
+	return index == 0 ? bog.hp : 1;
+}
+
+int shotDamage(int index, const PlayerShot& shot)
+{
+	if (index != 0)
+		return shot.damage;
+	if (shot.weapon == WEAPON_FIRE)
+		return shot.kind == SHOT_FIRE_CHARGED ? 8 : 6;
+	if (shot.weapon != WEAPON_BUSTER)
+		return shot.pierces ? 3 : 2;
+	switch (shot.kind)
+	{
+		case SHOT_CHARGE1: return 3;
+		case SHOT_CHARGE2: return gameState.upgradesUnlocked & UPGRADE_BUSTER ? 5 : 4;
+		default: return shot.damage > 2 ? 3 : 2; // StandardShot plus one for dash_bonus.
+	}
+}
+
+void hit(int index, int damage, WeaponId weapon)
+{
+	if (index != 0)
+	{
+		hitShot(index - 1);
+		return;
+	}
+	audioPlaySfx(SFX_ENEMY_HIT);
+	cameraShake(2.0f);
+	bog.hp = bog.hp > damage ? bog.hp - damage : 0;
+	if (!bog.hp)
+	{
+		enter(Phase::Dying);
+		animPlay(bog.body, SB_DYING);
+		bog.vx = bog.vy = 0.0f;
+		audioStopLoops();
+	}
+	else
+	{
+		bog.invuln = INVULN_TICKS;
+		bog.weakness = weapon == WEAPON_FIRE;
+	}
+}
+
+} // namespace swamp::boss

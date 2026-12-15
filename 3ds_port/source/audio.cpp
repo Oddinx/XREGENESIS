@@ -1,0 +1,487 @@
+#include <3ds.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "audio.h"
+#include "audio_manifest.h"
+
+namespace {
+
+constexpr int BGM_CHANNEL = 0;
+constexpr int FIRST_SFX_CHANNEL = 1;
+constexpr int SFX_VOICES = 12;
+constexpr int CHARGE_START_CHANNEL = FIRST_SFX_CHANNEL + SFX_VOICES;
+constexpr int CHARGE_CHANNEL = CHARGE_START_CHANNEL + 2;
+constexpr int LOOP_CHANNEL = CHARGE_CHANNEL + 2;
+constexpr int LOOP_COUNT = 4;
+constexpr int LAST_CHANNEL = LOOP_CHANNEL + LOOP_COUNT - 1;
+static_assert(LAST_CHANNEL < 24, "NDSP provides 24 hardware channels");
+constexpr float BGM_GAIN = 0.65f;
+constexpr float PAUSED_BGM_GAIN = 0.23f;
+constexpr size_t BGM_BUFFER_BYTES = 32 * 1024;
+constexpr size_t BGM_READ_BYTES_PER_FRAME = 4 * 1024;
+static_assert(BGM_BUFFER_BYTES % BGM_READ_BYTES_PER_FRAME == 0, "BGM refills use whole chunks");
+
+struct Clip
+{
+	void* pcm;
+	u32 samples;
+	float gain;
+};
+
+bool audioEnabled;
+bool s_paused;
+Clip s_clips[SFX_COUNT];
+ndspWaveBuf s_voices[SFX_VOICES][2];
+u8 s_voiceBuf[SFX_VOICES];
+SfxId s_voiceSfx[SFX_VOICES];
+ndspWaveBuf s_chargeStartWave[2];
+u8 s_chargeStartBuf;
+ndspWaveBuf s_chargeLoop[2];
+u8 s_chargeLoopBuf;
+int s_nextVoice;
+bool s_chargeStartActive;
+bool s_chargeLoopActive;
+ndspWaveBuf s_loopWaves[LOOP_COUNT][2];
+u8 s_loopBuf[LOOP_COUNT];
+bool s_loopActive[LOOP_COUNT];
+
+int s_bgmFile = -1;
+size_t s_bgmBytes;
+size_t s_bgmLoopOffset;
+bool s_bgmLoop = true;
+size_t s_bgmRemaining;
+void* s_bgmPcm[2];
+ndspWaveBuf s_bgmBuffers[2];
+int s_nextBgmBuffer;
+size_t s_bgmWritten;
+bool s_bgmPlaying;
+int s_bgmTrack;
+
+void setGain(int channel, float gain)
+{
+	float mix[12] = { gain, gain };
+	ndspChnSetMix(channel, mix);
+}
+
+void configureChannel(int channel, float gain)
+{
+	ndspChnReset(channel);
+	ndspChnSetInterp(channel, NDSP_INTERP_LINEAR);
+	ndspChnSetRate(channel, AUDIO_SAMPLE_RATE);
+	ndspChnSetFormat(channel, NDSP_FORMAT_MONO_PCM16);
+	setGain(channel, gain);
+}
+
+int openPcm(const char* path, size_t& bytes)
+{
+	int file = open(path, O_RDONLY);
+	if (file < 0)
+		return -1;
+
+	off_t length = lseek(file, 0, SEEK_END);
+	if (length <= 0 || length % sizeof(s16) != 0 || lseek(file, 0, SEEK_SET) < 0)
+	{
+		close(file);
+		return -1;
+	}
+	bytes = (size_t)length;
+	return file;
+}
+
+// Use the RomFS file descriptor directly so streaming needs no stdio buffer.
+bool readPcm(int file, void* pcm, size_t bytes)
+{
+	char* cursor = static_cast<char*>(pcm);
+	while (bytes > 0)
+	{
+		ssize_t count = read(file, cursor, bytes);
+		if (count < 0 && errno == EINTR)
+			continue;
+		if (count <= 0)
+			return false;
+		cursor += count;
+		bytes -= (size_t)count;
+	}
+	return true;
+}
+
+void loadSfx(const AudioSfxAsset& asset)
+{
+	size_t bytes;
+	int file = openPcm(asset.path, bytes);
+	if (file < 0)
+		return;
+
+	void* pcm = linearAlloc(bytes);
+	bool loaded = pcm && readPcm(file, pcm, bytes) &&
+	              R_SUCCEEDED(DSP_FlushDataCache(pcm, bytes));
+	close(file);
+	if (loaded)
+		s_clips[asset.id] = { pcm, (u32)(bytes / sizeof(s16)), asset.gain };
+	else if (pcm)
+		linearFree(pcm);
+}
+
+void releaseBgm()
+{
+	if (s_bgmFile >= 0)
+		close(s_bgmFile);
+	s_bgmFile = -1;
+	for (void*& pcm : s_bgmPcm)
+	{
+		if (pcm)
+			linearFree(pcm);
+		pcm = nullptr;
+	}
+}
+
+bool readBgmPcm(char* cursor, size_t left)
+{
+	while (left > 0)
+	{
+		if (s_bgmRemaining == 0)
+		{
+			if (!s_bgmLoop)
+			{
+				memset(cursor, 0, left);
+				return true;
+			}
+			if (lseek(s_bgmFile, (off_t)s_bgmLoopOffset, SEEK_SET) < 0)
+				return false;
+			s_bgmRemaining = s_bgmBytes - s_bgmLoopOffset;
+		}
+
+		size_t chunk = left < s_bgmRemaining ? left : s_bgmRemaining;
+		if (!readPcm(s_bgmFile, cursor, chunk))
+			return false;
+		cursor += chunk;
+		left -= chunk;
+		s_bgmRemaining -= chunk;
+	}
+	return true;
+}
+
+bool flushBgmBuffer(int index)
+{
+	return R_SUCCEEDED(DSP_FlushDataCache(s_bgmPcm[index], BGM_BUFFER_BYTES));
+}
+
+bool waveBusy(const ndspWaveBuf& wave)
+{
+	// NDSP updates the status on its audio thread.
+	const volatile u8& status = wave.status;
+	u8 current = status;
+	return current == NDSP_WBUF_QUEUED || current == NDSP_WBUF_PLAYING;
+}
+
+void queueClip(int channel, ndspWaveBuf& wave, const Clip& clip, bool looping)
+{
+	wave = {};
+	wave.data_vaddr = clip.pcm;
+	wave.nsamples = clip.samples;
+	wave.looping = looping;
+	setGain(channel, clip.gain);
+	ndspChnWaveBufAdd(channel, &wave);
+}
+
+void stopChargeStart()
+{
+	if (s_chargeStartActive)
+	{
+		const int ch = CHARGE_START_CHANNEL + s_chargeStartBuf;
+		setGain(ch, 0.0f);
+		ndspChnWaveBufClear(ch);
+		s_chargeStartActive = false;
+	}
+}
+
+} // namespace
+
+void audioInit()
+{
+	if (audioEnabled || R_FAILED(ndspInit()))
+		return;
+	audioEnabled = true;
+	ndspSetOutputMode(NDSP_OUTPUT_STEREO);
+
+	configureChannel(BGM_CHANNEL, BGM_GAIN);
+	for (int channel = FIRST_SFX_CHANNEL; channel <= LAST_CHANNEL; ++channel)
+		configureChannel(channel, 1.0f);
+
+	for (const AudioSfxAsset& asset : AUDIO_SFX_ASSETS)
+		loadSfx(asset);
+
+	s_bgmFile = openPcm(INTRO_BGM_PATH, s_bgmBytes);
+	if (s_bgmFile < 0)
+		return;
+	for (int i = 0; i < 2; ++i)
+	{
+		s_bgmPcm[i] = linearAlloc(BGM_BUFFER_BYTES);
+		if (!s_bgmPcm[i])
+		{
+			releaseBgm();
+			return;
+		}
+		s_bgmBuffers[i] = {};
+		s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
+		s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
+	}
+}
+
+bool audioIsEnabled()
+{
+	return audioEnabled;
+}
+
+void audioPlayBgm()
+{
+	if (!audioEnabled || s_bgmFile < 0 || s_bgmPlaying)
+		return;
+
+	if (lseek(s_bgmFile, 0, SEEK_SET) < 0)
+		return;
+	s_bgmRemaining = s_bgmBytes;
+	// Prime both buffers before starting channel 0. Refills append the next
+	// samples in playback order, even when EOF lands inside a buffer.
+	for (int i = 0; i < 2; ++i)
+	{
+		s_bgmBuffers[i] = {};
+		s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
+		s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
+		if (!readBgmPcm(static_cast<char*>(s_bgmPcm[i]), BGM_BUFFER_BYTES) ||
+		    !flushBgmBuffer(i))
+			return;
+	}
+	ndspChnWaveBufAdd(BGM_CHANNEL, &s_bgmBuffers[0]);
+	ndspChnWaveBufAdd(BGM_CHANNEL, &s_bgmBuffers[1]);
+	setGain(BGM_CHANNEL, s_paused ? PAUSED_BGM_GAIN : BGM_GAIN);
+	s_nextBgmBuffer = 0;
+	s_bgmWritten = 0;
+	s_bgmPlaying = true;
+}
+
+void audioSetBgm(int track)
+{
+	if (!audioEnabled || track == s_bgmTrack)
+		return;
+	s_bgmTrack = track;
+	setGain(BGM_CHANNEL, 0.0f);
+	ndspChnWaveBufClear(BGM_CHANNEL);
+	// Reset channel 0 (without pausing it) so the DSP immediately purges any
+	// buffered/resampled samples from the previous track instead of holding
+	// them frozen until the next track starts.
+	configureChannel(BGM_CHANNEL, 0.0f);
+	s_bgmPlaying = false;
+	s_nextBgmBuffer = 0;
+	s_bgmWritten = 0;
+	for (int i = 0; i < 2; ++i)
+	{
+		s_bgmBuffers[i] = {};
+		if (s_bgmPcm[i])
+		{
+			s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
+			s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
+			memset(s_bgmPcm[i], 0, BGM_BUFFER_BYTES);
+			DSP_FlushDataCache(s_bgmPcm[i], BGM_BUFFER_BYTES);
+		}
+	}
+	if (s_bgmFile >= 0)
+		close(s_bgmFile);
+	s_bgmFile = -1;
+	if (track < 0)
+		return;
+	s_bgmFile = openPcm(track == 12 ? SNOW_BGM_PATH : track == 11 ? SWAMP_BGM_PATH : track == 10 ? WEAPON_OBTAIN_BGM_PATH : track == 9 ? PRE_BOSS_BGM_PATH : track == 8 ? BOSS_DEFEATED_BGM_PATH : track == 7 ? FIRE_BOSS_BGM_PATH : track == 6 ? FIRE_BGM_PATH : track == 5 ? STAGE_SELECT_BGM_PATH : track == 4 ? TITLE_BGM_PATH : track == 3 ? DIALOG_BGM_PATH : track == 2 ? INTRO_BOSS_BGM_PATH : track == 1 ? BOSS_BGM_PATH : INTRO_BGM_PATH, s_bgmBytes);
+	s_bgmLoop = track != 8;
+	s_bgmLoopOffset = (track == 6 && FIRE_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BGM_LOOP_OFFSET_BYTES
+	                : (track == 7 && FIRE_BOSS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BOSS_BGM_LOOP_OFFSET_BYTES
+	                : (track == 11 && SWAMP_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SWAMP_BGM_LOOP_OFFSET_BYTES
+	                : (track == 12 && SNOW_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SNOW_BGM_LOOP_OFFSET_BYTES : 0;
+	if (s_bgmFile >= 0)
+		audioPlayBgm();
+}
+
+void audioSetPaused(bool paused)
+{
+	if (!audioEnabled)
+		return;
+
+	s_paused = paused;
+	setGain(BGM_CHANNEL, s_bgmPlaying ? (paused ? PAUSED_BGM_GAIN : BGM_GAIN) : 0.0f);
+	if (paused)
+		audioStopLoops();
+	for (int channel = FIRST_SFX_CHANNEL; channel <= LAST_CHANNEL; ++channel)
+		ndspChnSetPaused(channel, paused);
+}
+
+void audioUpdate()
+{
+	if (audioEnabled && !s_paused && s_chargeStartActive && !s_chargeLoopActive &&
+	    !waveBusy(s_chargeStartWave[s_chargeStartBuf]))
+	{
+		s_chargeStartActive = false;
+		audioSetChargeLoop(true);
+	}
+	
+	if (!s_bgmPlaying)
+		return;
+
+	ndspWaveBuf& wave = s_bgmBuffers[s_nextBgmBuffer];
+	if (waveBusy(wave))
+		return;
+
+	// Spread each refill over eight frames while the other buffer plays.
+	char* dst = static_cast<char*>(s_bgmPcm[s_nextBgmBuffer]) + s_bgmWritten;
+	if (readBgmPcm(dst, BGM_READ_BYTES_PER_FRAME))
+	{
+		s_bgmWritten += BGM_READ_BYTES_PER_FRAME;
+		if (s_bgmWritten < BGM_BUFFER_BYTES)
+			return;
+		if (flushBgmBuffer(s_nextBgmBuffer))
+		{
+			ndspChnWaveBufAdd(BGM_CHANNEL, &wave);
+			s_nextBgmBuffer ^= 1;
+			s_bgmWritten = 0;
+			return;
+		}
+	}
+	ndspChnWaveBufClear(BGM_CHANNEL);
+	s_bgmPlaying = false;
+}
+
+void audioPlaySfxAtVolume(SfxId id, float volumeScale)
+{
+	if (!audioEnabled || (unsigned)id >= SFX_COUNT || !s_clips[id].pcm)
+		return;
+	if (volumeScale <= 0.0f)
+		return;
+	if (volumeScale > 1.0f)
+		volumeScale = 1.0f;
+
+	if (id == SFX_CHARGE_LOOP || (id >= SFX_ROTOR_LOOP && id < SFX_ROTOR_LOOP + LOOP_COUNT))
+		return;
+
+	if (id == SFX_CHARGE_START)
+	{
+		stopChargeStart();
+		s_chargeStartBuf ^= 1;
+		Clip scaled = s_clips[id];
+		scaled.gain *= volumeScale;
+		queueClip(CHARGE_START_CHANNEL + s_chargeStartBuf,
+		          s_chargeStartWave[s_chargeStartBuf], scaled, false);
+		s_chargeStartActive = true;
+		return;
+
+	}
+
+	int voice = s_nextVoice;
+	for (int i = 0; i < SFX_VOICES; ++i)
+	{
+		int candidate = (s_nextVoice + i) % SFX_VOICES;
+		if (!waveBusy(s_voices[candidate][s_voiceBuf[candidate]]))
+		{
+			voice = candidate;
+			break;
+		}
+	}
+
+	int channel = FIRST_SFX_CHANNEL + voice;
+	if (waveBusy(s_voices[voice][s_voiceBuf[voice]]))
+		ndspChnWaveBufClear(channel);
+	s_voiceBuf[voice] ^= 1;
+	s_voiceSfx[voice] = id;
+	Clip scaled = s_clips[id];
+	scaled.gain *= volumeScale;
+	queueClip(channel, s_voices[voice][s_voiceBuf[voice]], scaled, false);
+	s_nextVoice = (voice + 1) % SFX_VOICES;
+}
+
+void audioPlaySfx(SfxId id)
+{
+	audioPlaySfxAtVolume(id, 1.0f);
+}
+void audioSetChargeLoop(bool active)
+{
+	if (!audioEnabled)
+		return;
+
+	stopChargeStart();
+	if (active == s_chargeLoopActive)
+		return;
+	if (active)
+	{
+		const Clip& clip = s_clips[SFX_CHARGE_LOOP];
+		if (!clip.pcm)
+			return;
+		s_chargeLoopBuf ^= 1;
+		queueClip(CHARGE_CHANNEL + s_chargeLoopBuf,
+		          s_chargeLoop[s_chargeLoopBuf], clip, true);
+		s_chargeLoopActive = true;
+	}
+	else
+	{
+		const int ch = CHARGE_CHANNEL + s_chargeLoopBuf;
+		setGain(ch, 0.0f);
+		ndspChnWaveBufClear(ch);
+		s_chargeLoopActive = false;
+	}
+}
+
+void audioSetLoop(SfxId id, bool active)
+{
+	const int slot = id - SFX_ROTOR_LOOP;
+	if (!audioEnabled || slot < 0 || slot >= LOOP_COUNT || active == s_loopActive[slot])
+		return;
+	const int channel = LOOP_CHANNEL + slot;
+	if (active)
+	{
+		const Clip& clip = s_clips[id];
+		if (!clip.pcm)
+			return;
+		ndspChnWaveBufClear(channel);
+		s_loopBuf[slot] ^= 1;
+		queueClip(channel, s_loopWaves[slot][s_loopBuf[slot]], clip, true);
+	}
+	else
+		ndspChnWaveBufClear(channel);
+	s_loopActive[slot] = active;
+}
+
+void audioSetLoopVolume(SfxId id, float volume)
+{
+	const int slot = id - SFX_ROTOR_LOOP;
+	if (!audioEnabled || slot < 0 || slot >= LOOP_COUNT)
+		return;
+	setGain(LOOP_CHANNEL + slot, s_clips[id].gain * (volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume)));
+}
+
+void audioStopLoops()
+{
+	for (int slot = 0; slot < LOOP_COUNT; ++slot)
+		audioSetLoop((SfxId)(SFX_ROTOR_LOOP + slot), false);
+}
+
+void audioExit()
+{
+	if (!audioEnabled)
+		return;
+
+	audioEnabled = false;
+	s_bgmPlaying = false;
+	for (int channel = BGM_CHANNEL; channel <= LAST_CHANNEL; ++channel)
+		ndspChnWaveBufClear(channel);
+	ndspExit();
+	releaseBgm();
+	for (Clip& clip : s_clips)
+	{
+		if (clip.pcm)
+			linearFree(clip.pcm);
+		clip = {};
+	}
+	s_chargeStartActive = false;
+	s_chargeLoopActive = false;
+	for (bool& active : s_loopActive)
+		active = false;
+}

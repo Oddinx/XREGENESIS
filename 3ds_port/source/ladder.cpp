@@ -1,0 +1,160 @@
+#include "ladder.h"
+
+#include <math.h>
+
+#include "player_internal.h"
+#include "props.h"
+
+namespace {
+
+constexpr float CLIMB_SPEED = 110.0f;
+constexpr float START_LIFT = 4.0f;
+constexpr float DISMOUNT_REACH = 33.0f; // player_sprite.gd's feet position on entering the climb.
+constexpr int START_TICKS = 6; // startClimbLadder reaches its second frame in 100 ms.
+constexpr int TOP_TICKS = 17; // The first two frames of the top transitions total 280 ms.
+const Ladder* s_ladders;
+size_t s_count;
+
+float topFeet(const Ladder& ladder)
+{
+	return floorf(ladder.top.top);
+}
+
+bool canCenter(const Player& player, float x, float y)
+{
+	Player centered = player;
+	centered.x = x;
+	centered.y = y;
+	const auto rect = collision::playerRect(centered);
+	return !worldBoxSolid(rect.left, rect.top, rect.right, rect.bottom);
+}
+
+bool grab(Player& player, const PlayerInput& input)
+{
+	if (!input.upPressed && !input.downPressed)
+		return false;
+	const auto body = collision::playerRect(player);
+	for (size_t i = 0; i < s_count; ++i)
+	{
+		const Ladder& ladder = s_ladders[i];
+		const float top = topFeet(ladder);
+		const bool above = body.left < ladder.above.right && body.right > ladder.above.left &&
+		                   fabsf(player.y - top) <= PLAYER_STEP_DOWN;
+		const bool descend = input.downPressed && !input.upHeld && player.onGround && above;
+		const bool ascend = input.upPressed && !above && collision::overlap(body, ladder.climb);
+		if ((!descend && !ascend) || !canCenter(player, ladder.x, player.y))
+			continue;
+
+		player.ladder = i + 1;
+		player.ladderPose = descend ? LADDER_TOP_DOWN : LADDER_START;
+		player.ladderTicks = descend ? TOP_TICKS : START_TICKS;
+		player.ladderFromY = player.y;
+		player.x = ladder.x;
+		if (ascend && canCenter(player, ladder.x, player.y - START_LIFT))
+			player.y -= START_LIFT;
+		player.vx = player.vy = 0.0f;
+		player.onGround = player.onLeftWall = player.onRightWall = 0;
+		player.jumping = player.falling = player.fromWall = player.dashJump = 0;
+		player.dashing = player.wallSliding = player.pushingOff = player.wallJumpWait = 0;
+		player.dashTimer = player.dashAnimTimer = player.dashEndTimer = player.landTimer = 0;
+		player.dashOffEdge = player.wallCoyote = player.jumpBuffer = 0;
+		return true;
+	}
+	return false;
+}
+
+void traverseTop(Player& player, const Ladder& ladder)
+{
+	const bool up = player.ladderPose == LADDER_TOP_UP;
+	const float top = topFeet(ladder);
+	const float destination = up ? top : top + DISMOUNT_REACH;
+	const float fraction = 1.0f - (float)--player.ladderTicks / TOP_TICKS;
+	player.y = lerpf(player.ladderFromY, destination, fraction);
+	if (player.ladderTicks > 0)
+		return;
+	player.ladderPose = LADDER_CLIMB;
+	if (up)
+	{
+		player.ladder = 0;
+		player.onGround = 1;
+	}
+}
+
+} // namespace
+
+void ladderBind(const Ladder* ladders, size_t count)
+{
+	s_ladders = ladders;
+	s_count = count;
+}
+
+bool ladderUpdate(Player& player, const PlayerInput& input, float dt)
+{
+	if (!player.ladder && !grab(player, input))
+		return false;
+	const Ladder& ladder = s_ladders[player.ladder - 1];
+	player.state = PLAYER_LADDER;
+	player.vx = player.vy = 0.0f;
+	if (player.ladderPose == LADDER_TOP_UP || player.ladderPose == LADDER_TOP_DOWN)
+	{
+		traverseTop(player, ladder);
+		return true;
+	}
+	if (input.jumpPressed)
+	{
+		// The jump button releases the grip in Godot, letting X fall.
+		player.ladder = player.jumpBuffer = 0;
+		player.jumpPossible = 0;
+		return false;
+	}
+	if (player.ladderPose == LADDER_START && --player.ladderTicks <= 0)
+		player.ladderPose = LADDER_CLIMB;
+	if (player.shooting)
+		return true;
+
+	const float speed = input.upHeld ? -CLIMB_SPEED : input.downHeld ? CLIMB_SPEED : 0.0f;
+	if (speed < 0.0f && player.y <= topFeet(ladder) + DISMOUNT_REACH &&
+	    canCenter(player, ladder.x, topFeet(ladder)))
+	{
+		player.ladderPose = LADDER_TOP_UP;
+		player.ladderFromY = player.y;
+		player.ladderTicks = TOP_TICKS;
+		return true;
+	}
+	if (speed != 0.0f)
+	{
+		player.vy = speed;
+		moveAndCollide(&player, dt, 0, player.y);
+		player.onLeftWall = player.onRightWall = player.wallCoyote = 0;
+		if (player.onGround || player.y - PLAYER_HITBOX_HEIGHT >= ladder.climb.bottom)
+			player.ladder = 0;
+	}
+	return true;
+}
+
+int ladderSupportRow(const Player& player, int best)
+{
+	if (player.ladder)
+		return best;
+	const auto body = collision::playerRect(player);
+	for (size_t i = 0; i < s_count; ++i)
+	{
+		const Ladder& ladder = s_ladders[i];
+		const int top = (int)topFeet(ladder);
+		if (player.y <= top && top < best && body.left < ladder.top.right && body.right > ladder.top.left)
+			best = top;
+	}
+	return best;
+}
+
+int ladderEnemySupportRow(float left, float right, int from, int to, int best)
+{
+	for (size_t i = 0; i < s_count; ++i)
+	{
+		const auto& top = s_ladders[i].enemyTop;
+		const int row = (int)floorf(top.top);
+		if (left < top.right && right > top.left && row >= from && row <= to && row < best)
+			best = row;
+	}
+	return best;
+}

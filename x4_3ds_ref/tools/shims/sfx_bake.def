@@ -1,0 +1,11 @@
+; Export list for the offline sample renderer.
+; ELF exports every global by default, a Windows DLL does not, so the
+; entry points used by native/sample_baker.py are listed explicitly.
+LIBRARY sfx_bake
+EXPORTS
+bake_api_version
+bake_reset
+bake_voice
+bake_keyoff
+bake_active
+bake_pull

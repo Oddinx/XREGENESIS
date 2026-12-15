@@ -1,0 +1,136 @@
+/* Prop drawing: decorations, destructibles, bridges, the lift and the doors. */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "audio.h"
+#include "boss_beeblader.h"
+#include "boss_beeblader_data.h"
+#include "camera.h"
+#include "fire_entities.h"
+#include "intro_props.h"
+#include "pickups.h"
+#include "props.h"
+#include "props_internal.h"
+#include "stage.h"
+#include "vfx.h"
+#include "weapons.h"
+
+using namespace propsys;
+
+namespace {
+
+void drawSprite(int index, float x, float y, bool flip, const C2D_ImageTint* tint,
+                bool flipY = false)
+{
+	if (index < 0)
+		return;
+	C2D_Image image = propsImage(index);
+	C2D_DrawImageAt(image, roundf(x) - image.subtex->width * 0.5f,
+	                roundf(y) - image.subtex->height * 0.5f, 0.0f, tint,
+	                flip ? -1.0f : 1.0f, flipY ? -1.0f : 1.0f);
+}
+
+void drawAnim(PropAnimId id, int frame, float x, float y, const C2D_ImageTint* tint = nullptr)
+{
+	const PropFrame& step = propFrames[propAnims[id].start + frame];
+	drawSprite(step.rect, x + step.centerX2 * 0.5f, y + step.centerY2 * 0.5f, false, tint);
+}
+
+} // namespace
+
+void propsDraw(float offsetX, float offsetY)
+{
+	// Godot's Back2 decorations sit over the stage tiles and behind the actors.
+	for (const PropDecoration& prop : propDecorations)
+	{
+		C2D_Image image = propsImage(prop.rect);
+		if (prop.x + image.subtex->width <= cameraLeft() || prop.x >= cameraRight() ||
+		    prop.y + image.subtex->height <= cameraTop() || prop.y >= cameraBottom())
+			continue;
+		C2D_DrawImageAt(image, prop.x + offsetX, prop.y + offsetY, 0.0f);
+	}
+
+	C2D_ImageTint flash;
+	C2D_PlainImageTint(&flash, C2D_Color32(255, 255, 255, 255), 1.0f);
+	for (const Prop& prop : s_props)
+	{
+		if (!prop.placement)
+			continue;
+		Bounds box = propBounds(prop);
+		if (box.right < cameraLeft() - 32 || box.left > cameraRight() + 32 ||
+		    box.bottom < cameraTop() - 32 || box.top > cameraBottom() + 32)
+			continue;
+		float x = prop.placement->x + offsetX;
+		float y = prop.y + offsetY;
+		const C2D_ImageTint* tint = prop.flash > 0 && (prop.flash / 2) % 2 == 0 ? &flash : nullptr;
+		PropKind type = kind(prop);
+		switch (type)
+		{
+			case PROP_BRIDGE_LEFT:
+			case PROP_BRIDGE_RIGHT:
+			{
+				bool left = type == PROP_BRIDGE_LEFT;
+				bool broken = prop.timer > 0 || prop.fallingTicks > 0;
+				float dx = broken ? (left ? -10.0f : -4.0f) : -7.0f;
+				drawSprite(broken ? PROP_BRIDGE_BROKEN : PROP_BRIDGE_SIDE,
+				           x + dx, y - (broken ? 4.0f : 0.0f), left, nullptr);
+				break;
+			}
+			case PROP_BRIDGE_CENTER:
+				if (prop.timer || prop.fallingTicks)
+					drawSprite(PROP_BRIDGE_BROKEN, x, y, false, nullptr);
+				else
+				{
+					bool left = bridgeSupport(prop, -1);
+					bool right = bridgeSupport(prop, 1);
+					if (left == right)
+						drawSprite(PROP_BRIDGE_FULL, x, y, false, nullptr);
+					else
+						drawSprite(PROP_BRIDGE_HALF, x - 2.0f, y, left, nullptr);
+				}
+				break;
+			case PROP_BRIDGE_LONG:
+				if (prop.fallingTicks)
+					beeBladerDrawBrokenBridge(x, y);
+				else
+					drawAnim(PROP_LONG_INTACT, 0, x, y);
+				break;
+			case PROP_ELEVATOR:
+				drawAnim(prop.anim, prop.frame, x, y + 5.0f);
+				if (prop.placement->hint && !prop.saved->hintSeen)
+				{
+					PropAnimId hint = prop.saved->upper ? PROP_LIFT_DOWN : PROP_LIFT_UP;
+					drawAnim(hint, (prop.age / 12) % propAnims[hint].count, x, y - 60.0f);
+				}
+				break;
+			case PROP_CAR: drawSprite(PROP_CAR_IMAGE, x, y, false, tint); break;
+			case PROP_BOX: drawSprite(PROP_BOX_IMAGE, x, y, false, tint); break;
+			case PROP_LARGE_BOX: drawAnim(prop.anim, prop.frame, x, y, tint); break;
+			case PROP_SERVER_RACK: drawAnim(prop.anim, prop.frame, x, y + 0.25f, tint); break;
+			case PROP_INTRO_WALL:
+				drawSprite(PROP_WALL_IMAGE, x, y, prop.placement->reversed, tint,
+				           prop.placement->reversed);
+				break;
+			case PROP_DOOR:
+			case PROP_TALL_DOOR:
+				break;
+		}
+	}
+}
+
+void propsDrawDoors(float offsetX, float offsetY)
+{
+	for (const Prop& prop : s_props)
+	{
+		if (!prop.placement)
+			continue;
+		const float x = prop.placement->x + offsetX;
+		const float y = prop.y + offsetY;
+		if (kind(prop) == PROP_DOOR)
+			drawAnim(prop.anim, prop.frame, x, y);
+		else if (kind(prop) == PROP_TALL_DOOR && s_tallShown)
+			drawAnim(s_tallAnim, s_tallFrame, x, y);
+	}
+}

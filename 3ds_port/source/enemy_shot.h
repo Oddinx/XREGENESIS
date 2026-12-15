@@ -1,0 +1,58 @@
+/* Enemy shots shared by every stage: one pool, one lifetime rule.  Each EnemyShotKind has a ShotDef
+ * row (in the stage that owns the kind) holding what differs: movement, contact and drawing.
+ */
+#pragma once
+
+#include <citro2d.h>
+
+#include "enemy_common.h"
+#include "player.h"
+
+constexpr int MAX_ENEMY_SHOTS = 24;
+
+enum EnemyShotKind : unsigned char
+{
+	SHOT_HUNTER,
+	SHOT_CITY_STORMER_MISSILE,
+	SHOT_METALL,
+	SHOT_WALL_CANNON,
+	SHOT_HOPPER,
+	SHOT_CANNON_DRIVER,
+	SHOT_GROUND_CANNON,
+	SHOT_TOMBORT,
+	SHOT_ICE,
+	SHOT_FROST_RAVEN,
+	SHOT_SWAMP_PARACHUTE,
+	SHOT_SWAMP_HOMING,
+	SHOT_SWAMP_COPTER_BOMB,
+	SHOT_KIND_COUNT
+};
+
+struct Shot
+{
+	bool active;
+	EnemyShotKind kind;
+	bool hit;
+	float x, y, vx, vy, targetVx, targetVy;
+	int life;
+	SpriteAnim anim;
+	int motionTicks;
+};
+
+struct ShotDef
+{
+	float margin;                                          // despawn distance from the view
+	void (*update)(Shot& s, float dt);                     // movement; may deactivate the shot
+	void (*touch)(Shot& s, Player* player);                // contact with the player
+	void (*draw)(const Shot& s, const C2D_Image* images, float ox, float oy);
+	void (*onExpire)(Shot& s);                             // null = nothing; life or view ran out
+};
+
+void enemyShotsReset();
+// A stage boss can supply definitions for a contiguous range in the shared pool.
+void enemyShotsBindExtra(EnemyShotKind first, const ShotDef* defs, int count);
+bool enemyShotSpawn(const Shot& shot);   // false when the pool is full
+void enemyShotsUpdate(const ShotDef* defs, float dt);
+void enemyShotsTouch(const ShotDef* defs, Player* player);
+void enemyShotsDraw(const ShotDef* defs, const C2D_Image* images, float ox, float oy);
+Shot& enemyShotAt(int index);

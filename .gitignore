@@ -1,0 +1,33 @@
+# Markdown files (in general, including x4_3ds_ref/NOTES.md)
+*.md
+*.MD
+
+# Original game binary & extracted assets (large / third-party)
+Mega Man X Regenesis *.exe
+Regenesisresources/
+3ds_port/assets_raw/
+3ds_port/romfs/
+
+# Third-party binary tools
+gdre_tools.exe
+gdre_tools.pck
+GodotMonoDecompNativeAOT.dll
+
+# 3DS build artifacts & generated files
+3ds_port/build/
+3ds_port/generated/
+3ds_port/*.3dsx
+3ds_port/*.elf
+3ds_port/*.smdh
+3ds_port/*.cia
+3ds_port/*.cxi
+
+# Python & tool caches
+__pycache__/
+*.py[cod]
+.cache/
+
+# Local environment / OS files
+.github/modernize/
+.DS_Store
+Thumbs.db

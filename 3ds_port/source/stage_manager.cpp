@@ -1,0 +1,186 @@
+#include <3ds.h>
+#include <citro3d.h>
+
+#include "stage_manager.h"
+#include "stage.h"
+#include "props.h"
+#include "fire_entities.h"
+#include "boss_beeblader.h"
+#include "boss_intro.h"
+#include "boss_vile.h"
+#include "boss_fire.h"
+#include "boss_swamp.h"
+#include "game_state.h"
+#include "game_view.h"
+#include "gameplay_anims.h"
+#include "enemy_catalog.h"
+#include "tex_loader.h"
+#include "swamp_enemies.h"
+#include "snow_enemies.h"
+#include "snow_gimmicks.h"
+#include "swamp_gimmicks.h"
+#include "swamp_progression.h"
+#include "upgrade_pod.h"
+#include "upgrade_pod_dialog_data.h"
+#include "lighting.h"
+
+namespace {
+
+// The Objects parent in fire_level.tscn is a plain Node. The instance flips horizontally.
+// _start_upgrade puts X's origin 21 px left of the pod. His body center is 19 px right of that origin.
+constexpr UpgradePodDef FIRE_POD = {
+	-3208.0f, 1425.0f, true, UPGRADE_BUSTER, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(FIRE_POD_LOCKED), upgradePodDialog(FIRE_POD_UNLOCKED),
+	-2.0f, "upgradingBuster", "upgradeBuster", nullptr,
+};
+constexpr UpgradePodDef SWAMP_POD = {
+	SWAMP_POD_X, SWAMP_POD_Y, true, UPGRADE_LEG2, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SWAMP_POD_LOCKED), upgradePodDialog(SWAMP_POD_UNLOCKED),
+	-2.0f, "upgradingNormal", "upgradeBoots2", nullptr,
+};
+collision::Rect s_swampPodSolids[UPGRADE_POD_SOLID_COUNT];
+
+} // namespace
+
+static StageId s_current = STAGE_NONE;
+static C3D_Tex s_bgTexture;
+static C3D_Tex s_bgAnimTexture;
+static C3D_Tex s_extraEnemiesTexture;
+static bool s_bgLoaded;
+static bool s_bgAnimLoaded;
+static bool s_extraLoaded;
+
+static bool loadExtraEnemies(TextureMemory memory)
+{
+	if (!(s_extraLoaded = texLoad("romfs:/enemies_extra.t3x", s_extraEnemiesTexture, memory)))
+		return false;
+	gameview::setupGameplayRects(s_extraEnemiesTexture, ENEMIES_EXTRA_RECT_START, GAMEPLAY_RECT_COUNT);
+	return true;
+}
+
+static bool loadIntro()
+{
+	if (!stageLoad())
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/intro_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	if (!loadExtraEnemies(TextureMemory::Vram))
+		return false;
+	return propsLoad() && beeBladerLoad() && vileLoad() && introBossLoad();
+}
+
+static bool loadFire()
+{
+	if (!stageLoadFrom("romfs:/fire_stage.bin", "romfs:/fire_tiles.t3x", true))
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/fire_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	if (!(s_bgAnimLoaded = texLoad("romfs:/fire_bg_anim.t3x", s_bgAnimTexture, TextureMemory::Ram)))
+		return false;
+	return upgradePodLoad(FIRE_POD) && feLoad() && fireBossLoad();
+}
+
+static bool loadSwamp()
+{
+	if (!stageLoadFrom("romfs:/swamp_stage.bin", "romfs:/swamp_tiles.t3x", true))
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/swamp_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	s_bgAnimLoaded = texLoad("romfs:/swamp_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
+	return s_bgAnimLoaded && upgradePodLoad(SWAMP_POD) &&
+	       upgradePodSolids(s_swampPodSolids) && swamp::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) &&
+	       feLoadAtlas(TextureMemory::Ram) && swamp::enemies::load() && swamp::boss::load();
+}
+
+static bool loadSnow()
+{
+	if (!stageLoadFrom("romfs:/snow_stage.bin", "romfs:/snow_tiles.t3x", true))
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/snow_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	s_bgAnimLoaded = texLoad("romfs:/snow_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
+	return s_bgAnimLoaded && snow::gimmicks::load() && snow::enemies::load();
+}
+
+bool stageManagerLoad(StageId id)
+{
+	stageManagerUnload();
+	bool ok = false;
+	switch (id)
+	{
+		case STAGE_INTRO: ok = loadIntro(); break;
+		case STAGE_FIRE: ok = loadFire(); break;
+		case STAGE_SWAMP: ok = loadSwamp(); break;
+		case STAGE_SNOW: ok = loadSnow(); break;
+		default: break;
+	}
+	if (!ok)
+	{
+		stageManagerUnload();
+		return false;
+	}
+	s_current = id;
+	if (!lightingLoad(id))
+	{
+		stageManagerUnload();
+		return false;
+	}
+	if (id == STAGE_SWAMP)
+		worldBindPodSolids(s_swampPodSolids, UPGRADE_POD_SOLID_COUNT);
+	return true;
+}
+
+void stageManagerUnload()
+{
+	lightingExit();
+	// Each module's exit is null-safe, so a partial load can be unwound too.
+	introBossExit();
+	vileExit();
+	fireBossExit();
+	swamp::boss::exit();
+	worldBindPodSolids(nullptr, 0);
+	upgradePodExit();
+	beeBladerExit();
+	propsExit();
+	feExit();
+	swamp::enemies::exit();
+	swamp::gimmicks::exit();
+	snow::gimmicks::exit();
+	snow::enemies::exit();
+	if (s_extraLoaded)
+	{
+		for (int i = ENEMIES_EXTRA_RECT_START; i < GAMEPLAY_RECT_COUNT; ++i)
+			gameview::gameplayImages[i] = {};
+		C3D_TexDelete(&s_extraEnemiesTexture);
+		s_extraLoaded = false;
+	}
+	if (s_bgAnimLoaded)
+	{
+		C3D_TexDelete(&s_bgAnimTexture);
+		s_bgAnimLoaded = false;
+	}
+	if (s_bgLoaded)
+	{
+		C3D_TexDelete(&s_bgTexture);
+		s_bgLoaded = false;
+	}
+	stageUnload();
+	s_current = STAGE_NONE;
+}
+
+StageId stageManagerCurrent()
+{
+	return s_current;
+}
+
+C3D_Tex* stageManagerBgTexture()
+{
+	return s_bgLoaded ? &s_bgTexture : NULL;
+}
+
+C3D_Tex* stageManagerBgAnimTexture()
+{
+	return s_bgAnimLoaded ? &s_bgAnimTexture : NULL;
+}
+

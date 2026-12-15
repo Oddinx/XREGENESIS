@@ -1,0 +1,40 @@
+; PICA200 vertex shader for the 3DS top screen compositor.
+;
+; v0 = position in top screen pixels (x, y, z)
+; v1 = texture coordinate
+; v2 = vertex colour (R, G, B, A) as unsigned bytes
+;
+; The projection matrix maps the 400x240 top panel; the game view is
+; centred inside it by the vertex data itself.
+
+.fvec projection[4]
+
+.constf consts(0.0, 1.0, 0.5, 0.003921568393707275390625)
+.alias ones   consts.yyyy
+.alias clrdiv consts.wwww
+
+.out outpos position
+.out outuv   texcoord0
+.out outclr  color
+
+.in inpos v0
+.in inuv  v1
+.in inclr v2
+
+.entry main
+.proc main
+	; r0 = vec4(inpos, 1.0)
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+
+	; outpos = projection * r0
+	dp4 outpos.x, projection[0], r0
+	dp4 outpos.y, projection[1], r0
+	dp4 outpos.z, projection[2], r0
+	dp4 outpos.w, projection[3], r0
+
+	mov outuv, inuv
+	mul outclr, clrdiv, inclr
+
+	end
+.end

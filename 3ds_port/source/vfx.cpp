@@ -1,0 +1,353 @@
+/* The pool of the effects of the shots and of the movement of X.
+ *
+ * The pool is a fixed table, so nothing is allocated while the game runs.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "vfx.h"
+#include "fx_anims.h"
+#include "gameplay_anims.h"
+
+struct Explosion
+{
+	bool active;
+	float x, y;
+	int frame;
+	int ticks;
+	bool flip;
+	bool lit;
+};
+
+/* The pool of the effects. */
+static Vfx s_vfx[MAX_VFX];
+static Debris s_debris[MAX_DEBRIS];
+static Explosion s_explosions[MAX_EXPLOSIONS];
+static int s_nextDebris;
+static int s_nextExplosion;
+static uint32_t s_debrisRandom = 0xC4832BA1u;
+static constexpr float DEBRIS_RISE_SPEED = -238.0f;
+
+/* The names that were looked up already, so that the table of the animations
+ * is not searched again and again. */
+#define ANIM_CACHE_SIZE 16
+static const char* s_cacheName[ANIM_CACHE_SIZE];
+static int s_cacheIndex[ANIM_CACHE_SIZE];
+static int s_cacheCount;
+
+void vfxReset(void)
+{
+	memset(s_vfx, 0, sizeof(s_vfx));
+	memset(s_debris, 0, sizeof(s_debris));
+	memset(s_explosions, 0, sizeof(s_explosions));
+	s_nextDebris = 0;
+	s_nextExplosion = 0;
+	s_cacheCount = 0;
+}
+
+static void spawnExplosion(float x, float y, bool flip, bool lit)
+{
+	s_explosions[s_nextExplosion] = { true, x, y, 0, 0, flip, lit };
+	s_nextExplosion = (s_nextExplosion + 1) % MAX_EXPLOSIONS;
+}
+
+void vfxSpawnExplosion(float x, float y, bool flip)
+{
+	spawnExplosion(x, y, flip, false);
+}
+
+void vfxSpawnLitEnemyExplosion(float x, float spawnY, bool flip)
+{
+	const float y = spawnY - 30.0f;
+	spawnExplosion(x, y, flip, true);
+	const u32 hot = C2D_Color32(255, 240, 205, 200);
+	const u32 cool = C2D_Color32(232, 88, 50, 0);
+	const float side = flip ? -1.0f : 1.0f;
+	// Approximate EnemyExplosion's three GPU sparks in the fixed particle pool.
+	vfxSpawnParticle(x - 6.0f * side, y + 3.0f, -82.0f * side, -126.0f, 500.0f, 0.55f, hot, cool);
+	vfxSpawnParticle(x + 2.0f * side, y - 6.0f, 27.0f * side, -198.0f, 500.0f, 0.65f, hot, cool);
+	vfxSpawnParticle(x + 8.0f * side, y + 1.0f, 133.0f * side, -156.0f, 500.0f, 0.60f, hot, cool);
+}
+
+void vfxUpdateExplosions()
+{
+	const GameplayAnim& clip = gameplayAnims[ENEMY_EXPLOSION];
+	for (Explosion& e : s_explosions)
+	{
+		if (!e.active)
+			continue;
+		e.ticks++;
+		while (e.ticks >= gameplaySteps[clip.start + e.frame].ticks)
+		{
+			e.ticks -= gameplaySteps[clip.start + e.frame].ticks;
+			if (e.frame + 1 < clip.count)
+				e.frame++;
+			else
+			{
+				e.active = false;
+				break;
+			}
+		}
+	}
+}
+
+static void drawExplosionFrame(const Explosion& e, const GameplayAnim& clip, const C2D_Image* images,
+                               float x, float y, const C2D_ImageTint* tint)
+{
+	const GameplayStep& step = gameplaySteps[clip.start + e.frame];
+	if (step.rect < 0)
+		return;
+	const C2D_Image image = images[step.rect];
+	const float side = e.flip ? -1.0f : 1.0f;
+	C2D_DrawImageAt(image, x + (step.centerX2 * side - image.subtex->width) * 0.5f,
+	                y + (step.centerY2 - image.subtex->height) * 0.5f, 0.0f, tint, side);
+}
+
+void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2D_Image radialLight)
+{
+	const GameplayAnim& clip = gameplayAnims[ENEMY_EXPLOSION];
+	bool hasLight = false;
+	for (const Explosion& e : s_explosions)
+	{
+		if (!e.active)
+			continue;
+		drawExplosionFrame(e, clip, images, roundf(e.x + offsetX), roundf(e.y + offsetY), nullptr);
+		hasLight |= e.lit && e.frame < 8;
+	}
+	if (!hasLight)
+		return;
+
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+	constexpr float RADIUS = 64.0f;
+	for (const Explosion& e : s_explosions)
+	{
+		if (!e.active || !e.lit || e.frame >= 8)
+			continue;
+		const float x = roundf(e.x + offsetX);
+		const float y = roundf(e.y + offsetY);
+		// SelfLight and BackLight halve at frames 6 and 7 and turn off at 8.
+		const float energy = e.frame < 6 ? 1.0f : e.frame == 6 ? 0.5f : 0.25f;
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32(248, 232, 184, (u8)(36.0f * energy)), 1.0f);
+		C2D_DrawImageAt(radialLight, x - RADIUS, y - RADIUS, 0.0f, &tint,
+		                2.0f * RADIUS / radialLight.subtex->width, 2.0f * RADIUS / radialLight.subtex->height);
+		C2D_AlphaImageTint(&tint, energy);
+		drawExplosionFrame(e, clip, images, x, y, &tint);
+	}
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet)
+{
+	/* BrokenPart rises at constant speed to a random peak, then falls. */
+	s_debrisRandom = s_debrisRandom * 1664525u + 1013904223u;
+	float height = 50.0f + (float)((s_debrisRandom >> 16) % 61);
+	s_debrisRandom = s_debrisRandom * 1664525u + 1013904223u;
+	float speed = 50.0f + (float)((s_debrisRandom >> 16) % 51);
+	s_debris[s_nextDebris] = {
+		x, y - 15.0f, speed * direction, DEBRIS_RISE_SPEED,
+		2.0f, y - height, rect, true, sheet
+	};
+	s_nextDebris = (s_nextDebris + 1) % MAX_DEBRIS;
+}
+
+const Debris* vfxDebrisAt(int index)
+{
+	if (index < 0 || index >= MAX_DEBRIS || s_debris[index].life <= 0.0f)
+		return nullptr;
+	return &s_debris[index];
+}
+
+int vfxFindAnim(const char* name)
+{
+	int i;
+
+	/* the name was looked up before */
+	for (i = 0; i < s_cacheCount; ++i)
+	{
+		if (strcmp(s_cacheName[i], name) == 0)
+			return s_cacheIndex[i];
+	}
+
+	/* the table of the animations */
+	for (i = 0; i < FX_ANIM_COUNT; ++i)
+	{
+		if (strcmp(fx_anims[i].name, name) != 0)
+			continue;
+
+		if (s_cacheCount < ANIM_CACHE_SIZE)
+		{
+			s_cacheName[s_cacheCount] = name;
+			s_cacheIndex[s_cacheCount] = i;
+			s_cacheCount++;
+		}
+		return i;
+	}
+
+	return -1;
+}
+
+int vfxAdvance(int anim, int* frame, float* timer, float dt)
+{
+	const FxAnim* a;
+	float duration;
+
+	if (anim < 0 || anim >= FX_ANIM_COUNT)
+		return 0;
+
+	a = &fx_anims[anim];
+	if (*frame < 0)
+		*frame = 0;
+	if (*frame >= a->frameCount)
+		*frame = a->frameCount - 1;
+
+	*timer += dt;
+	for (;;)
+	{
+		duration = (float)fx_frames[a->frameStart + *frame].durationMs / 1000.0f;
+		if (duration <= 0.0f)
+			duration = 0.001f;
+		if (*timer < duration)
+			break;
+		*timer -= duration;
+
+		if (*frame + 1 >= a->frameCount)
+		{
+			if (!a->loop)
+			{
+				/* the last frame of an animation that does not loop is
+				 * held until the effect is over */
+				*timer = 0.0f;
+				break;
+			}
+			*frame = 0;
+		}
+		else
+		{
+			(*frame)++;
+		}
+	}
+
+	return *frame;
+}
+
+float vfxAnimLength(int anim)
+{
+	const FxAnim* a;
+	float total = 0.0f;
+	int i;
+
+	if (anim < 0 || anim >= FX_ANIM_COUNT)
+		return 0.0f;
+
+	a = &fx_anims[anim];
+	for (i = 0; i < a->frameCount; ++i)
+		total += (float)fx_frames[a->frameStart + i].durationMs / 1000.0f;
+	return total;
+}
+
+static Vfx* freeVfx()
+{
+	for (Vfx& v : s_vfx)
+		if (!v.active)
+			return &v;
+	return nullptr;
+}
+
+void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
+              float life)
+{
+	if (anim < 0 && anim != VFX_SWAMP_BUBBLE)
+		return;
+	Vfx* v = freeVfx();
+	if (!v)
+	{
+		/* the pool is full, the oldest effect makes room */
+		v = &s_vfx[0];
+		for (int i = 1; i < MAX_VFX; ++i)
+		{
+			if (s_vfx[i].life < v->life)
+				v = &s_vfx[i];
+		}
+	}
+
+	*v = { 1, anim, x, y, vx, vy, life, 0.0f, 0, flip, life, 0.0f, 0, 0 };
+}
+
+void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
+                      u32 initialColor, u32 finalColor)
+{
+	// Ambient particles yield their pool space to gameplay effects.
+	if (Vfx* v = freeVfx())
+		*v = { 1, VFX_PARTICLE, x, y, vx, vy, life, 0.0f, 0, 0, life, gravity,
+		       initialColor, finalColor };
+}
+
+void vfxUpdate(float dt)
+{
+	int i;
+
+	for (i = 0; i < MAX_VFX; ++i)
+	{
+		Vfx* v = &s_vfx[i];
+		if (!v->active)
+			continue;
+
+		v->x += v->vx * dt;
+		v->y += v->vy * dt;
+		v->life -= dt;
+		if (v->anim == VFX_PARTICLE)
+			v->vy += v->gravity * dt;
+		else
+			vfxAdvance(v->anim, &v->frame, &v->frameTimer, dt);
+
+		if (v->life <= 0.0f)
+			v->active = 0;
+	}
+
+	for (Debris& chunk : s_debris)
+	{
+		if (chunk.life <= 0.0f)
+			continue;
+		chunk.vy += 800.0f * dt;
+		if (chunk.rising)
+		{
+			if (chunk.y > chunk.peakY)
+				chunk.vy = DEBRIS_RISE_SPEED;
+			else
+			{
+				chunk.vy *= 0.4f;
+				chunk.rising = false;
+			}
+		}
+		chunk.x += chunk.vx * dt;
+		chunk.y += chunk.vy * dt;
+		chunk.life -= dt;
+	}
+}
+
+int vfxCount(void)
+{
+	int i;
+	int count = 0;
+
+	for (i = 0; i < MAX_VFX; ++i)
+	{
+		if (s_vfx[i].active)
+			count++;
+	}
+	return count;
+}
+
+const Vfx* vfxAt(int index)
+{
+	if (index < 0 || index >= MAX_VFX)
+		return NULL;
+	if (!s_vfx[index].active)
+		return NULL;
+	return &s_vfx[index];
+}

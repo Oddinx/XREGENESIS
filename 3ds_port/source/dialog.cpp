@@ -1,0 +1,248 @@
+#include <citro2d.h>
+#include <string.h>
+
+#include "audio.h"
+#include "dialog.h"
+#include "dialog_data.h"
+#include "tex_loader.h"
+
+namespace {
+
+constexpr float CHARS_PER_TICK = 20.0f / 60.0f;
+constexpr int TEXT_SFX_TICKS = 5;
+constexpr int ARROW_VISIBLE_TICKS = 32;
+constexpr int ARROW_CYCLE_TICKS = 44;
+constexpr int MAX_TEXT = 255;
+constexpr u8 ZERO_TICKS[5] = { 1, 7, 7, 3, 7 };
+
+C3D_Tex s_texture;
+Tex3DS_SubTexture s_sub[DLG_RECT_COUNT + 95];
+
+const DialogLine* s_lines;
+int s_count, s_line, s_ticks;
+float s_progress;
+bool s_active, s_finished;
+
+int lineLength()
+{
+	int n = (int)strlen(s_lines[s_line].text);
+	return n > MAX_TEXT ? MAX_TEXT : n;
+}
+
+bool typing()
+{
+	return s_active && (int)s_progress < lineLength();
+}
+
+C2D_Image image(int id)
+{
+	return { &s_texture, &s_sub[id] };
+}
+
+u32 speakerColor(int speaker)
+{
+	switch (speaker)
+	{
+		case DLG_ZERO: return C2D_Color32(240, 80, 8, 255);
+		case DLG_ARSON: return C2D_Color32(232, 95, 100, 255);
+		case DLG_BOG: return C2D_Color32(149, 165, 80, 255);
+		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
+		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
+		default: return C2D_Color32(69, 126, 255, 255);
+	}
+}
+
+int mugshotRect(int speaker)
+{
+	const bool talk = typing() && (s_ticks / 6) % 2 == 1;
+	switch (speaker)
+	{
+		case DLG_VILE: return DLG_RECT_VILE;
+		case DLG_ARSON: return talk ? DLG_RECT_ARSON_TALK : DLG_RECT_ARSON_IDLE;
+		case DLG_BOG: return typing() && (s_ticks / 15) % 2 ? DLG_RECT_BOG_TALK : DLG_RECT_BOG_IDLE;
+		case DLG_CAIN: return talk ? DLG_RECT_CAIN_TALK : DLG_RECT_CAIN_IDLE;
+		case DLG_ZERO:
+		{
+			int t = s_ticks % (ZERO_TICKS[0] + ZERO_TICKS[1] + ZERO_TICKS[2] + ZERO_TICKS[3] + ZERO_TICKS[4]);
+			int k = 0;
+			while (k < 4 && t >= ZERO_TICKS[k])
+				t -= ZERO_TICKS[k++];
+			return DLG_RECT_ZERO_0 + k;
+		}
+		case DLG_X_CLOSED: return talk ? DLG_RECT_X_CLOSED_TALK : DLG_RECT_X_CLOSED;
+		default: return talk ? DLG_RECT_X_TALK : DLG_RECT_X_IDLE;
+	}
+}
+
+void drawStretched(int id, float x, float y, float w, float h, float depth)
+{
+	C2D_DrawParams params = { { x, y, w, h }, { 0.0f, 0.0f }, depth, 0.0f };
+	C2D_DrawImage(image(id), &params, nullptr);
+}
+
+constexpr float TEXT_WIDTH = 217.0f;
+constexpr float LINE_HEIGHT = 14.0f;
+
+int glyphAdvance(char c)
+{
+	return c >= DIALOG_FONT_FIRST && c <= DIALOG_FONT_LAST ? DIALOG_GLYPHS[c - DIALOG_FONT_FIRST].advance : 0;
+}
+
+void drawGlyph(char c, float x, float y, u32 color)
+{
+	if (c < DIALOG_FONT_FIRST || c > DIALOG_FONT_LAST)
+		return;
+	const DialogGlyph& g = DIALOG_GLYPHS[c - DIALOG_FONT_FIRST];
+	if (!g.w)
+		return;
+	static C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	C2D_DrawImageAt(image(DLG_RECT_COUNT + (c - DIALOG_FONT_FIRST)), x + g.offsetX, y + g.offsetY, 0.33f, &tint);
+}
+
+// Word-wraps the whole line (so typing never re-wraps) and draws the first `shown` characters.
+void drawText(const char* text, int shown, float x0, float y0, u32 color, bool portraitLeft)
+{
+	// The left portrait frame reaches up into the third text row, so those rows start after it.
+	constexpr int INDENT_ROW = 2;
+	constexpr float INDENT = 16.0f;
+	int row = 0;
+	float x = 0.0f, y = 0.0f;
+	auto rowStart = [&]() { return portraitLeft && row >= INDENT_ROW ? INDENT : 0.0f; };
+	x = rowStart();
+	for (int i = 0; i < shown;)
+	{
+		if (text[i] == ' ')
+		{
+			x += glyphAdvance(' ');
+			++i;
+			continue;
+		}
+		int end = i;
+		float width = 0.0f;
+		while (text[end] && text[end] != ' ')
+			width += glyphAdvance(text[end++]);
+		if (x > rowStart() && x + width > TEXT_WIDTH)
+		{
+			++row;
+			x = rowStart();
+			y += LINE_HEIGHT;
+		}
+		for (; i < end && i < shown; ++i)
+		{
+			drawGlyph(text[i], x0 + x, y0 + y, color);
+			x += glyphAdvance(text[i]);
+		}
+	}
+}
+
+}
+
+bool dialogLoad()
+{
+	if (!texLoad("romfs:/ui_dialog.t3x", s_texture, TextureMemory::Vram))
+		return false;
+	for (int i = 0; i < DLG_RECT_COUNT + 95; ++i)
+	{
+		const DialogRect r = i < DLG_RECT_COUNT
+			? DIALOG_RECTS[i]
+			: DialogRect{ DIALOG_GLYPHS[i - DLG_RECT_COUNT].x, DIALOG_GLYPHS[i - DLG_RECT_COUNT].y,
+			              DIALOG_GLYPHS[i - DLG_RECT_COUNT].w, DIALOG_GLYPHS[i - DLG_RECT_COUNT].h };
+		s_sub[i] = {
+			(u16)r.w, (u16)r.h,
+			(float)r.x / DIALOG_ATLAS_SIZE, 1.0f - (float)r.y / DIALOG_ATLAS_SIZE,
+			(float)(r.x + r.w) / DIALOG_ATLAS_SIZE, 1.0f - (float)(r.y + r.h) / DIALOG_ATLAS_SIZE
+		};
+	}
+	return true;
+}
+
+void dialogExit()
+{
+	C3D_TexDelete(&s_texture);
+}
+
+void dialogReset()
+{
+	s_active = s_finished = false;
+	s_lines = nullptr;
+	s_count = s_line = s_ticks = 0;
+	s_progress = 0.0f;
+}
+
+void dialogStart(const DialogLine* lines, int count)
+{
+	dialogReset();
+	if (!lines || count <= 0)
+		return;
+	s_lines = lines;
+	s_count = count;
+	s_active = true;
+}
+
+bool dialogActive() { return s_active; }
+bool dialogFinished() { return s_finished; }
+bool dialogSpeakerTalking(int speaker)
+{
+	return typing() && s_lines && s_line < s_count && s_lines[s_line].speaker == speaker;
+}
+
+void dialogUpdate()
+{
+	if (!s_active)
+		return;
+	if (typing())
+	{
+		if (s_ticks % TEXT_SFX_TICKS == 0)
+			audioPlaySfx(SFX_TEXT);
+		s_progress += CHARS_PER_TICK;
+	}
+	++s_ticks;
+}
+
+bool dialogInput(u32 down)
+{
+	if (!s_active || !(down & (KEY_A | KEY_B)))
+		return false;
+	if (typing())
+	{
+		s_progress = (float)lineLength();
+		return true;
+	}
+	if (++s_line >= s_count)
+	{
+		s_active = false;
+		s_finished = true;
+		return true;
+	}
+	s_progress = 0.0f;
+	s_ticks = 0;
+	return true;
+}
+
+void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
+{
+	if (!s_active)
+		return;
+	const DialogLine& line = s_lines[s_line];
+	const float bw = DIALOG_BOX_W, bh = DIALOG_BOX_H;
+	const float bx = viewX + (viewWidth - bw) * 0.5f, by = viewY + viewHeight * 0.32f;
+
+	C2D_DrawRectSolid(bx + DIALOG_FILL_X, by + DIALOG_FILL_Y, 0.3f, DIALOG_FILL_W, DIALOG_FILL_H,
+	                  C2D_Color32(0, 0, 0, 185));
+	C2D_DrawImageAt(image(DLG_RECT_BOX_LEFT), bx, by, 0.301f);
+	drawStretched(DLG_RECT_BOX_MID, bx + 100.0f, by, bw - 200.0f, bh, 0.301f);
+	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), bx + bw - 100.0f, by, 0.301f);
+
+	const float fx = line.speaker == DLG_X || line.speaker == DLG_X_CLOSED ? bx - 5.0f : bx + bw - 34.0f;
+	const float fy = by + 38.0f;
+	C2D_DrawImageAt(image(mugshotRect(line.speaker)), fx + 3.0f, fy + 2.0f, 0.31f);
+	C2D_DrawImageAt(image(DLG_RECT_FRAME), fx, fy, 0.32f);
+
+	const int shown = (int)s_progress < lineLength() ? (int)s_progress : lineLength();
+	drawText(line.text, shown, bx + 23.0f, by + 8.0f, speakerColor(line.speaker),
+	         line.speaker == DLG_X || line.speaker == DLG_X_CLOSED);
+
+	if (!typing() && s_ticks % ARROW_CYCLE_TICKS < ARROW_VISIBLE_TICKS)
+		C2D_DrawImageAt(image(DLG_RECT_ARROW), bx + bw * 0.5f - 3.0f, by + bh - 8.0f, 0.33f);
+}
