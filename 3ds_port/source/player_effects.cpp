@@ -1,4 +1,5 @@
 /* Effects of the movement of X: dash smoke, wall smoke and wall sparks. */
+#include "desert_stage.h"
 #include "player_internal.h"
 #include "vfx.h"
 
@@ -41,6 +42,8 @@ void spawnAirJumpSpark(const Player* p)
 
 void spawnDashSmoke(const Player* p)
 {
+	if (desert::waterSuppressesSmoke())
+		return;
 	playerEffectsInit();
 	vfxSpawn(s_dashSmokeAnim,
 	         p->x - (float)p->facing * 10.0f, p->y - DASH_SMOKE_HALF_HEIGHT,
@@ -50,6 +53,8 @@ void spawnDashSmoke(const Player* p)
 /* The smoke that runs down the wall. */
 void spawnWallSmoke(Player* p)
 {
+	if (desert::waterSuppressesSmoke())
+		return;
 	/* wall_smoke.tscn holds its picture 18 pixels right of and above the
 	 * origin of the puff (5 more to the right when X looks right).  The
 	 * origin of X in the original game is 19 pixels left of the centre of

@@ -5,6 +5,7 @@
 #include <initializer_list>
 
 #include "boss_death.h"
+#include "boss_hud.h"
 #include "game_view.h"
 #include "tex_loader.h"
 
@@ -122,34 +123,12 @@ void drawGlows(float ox, float oy)
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
-void drawWarning(float x, float y, float width, float height)
+bossHud::WarningFrame warningFrame(int frame)
 {
-	// warning_label.tscn drives both sprites with AnimationPlayer keyframes.
-	constexpr int KEYS[] = { 0, 12, 54, 94, 138, 180, 228 };
-	constexpr float ALPHA[] = { 0.86f, 0.86f, 0.20f, 0.86f, 0.20f, 0.86f, 0.0f };
-	constexpr float SHADOW_ALPHA[] = { 0.72f, 0.72f, 0.39f, 0.72f, 0.39f, 0.72f, 0.0f };
-	constexpr int FRAME_KEYS[] = { 0, 2, 4, 6, 8, 10, 12, 197, 200, 202, 204, 206, 208 };
-	if (bog.ticks >= KEYS[6])
-		return;
-	int key = 0;
-	while (bog.ticks >= KEYS[key + 1])
-		++key;
-	const float t = (float)(bog.ticks - KEYS[key]) / (KEYS[key + 1] - KEYS[key]);
-	const float alpha = ALPHA[key] + (ALPHA[key + 1] - ALPHA[key]) * t;
-	const float shadowAlpha = SHADOW_ALPHA[key] + (SHADOW_ALPHA[key + 1] - SHADOW_ALPHA[key]) * t;
-	int frame = 0;
-	while (frame < 12 && bog.ticks >= FRAME_KEYS[frame + 1])
-		++frame;
-	const int shadow = bog.ticks >= 14 ? 6 : bog.ticks >= 4 ? (bog.ticks - 2) / 2 : 0;
-	const float cx = x + width * 0.5f + 1.0f;
-	const float cy = y + height * 0.5f - 5.0f;
-	// Approximate the original stage-wide red modulation with a translucent tint.
-	C2D_DrawRectSolid(x, y, 0.3f, width, height, C2D_Color32(140, 12, 12, (u8)(alpha * 49.0f)));
-	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, (u8)(shadowAlpha * 255.0f)), 1.0f);
-	drawSprite({ SB_WARNING, shadow, 0 }, cx + 1.0f, cy + 1.0f, false, &tint, 0.0f, 1.0f, 0.31f);
-	C2D_AlphaImageTint(&tint, alpha);
-	drawSprite({ SB_WARNING, frame <= 6 ? frame : 12 - frame, 0 }, cx, cy, false, &tint, 0.0f, 1.0f, 0.32f);
+	const SwampBossStep& step = swampBossSteps[swampBossAnims[SB_WARNING].start + frame];
+	if (step.rect < 0)
+		return {};
+	return { bossImage(step.rect), step.centerX2, step.centerY2 };
 }
 
 } // namespace
@@ -243,19 +222,12 @@ void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 		return;
 	}
 	if (bog.phase == Phase::Warning)
-		drawWarning(viewX, viewY, viewWidth, viewHeight);
+		bossHud::drawWarning(bog.ticks, viewX, viewY, viewWidth, viewHeight, warningFrame);
 	if (bog.phase < Phase::Intro || bog.phase == Phase::Exit || bossDeathFinished())
 		return;
 	const int shown = bog.phase == Phase::Intro ? bog.bar : bog.hp;
-	const C2D_Image bar = bossImage(SB_BAR_RECT);
-	const float x = viewX + viewWidth - bar.subtex->width - 3.0f;
-	const float y = viewY + 41.0f;
-	C2D_DrawImageAt(bar, x, y, 0.2f);
-	C2D_DrawRectSolid(x + 10.0f, y + 2.0f, 0.2f, 8.0f, 66.0f, C2D_Color32(24, 24, 24, 255));
-	for (int i = 0; i < shown && i < 32; ++i)
-		C2D_DrawImageAt(bossImage(SB_PIP_RECT), x + 10.0f, y + 64.0f - 2.0f * i, 0.2f);
-	for (int i = 32; i < shown; ++i)
-		C2D_DrawImageAt(bossImage(SB_PIP2_RECT), x + 10.0f, y + 64.0f - 2.0f * (i - 32), 0.2f);
+	bossHud::drawBar(shown, viewX, viewY, viewWidth,
+	                 bossImage(SB_BAR_RECT), bossImage(SB_PIP_RECT), bossImage(SB_PIP2_RECT));
 }
 
 } // namespace swamp::boss

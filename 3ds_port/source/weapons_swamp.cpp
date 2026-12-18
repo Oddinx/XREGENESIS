@@ -35,15 +35,6 @@ ShotAnims s_standard, s_shield;
 int s_shieldDust;
 ShieldContacts s_shieldContacts;
 
-void muzzle(const Player& player, float& x, float& y, int& direction)
-{
-	int dx, dy, behind;
-	muzzlePosition(&player, &dx, &dy, &behind);
-	direction = player.wallSliding ? -player.facing : player.facing;
-	x = player.x + (behind ? -player.facing : player.facing) * dx;
-	y = player.y + dy;
-}
-
 PlayerShot* spawn(ShotKind kind, float x, float y, int direction, const ShotAnims& anims)
 {
 	PlayerShot* shot = allocateShot();
@@ -166,14 +157,14 @@ void swampWeaponReset()
 	s_shieldContacts = {};
 }
 
-bool swampShootStandard(Player* p, const PlayerInput* input)
+static bool swampShootStandard(Player* p, const PlayerInput* input)
 {
 	if (s_specialCooldown > 0 || weaponsShotCount() >= weaponsShotLimit() ||
 	    gameStateWeaponAmmo(WEAPON_SWAMP) <= 0)
 		return false;
 	float x, y;
 	int direction;
-	muzzle(*p, x, y, direction);
+	shotOrigin(*p, x, y, direction);
 	const int aim = input && input->upHeld ? -1 : input && input->downHeld ? 1 : 0;
 	PlayerShot* shot = spawnBoulder(x + (p->facing < 0 ? -1.0f : 5.0f), y, direction, aim);
 	if (!shot)
@@ -184,13 +175,13 @@ bool swampShootStandard(Player* p, const PlayerInput* input)
 	return true;
 }
 
-bool swampShootCharged(Player* p)
+static bool swampShootCharged(Player* p)
 {
 	if (gameStateWeaponAmmo(WEAPON_SWAMP) <= 0)
 		return false;
 	float x, y;
 	int direction;
-	muzzle(*p, x, y, direction);
+	shotOrigin(*p, x, y, direction);
 	const float startupX = (direction < 0 ? -14.0f : 20.0f) + (p->facing < 0 ? 11.0f : -11.0f) - 2.0f;
 	PlayerShot* shot = spawn(SHOT_SWAMP_SHIELD, x + startupX,
 	                         y + (p->wallSliding ? -2.0f : 3.0f), direction, s_shield);
@@ -208,6 +199,19 @@ bool swampShootCharged(Player* p)
 	shot->fallAnim = s_shieldDust;
 	armShot(p, shot);
 	return true;
+}
+
+void swampShoot(Player* p, const PlayerInput* input, int charge)
+{
+	if (charge == 2)
+		swampShootCharged(p);
+	else
+		swampShootStandard(p, input);
+}
+
+bool swampCanCharge()
+{
+	return (gameState.upgradesUnlocked & UPGRADE_BUSTER) || gameState.debugSwampWeapon;
 }
 
 bool swampUpdateShot(PlayerShot& shot, const Player* player, float dt)

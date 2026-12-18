@@ -160,9 +160,18 @@ def build_swamp_assets(devkitpro):
 
 def build_snow_assets(devkitpro):
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
-    command = [sys.executable, str(ROOT / "tools" / "make_snow_stage_assets.py")]
+    for name in ("make_snow_stage_assets.py", "make_snow_boss_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / name)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
+def build_desert_assets(devkitpro):
+    command = [sys.executable, str(ROOT / "tools" / "make_desert_stage_assets.py")]
     print("+ " + " ".join(command))
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
 
 def build_gameplay_assets(devkitpro):
     """Pack the health bar and enemies and extract Intro Stage spawn markers."""
@@ -318,6 +327,7 @@ def main():
     build_fire_entities_assets(devkitpro)
     build_swamp_assets(devkitpro)
     build_snow_assets(devkitpro)
+    build_desert_assets(devkitpro)
     build_gameplay_assets(devkitpro)
     build_props_assets(devkitpro)
     build_beeblader_assets(devkitpro)

@@ -32,6 +32,7 @@
 #include "snow_enemies.h"
 #include "boss_snow.h"
 #include "snow_gimmicks.h"
+#include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_enemies.h"
 #include "tex_loader.h"
@@ -342,7 +343,7 @@ void drawEffects(void)
 	{
 		const Vfx* vfx = vfxAt(i);
 		float alpha;
-		if (!vfx)
+		if (!vfx || vfxIsDust(vfx->anim))
 			continue;
 
 		/* the effect fades out while it dies */
@@ -378,6 +379,7 @@ void drawEffects(void)
 			case DEBRIS_SWAMP_GIMMICKS: image = swamp::gimmicks::image(chunk->rect); break;
 			case DEBRIS_SWAMP_ENEMIES: image = swamp::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_GIMMICKS: image = snow::gimmicks::image(chunk->rect); break;
+			case DEBRIS_DESERT_GIMMICKS: image = desert::gimmicks::image(chunk->rect); break;
 			case DEBRIS_SNOW_ENEMIES: image = snow::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_BOSS: image = snow::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;

@@ -66,7 +66,9 @@ typedef enum
 	SHOT_SNOW_CHARGED
 } ShotKind;
 
-enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS };
+enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK };
+
+constexpr int DESERT_SHOT_HIT_WORDS = 3; // One bit per Desert wall or rack.
 
 /* One shot. */
 typedef struct
@@ -110,6 +112,7 @@ typedef struct
 	BusterTarget lastTarget; /* the target the shot hit last, so it hits it only once */
 	int lastIndex;
 	uint8_t swampHits;
+	uint32_t desertHits[DESERT_SHOT_HIT_WORDS];
 } PlayerShot;
 
 struct MuzzleFlash
@@ -134,6 +137,8 @@ struct BusterSweep
 	int skipIndex[MAX_SHOT_HITS];
 	int skipCount;
 	uint8_t swampHits;
+	WeaponId weapon;
+	const uint32_t* desertHits;
 
 	void test(float left, float top, float right, float bottom,
 	          BusterTarget kind, int slot, bool armor);

@@ -81,6 +81,7 @@ void drawFireBackground(const Player& player);
 void drawIntroBackground(void);
 
 // game_lighting.cpp
+void drawIntroBridgePiece(C2D_Image image, float worldX, float worldY, bool flip);
 void drawStageLighting();
 void drawFireLights();
 

@@ -2,7 +2,9 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <citro2d.h>
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,12 +19,17 @@
 #include "boss_snow.h"
 #include "camera.h"
 #include "collectibles.h"
+#include "desert_progression.h"
+#include "desert_stage.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "fire_entities.h"
 #include "fire_progression.h"
+#include "fire_spike_glow.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
+#include "intro_bridge_lights.h"
 #include "intro_progression.h"
 #include "menu.h"
 #include "pause_menu.h"
@@ -36,6 +43,7 @@
 #include "swamp_enemies.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_stage.h"
 #include "snow_progression.h"
@@ -96,12 +104,32 @@ static void drawLetterbox(void)
 #define STAGE_BACK3_LAYER 0
 #define STAGE_BACK_LAYER 1
 
+static void setBridgeTileTint(C2D_ImageTint& tint, const IntroBridgeTileLight& light, const StageLayer& map,
+                              u8 brightness, u8 opacity)
+{
+	constexpr C2D_Corner corners[] = { C2D_TopLeft, C2D_TopRight, C2D_BotLeft, C2D_BotRight };
+	for (int i = 0; i < 4; ++i)
+	{
+		const u8 shade = light.corners[i] * brightness / 255;
+		C2D_SetImageTint(&tint, corners[i], C2D_Color32(map.red * shade / 255,
+		                 map.green * shade / 255, map.blue * shade / 255, opacity), 1.0f);
+	}
+}
+
+template<typename LitTile>
+static const LitTile* firstLitCell(const LitTile* start, const LitTile* end, unsigned cell)
+{
+	return start == end ? end : std::lower_bound(start, end, cell,
+		[](const LitTile& tile, unsigned index) { return tile.cell < index; });
+}
+
 /* Draw the layers of the stage between the first and the last layer.
  *
  * Only the tiles that lie in the picture of the camera are drawn, and every
  * tile is moved by the place of the camera, so that the stage scrolls while
  * X walks through it.  The layers are drawn from the back to the front. */
-static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
+static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int offsetX = 0,
+                            u8 brightness = 255)
 {
 	const Stage* stage = stageGet();
 	int firstX;
@@ -114,22 +142,42 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
 		return;
 
 	/* Include the partly visible tiles at both edges of the viewport. */
-	firstX = floorDivInt(camPixelX, STAGE_TILE_SIZE);
-	lastX = floorDivInt(camPixelX + VIEW_WIDTH - 1, STAGE_TILE_SIZE);
+	firstX = floorDivInt(camPixelX - offsetX, STAGE_TILE_SIZE);
+	lastX = floorDivInt(camPixelX - offsetX + VIEW_WIDTH - 1, STAGE_TILE_SIZE);
 	firstY = floorDivInt(camPixelY, STAGE_TILE_SIZE);
 	lastY = floorDivInt(camPixelY + VIEW_HEIGHT - 1, STAGE_TILE_SIZE);
 
+	const bool intro = stageManagerCurrent() == STAGE_INTRO;
+	const bool bridgeLights = intro && gameState.lightsEnabled;
+	const bool spikeLights = isFire() && gameState.lightsEnabled;
+	const u8 layerBrightness = intro ? brightness * INTRO_TERRAIN_BRIGHTNESS / 255 : brightness;
 	for (layer = firstLayer; layer <= lastLayer && layer < stage->layerCount;
 	     ++layer)
 	{
 		const StageLayer* map = &stage->layers[layer];
-		const bool shaded = (map->red != 255 || map->green != 255 || map->blue != 255);
+		const IntroBridgeTileLight* light = nullptr;
+		const IntroBridgeTileLight* end = nullptr;
+		const FireSpikeGlowTile* spike = nullptr;
+		const FireSpikeGlowTile* lastSpike = nullptr;
+		if (bridgeLights && layer <= STAGE_FRONT_LAYER && introBridgeLightLayers[layer].count)
+		{
+			light = introBridgeLightLayers[layer].tiles;
+			end = light + introBridgeLightLayers[layer].count;
+		}
+		if (spikeLights && layer == FIRE_SPIKE_GLOW_LAYER)
+		{
+			spike = std::begin(fireSpikeGlowTiles);
+			lastSpike = std::end(fireSpikeGlowTiles);
+		}
+		const bool shaded = layerBrightness != 255 || map->red != 255 || map->green != 255 || map->blue != 255;
 		C2D_ImageTint tint;
 		if (shaded)
 		{
 			C2D_Flush();
 			C2D_SetTintMode(C2D_TintMult);
-			C2D_PlainImageTint(&tint, C2D_Color32(map->red, map->green, map->blue, opacity), 1.0f);
+			C2D_PlainImageTint(&tint, C2D_Color32(map->red * layerBrightness / 255,
+			                                   map->green * layerBrightness / 255,
+			                                   map->blue * layerBrightness / 255, opacity), 1.0f);
 		}
 		else if (opacity != 255)
 			C2D_AlphaImageTint(&tint, opacity / 255.0f);
@@ -143,6 +191,13 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
 
 			if (indexY < 0 || indexY >= stage->height)
 				continue;
+			const int rowOffset = indexY * stage->width;
+			if (light != end || spike != lastSpike)
+			{
+				const unsigned firstCell = rowOffset + std::max(0, firstX - stage->originX);
+				light = firstLitCell(light, end, firstCell);
+				spike = firstLitCell(spike, lastSpike, firstCell);
+			}
 
 			for (tileX = firstX; tileX <= lastX; ++tileX)
 			{
@@ -153,11 +208,13 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
 				if (indexX < 0 || indexX >= stage->width)
 					continue;
 
-				number = map->grid[indexY * stage->width + indexX];
+				const unsigned cell = rowOffset + indexX;
+				const IntroBridgeTileLight* bridgeLight = light != end && light->cell == cell ? light++ : nullptr;
+				number = map->grid[cell];
 				if (number == 0xFFFF)
 					continue;
 
-				params.pos.x = (float)VIEW_X + (float)(tileX * STAGE_TILE_SIZE) -
+				params.pos.x = (float)VIEW_X + (float)(tileX * STAGE_TILE_SIZE + offsetX) -
 				               (float)camPixelX;
 				params.pos.y = (float)VIEW_Y + (float)(tileY * STAGE_TILE_SIZE) -
 				               (float)camPixelY;
@@ -168,7 +225,20 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
 				params.depth = 0.0f;
 				params.angle = 0.0f;
 
-				C2D_DrawImage(stageTileImage(number), &params, layerTint);
+				const C2D_ImageTint* tileTint = layerTint;
+				C2D_ImageTint bridgeTint;
+				if (bridgeLight)
+				{
+					setBridgeTileTint(bridgeTint, *bridgeLight, *map, brightness, opacity);
+					tileTint = &bridgeTint;
+				}
+				if (spike != lastSpike && spike->cell == cell)
+				{
+					number = spike->tile;
+					tileTint = nullptr; // This tile already contains the ambient and red light.
+					++spike;
+				}
+				C2D_DrawImage(stageTileImage(number), &params, tileTint);
 				tilesDrawn++;
 			}
 		}
@@ -180,14 +250,14 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255)
 	}
 }
 
-static void drawSwampWaterBackground()
+static void drawWaterBackground(int layer)
 {
 	// water.gdshader multiplies the blue mask by the scene behind it.
 	// The source mask has binary alpha, so discard holes before multiplying.
 	C2D_Flush();
 	C3D_AlphaTest(true, GPU_GREATER, 0);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
-	drawStageLayers(SWAMP_WATER_BACKGROUND_LAYER, SWAMP_WATER_BACKGROUND_LAYER);
+	drawStageLayers(layer, layer);
 	C2D_Flush();
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
@@ -195,13 +265,13 @@ static void drawSwampWaterBackground()
 }
 
 /* Draw the layers of the stage that lie behind X. */
-static void drawStageBackground(void)
+static void drawStageBackground(u8 desertBrightness)
 {
 	if (stageManagerCurrent() == STAGE_SWAMP)
 	{
 		drawStageLayers(0, 1); // Swamp's two back layers are below the shutters (z=0).
 		swamp::drawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
-		drawSwampWaterBackground();
+		drawWaterBackground(SWAMP_WATER_BACKGROUND_LAYER);
 		drawStageLayers(SWAMP_WATER_BACKGROUND_LAYER + 1, SWAMP_WATER_BACK_LAYER - 1);
 		swamp::gimmicks::drawBack((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 		drawStageLayers(SWAMP_WATER_BACK_LAYER, SWAMP_WATER_BACK_LAYER, SWAMP_MUD_ALPHA);
@@ -213,6 +283,26 @@ static void drawStageBackground(void)
 		drawStageLayers(0, SNOW_MID_LAYER);
 		snow::drawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 		snow::gimmicks::drawBack((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_DESERT)
+	{
+		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
+		for (int layer = 0; layer < DESERT_WATER_BACKGROUND_LAYER; ++layer)
+		{
+			drawStageLayers(layer, layer, 255, 0, desertBrightness);
+			desert::drawTileLights(layer);
+		}
+		desert::drawSpinningLampBeams(ox, oy);
+		desert::drawMonitors(ox, oy, desertBrightness);
+		desert::drawSpinningLamps(ox, oy, desertBrightness, false);
+		desert::gimmicks::drawBack(ox, oy, desertBrightness);
+		drawWaterBackground(DESERT_WATER_BACKGROUND_LAYER);
+		drawStageLayers(DESERT_MID_LAYER, DESERT_MID_LAYER, 255, 0, desertBrightness);
+		desert::drawTileLights(DESERT_MID_LAYER);
+		desert::drawSpinningLamps(ox, oy, desertBrightness, true);
+		desert::drawDoors(ox, oy, desertBrightness);
+		desert::gimmicks::drawTerrain(ox, oy, desertBrightness);
 		return;
 	}
 	if (isFire())
@@ -230,7 +320,7 @@ static void drawStageBackground(void)
 }
 
 /* Draw the layer of the stage that lies in front of X. */
-static void drawStageForeground(void)
+static void drawStageForeground(const Player& player, u8 desertBrightness, u8 desertTerrainBrightness)
 {
 	if (stageManagerCurrent() == STAGE_SWAMP)
 	{
@@ -249,6 +339,20 @@ static void drawStageForeground(void)
 		snow::drawPlacedPickups(ox, oy);
 		drawStageLayers(SNOW_FRONT2_LAYER, SNOW_FRONT_LAYER);
 		snow::drawParallax(true);
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_DESERT)
+	{
+		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
+		desert::drawPlacedPickups(ox, oy);
+		desert::drawWaterBubbles(ox, oy);
+		// Front contains sand edges that continue the Mid terrain through the dust.
+		drawStageLayers(DESERT_FRONT_LAYER, DESERT_FRONT_LAYER, 255, 0, desertTerrainBrightness);
+		desert::drawWaterSurface(ox, oy);
+		drawStageLayers(DESERT_WATER_FOREGROUND_LAYER, DESERT_WATER_FOREGROUND_LAYER, 51, 0, desertBrightness);
+		desert::gimmicks::drawFront(ox, oy);
+		desert::drawParallax(player, true);
+		drawStageLayers(DESERT_FRONT2_LAYER, DESERT_FRONT2_LAYER, 255, DESERT_FRONT2_OFFSET_X, desertBrightness);
 		return;
 	}
 	if (isFire())
@@ -290,6 +394,9 @@ void renderFrame(const FrameInfo& info)
 	const bool introStage = stageManagerCurrent() == STAGE_INTRO;
 	const bool swampStage = stageManagerCurrent() == STAGE_SWAMP;
 	const bool snowStage = stageManagerCurrent() == STAGE_SNOW;
+	const bool desertStage = stageManagerCurrent() == STAGE_DESERT;
+	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
+	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
 	if (fireStage)
 	{
 		drawFireBackground(player);
@@ -305,7 +412,14 @@ void renderFrame(const FrameInfo& info)
 		swamp::drawParallax(false);
 	else if (snowStage)
 		snow::drawParallax(false);
-	drawStageBackground();
+	else if (desertStage)
+	{
+		desert::drawParallax(player, false);
+		desert::drawDustParticles(desert::DustLayer::Far);
+		if (backgroundShade)
+			drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(0, 0, 0, backgroundShade));
+	}
+	drawStageBackground(255 - backgroundShade);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
 	if (introStage)
@@ -335,6 +449,8 @@ void renderFrame(const FrameInfo& info)
 		swamp::gimmicks::drawBoxes(offsetX, offsetY);
 		upgradePodDraw(offsetX, offsetY);
 	}
+	else if (desertStage)
+		desert::gimmicks::drawRacks(offsetX, offsetY);
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
@@ -379,7 +495,7 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
-	drawStageForeground();
+	drawStageForeground(player, 255 - caveShade, 255 - backgroundShade);
 	bossDeathDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	/* Lights affect the world only: composed before the HUD, dialogue and pause menu. */
 	lightingComposite();
@@ -399,6 +515,9 @@ void renderFrame(const FrameInfo& info)
 		swamp::drawRain(player);
 	if (snowStage)
 		snow::drawSnow(player);
+	// Desert's ColorRect covers the finished world. The HUD draws above it.
+	if (desertStage)
+		desert::drawDustStorm();
 	if (wakeDark > 0.0f)
 		drawRect((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT,
 		         C2D_Color32(0, 0, 0, (u8)(wakeDark * 255.0f)), 0.1f);

@@ -2,7 +2,9 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <citro2d.h>
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +23,7 @@
 #include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
+#include "intro_bridge_lights.h"
 #include "intro_progression.h"
 #include "menu.h"
 #include "pause_menu.h"
@@ -34,6 +37,90 @@
 #include "weapons.h"
 
 namespace gameview {
+
+static const IntroBridgeTileLight* bridgeLightAt(const Stage& stage, int x, int y)
+{
+	const unsigned column = x - stage.originX, row = y - stage.originY;
+	if (column >= (unsigned)stage.width || row >= (unsigned)stage.height)
+		return nullptr;
+	const unsigned cell = row * stage.width + column;
+	const auto* end = std::end(introMidBridgeLights);
+	const auto* light = std::lower_bound(std::begin(introMidBridgeLights), end, cell,
+		[](const IntroBridgeTileLight& sample, unsigned index) { return sample.cell < index; });
+	return light != end && light->cell == cell ? light : nullptr;
+}
+
+static u8 bridgeShadeAt(const IntroBridgeTileLight& light, float x, float y)
+{
+	const float u = x / STAGE_TILE_SIZE, v = y / STAGE_TILE_SIZE;
+	const u8* c = light.corners;
+	// Use the same two triangles as the matching road tile.
+	const float shade = u + v <= 1.0f ? c[0] + (c[1] - c[0]) * u + (c[2] - c[0]) * v
+	                                : c[3] + (c[2] - c[3]) * (1.0f - u) + (c[1] - c[3]) * (1.0f - v);
+	return (u8)(shade + 0.5f);
+}
+
+static void tintBridgePiece(C2D_ImageTint& tint, const IntroBridgeTileLight& light,
+                            float left, float top, float right, float bottom)
+{
+	const u8 tl = bridgeShadeAt(light, left, top), tr = bridgeShadeAt(light, right, top);
+	const u8 bl = bridgeShadeAt(light, left, bottom), br = bridgeShadeAt(light, right, bottom);
+	C2D_SetImageTint(&tint, C2D_TopLeft, C2D_Color32(tl, tl, tl, 255), 1.0f);
+	C2D_SetImageTint(&tint, C2D_TopRight, C2D_Color32(tr, tr, tr, 255), 1.0f);
+	C2D_SetImageTint(&tint, C2D_BotLeft, C2D_Color32(bl, bl, bl, 255), 1.0f);
+	C2D_SetImageTint(&tint, C2D_BotRight, C2D_Color32(br, br, br, 255), 1.0f);
+}
+
+void drawIntroBridgePiece(C2D_Image image, float worldX, float worldY, bool flip)
+{
+	const Tex3DS_SubTexture& rect = *image.subtex;
+	const float left = roundf(worldX) - rect.width * 0.5f, top = roundf(worldY) - rect.height * 0.5f;
+	const float right = left + rect.width, bottom = top + rect.height;
+	const float firstX = fmaxf(left, camPixelX), lastX = fminf(right, camPixelX + VIEW_WIDTH);
+	const float firstY = fmaxf(top, camPixelY), lastY = fminf(bottom, camPixelY + VIEW_HEIGHT);
+	if (firstX >= lastX || firstY >= lastY)
+		return;
+
+	const float offsetX = VIEW_X - camPixelX, offsetY = VIEW_Y - camPixelY;
+	const u8 ambient = INTRO_TERRAIN_BRIGHTNESS;
+	C2D_ImageTint ambientTint;
+	C2D_PlainImageTint(&ambientTint, C2D_Color32(ambient, ambient, ambient, 255), 1.0f);
+	const Stage* stage = stageGet();
+	C2D_SetTintMode(C2D_TintMult);
+	if (!stage || !gameState.lightsEnabled)
+		C2D_DrawImageAt(image, left + offsetX, top + offsetY, 0.0f, &ambientTint, flip ? -1.0f : 1.0f);
+	else
+	{
+		const float startU = flip ? rect.right : rect.left;
+		const float endU = flip ? rect.left : rect.right;
+		const float du = (endU - startU) / rect.width;
+		const float dv = (rect.bottom - rect.top) / rect.height;
+		for (int ty = (int)floorf(firstY / STAGE_TILE_SIZE); ty * STAGE_TILE_SIZE < lastY; ++ty)
+		{
+			const float gridY = ty * STAGE_TILE_SIZE;
+			const float y0 = fmaxf(gridY, top), y1 = fminf(gridY + STAGE_TILE_SIZE, bottom);
+			for (int tx = (int)floorf(firstX / STAGE_TILE_SIZE); tx * STAGE_TILE_SIZE < lastX; ++tx)
+			{
+				const float gridX = tx * STAGE_TILE_SIZE;
+				const float x0 = fmaxf(gridX, left), x1 = fminf(gridX + STAGE_TILE_SIZE, right);
+				Tex3DS_SubTexture part = rect;
+				part.left = startU + (x0 - left) * du;
+				part.right = startU + (x1 - left) * du;
+				part.top = rect.top + (y0 - top) * dv;
+				part.bottom = rect.top + (y1 - top) * dv;
+				const IntroBridgeTileLight* light = bridgeLightAt(*stage, tx, ty);
+				C2D_ImageTint tint;
+				if (light)
+					tintBridgePiece(tint, *light, x0 - gridX, y0 - gridY, x1 - gridX, y1 - gridY);
+				const C2D_DrawParams params = { { x0 + offsetX, y0 + offsetY, x1 - x0, y1 - y0 },
+				                                { 0.0f, 0.0f }, 0.0f, 0.0f };
+				C2D_DrawImage({ image.tex, &part }, &params, light ? &tint : &ambientTint);
+			}
+		}
+	}
+	C2D_Flush();
+	C2D_SetTintMode(C2D_TintSolid);
+}
 
 static void drawRadialLight(float worldX, float worldY, float rx, float ry, u32 color)
 {
@@ -95,102 +182,18 @@ static void drawRoomLights()
 	drawRadialLight(56, -45, 28.0f, 29.0f, screenGlow);
 }
 
-struct Streetlight
-{
-	int headX, headY;
-	int beamX, beamY;
-	int roadX, roadY;
-};
-
-// FX/LampLights origins and Landscape/BridgeLights sprite centers.
-static constexpr Streetlight FRONT_STREETLIGHTS[] = {
-	{1413, -807, 1339, -730, 1320, -685}, {2264, -773, 2188, -697, 2169, -653},
-	{3511, -901, 3435, -827, 3416, -768}, {4276, -903, 4203, -826, 4175, -749},
-	{4550, -903, 4473, -821, 4454, -781}, {5108, -824, 5035, -749, 5014, -703},
-	{6660, -856, 6589, -779, 6573, -722}
-};
-
-struct RearStreetlight { int headX, headY, roadX, roadY; };
-static constexpr RearStreetlight REAR_STREETLIGHTS[] = {
-	{1772, -796, 1720, -717}, {2477, -733, 2424, -653}, {3277, -828, 3225, -747},
-	{4397, -859, 4345, -781}, {4909, -812, 4857, -733}, {5868, -717, 5815, -637},
-	{6462, -781, 6440, -748}
-};
-
-static void drawStreetlightBeam(float left, float top, float scale, bool rear)
-{
-	const float x = left - camPixelX;
-	const float y = top - camPixelY;
-	const float width = streetlightBeam.subtex->width * scale;
-	const float height = streetlightBeam.subtex->height * scale;
-	if (x + width <= 0.0f || x >= VIEW_WIDTH || y + height <= 0.0f || y >= VIEW_HEIGHT)
-		return;
-
-	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(251, 242, 54, rear ? 10 : 14), 1.0f);
-	C2D_DrawImageAt(streetlightBeam, VIEW_X + x, VIEW_Y + y, 0.0f, &tint, scale, scale);
-}
-
-static void drawRoadPool(int x, int roadY, bool rear)
-{
-	const int radius = rear ? 30 : 48;
-	if (x + radius <= camPixelX || x - radius >= camPixelX + VIEW_WIDTH ||
-	    roadY + 24 <= camPixelY || roadY - 24 >= camPixelY + VIEW_HEIGHT)
-		return;
-
-	const int floorY = worldColumnFloor(x, roadY - 4);
-	if (floorY <= roadY + 4)
-		drawRadialLight(x, floorY + 3, radius, rear ? 11.0f : 17.0f,
-		                C2D_Color32(251, 226, 161, rear ? 28 : 50));
-}
-
-static void drawHighwayLights()
-{
-	// FX/BridgeLights uses a 64 px mask at scale 1.7 to light the supports.
-	static constexpr int supports[][2] = {
-		{1135, -638}, {1280, -640}, {1425, -638}, {1568, -638}, {1713, -670}, {1824, -671},
-		{1936, -669}, {2128, -606}, {2272, -606}, {2400, -605}, {2544, -607}, {3520, -734},
-		{3695, -702}, {3840, -702}, {3984, -701}, {4128, -702}, {4288, -734}, {4433, -732},
-		{4561, -734}, {4705, -734}, {4895, -686}, {5120, -654}, {5231, -654}, {5440, -590},
-		{5568, -589}, {5695, -590}, {5792, -589}, {5905, -590}, {6672, -687}, {7777, -687}
-	};
-	for (const auto& light : supports)
-		drawRadialLight(light[0], light[1], 54.4f, 54.4f, C2D_Color32(204, 202, 194, 80));
-	for (const Streetlight& lamp : FRONT_STREETLIGHTS)
-	{
-		// The cone child sits at (-9, 4), rotated 43 degrees from vertical.
-		drawSpotlight(lamp.beamX - 9, lamp.beamY + 4, 155.1f, 330.0f, 0.75049156f,
-		              C2D_Color32(148, 141, 103, 47));
-		drawRadialLight(lamp.headX, lamp.headY, 27.0f, 24.0f, C2D_Color32(255, 247, 214, 61));
-		drawRoadPool(lamp.roadX, lamp.roadY, false);
-	}
-	for (const RearStreetlight& lamp : REAR_STREETLIGHTS)
-	{
-		drawRadialLight(lamp.headX, lamp.headY, 22.0f, 22.0f, C2D_Color32(255, 247, 214, 47));
-		drawRoadPool(lamp.roadX, lamp.roadY, true);
-	}
-}
-
 static void drawStreetlightBeams()
 {
-	const float halfWidth = streetlightBeam.subtex->width * 0.5f;
-	const float halfHeight = streetlightBeam.subtex->height * 0.5f;
-	constexpr float tipX = 129.0f;
-	for (const Streetlight& beam : FRONT_STREETLIGHTS)
+	const float width = streetlightBeam.subtex->width, height = streetlightBeam.subtex->height;
+	for (const IntroBridgeBeam& beam : introBridgeBeams)
 	{
-		const float top = beam.beamY - halfHeight;
-		const float drop = beam.roadY - top;
-		// Extend the beam over the breakable deck if the original crop falls short.
-		const float scale = drop >= 2.0f * halfHeight ? drop / 132.0f : 1.0f;
-		const float left = beam.beamX - halfWidth + tipX * (1.0f - scale);
-		drawStreetlightBeam(left, top, scale, false);
-	}
-
-	// Align the crop's tip to each rear lamp, then fit its bright section to the road.
-	for (const RearStreetlight& lamp : REAR_STREETLIGHTS)
-	{
-		const float scale = (lamp.roadY - lamp.headY) / 120.0f;
-		drawStreetlightBeam(lamp.headX - tipX * scale, lamp.headY, scale, true);
+		const float x = roundf(beam.x - camPixelX - width * 0.5f);
+		const float y = roundf(beam.y - camPixelY - height * 0.5f);
+		if (x + width <= 0.0f || x >= VIEW_WIDTH || y + height <= 0.0f || y >= VIEW_HEIGHT)
+			continue;
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32(251, 242, 54, beam.opacity), 1.0f);
+		C2D_DrawImageAt(streetlightBeam, VIEW_X + x, VIEW_Y + y, 0.0f, &tint);
 	}
 }
 
@@ -207,7 +210,6 @@ static u32 busterGlowColor(ShotKind kind, u8 alpha)
 
 void drawStageLighting()
 {
-	// The world atlases already contain the ambient palette.
 	C2D_Flush();
 	// Clip the additive sprites to the viewport in tilted GPU coordinates.
 	C3D_SetScissor(GPU_SCISSOR_NORMAL, TOP_HEIGHT - VIEW_BOTTOM, TOP_WIDTH - VIEW_RIGHT,
@@ -217,8 +219,6 @@ void drawStageLighting()
 	drawRoomLights();
 	bossDeathDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
 	propsDrawRailGlows((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
-	drawHighwayLights();
-	drawStreetlightBeams();
 
 	const MuzzleFlash* flash = weaponsMuzzleFlash();
 	if (flash)
@@ -259,9 +259,11 @@ void drawStageLighting()
 	}
 
 	C2D_Flush();
-	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+	drawStreetlightBeams();
+	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 }
 
 void drawFireLights()
@@ -271,7 +273,7 @@ void drawFireLights()
 	               TOP_HEIGHT - VIEW_Y, TOP_WIDTH - VIEW_X);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
 	C2D_SetTintMode(C2D_TintSolid);
-	/* With the light table on, it already holds the spike and wall lights of Fire. */
+	/* With the light table on, it already holds the wall lights of Fire. */
 	if (!gameState.lightsEnabled)
 		feDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
 	fireBossDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);

@@ -50,8 +50,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ambient_palette import bake_ambient
-
 try:
     from PIL import Image
 except ImportError:  # pragma: no cover - Pillow is required for the build
@@ -490,7 +488,28 @@ def build_atlas(cells_by_layer, tileset: Tileset):
 # --------------------------------------------------------------------------
 # The stage data
 # --------------------------------------------------------------------------
-def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cells, spawn):
+def add_solid_rects(collision, shapes, shape_numbers, rects, width, origin_x, origin_y):
+    """Merge world-space rectangles into the tile masks at pixel centers."""
+    size = TILE_SIZE
+    for left, top, right, bottom in rects:
+        for ty in range(top // size, (bottom - 1) // size + 1):
+            first_row = max(top - ty * size, 0)
+            last_row = min(bottom - ty * size, size)
+            bits = (1 << last_row) - (1 << first_row)
+            for tx in range(left // size, (right - 1) // size + 1):
+                offset = (ty - origin_y) * width + tx - origin_x
+                mask = shapes[collision[offset]].copy()
+                first_column = max(left - tx * size, 0)
+                last_column = min(right - tx * size, size)
+                for column in range(first_column, last_column):
+                    mask[column] |= bits
+                number = shape_numbers.setdefault(tuple(mask), len(shapes))
+                if number == len(shapes):
+                    shapes.append(mask)
+                collision[offset] = number
+
+
+def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cells, spawn, *, solid_rects=()):
     """Return the bytes of the stage file and a short report."""
     # The map reaches from the smallest to the biggest place of a cell of
     # every layer that is drawn.
@@ -499,6 +518,14 @@ def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cell
     min_y = min(cell[1] for name, *_ in STAGE_LAYERS for cell in cells_by_layer[name])
     max_y = max(cell[1] for name, *_ in STAGE_LAYERS for cell in cells_by_layer[name])
 
+    pixel_rects = [tuple(math.ceil(side - 0.5) for side in rect) for rect in solid_rects]
+    pixel_rects = [rect for rect in pixel_rects if rect[0] < rect[2] and rect[1] < rect[3]]
+    for left, top, right, bottom in pixel_rects:
+        min_x = min(min_x, left // TILE_SIZE)
+        min_y = min(min_y, top // TILE_SIZE)
+        max_x = max(max_x, (right - 1) // TILE_SIZE)
+        max_y = max(max_y, (bottom - 1) // TILE_SIZE)
+
     width = max_x - min_x + 1
     height = max_y - min_y + 1
     cells = width * height
@@ -506,7 +533,7 @@ def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cell
     # The collision of the stage.  It is one byte for every cell of the map:
     # the number of the shape of the collision of the tile.  The shape 0 is
     # the empty shape, so a cell that carries no collision holds the 0.  Only
-    # the layer "Mid" carries collision.
+    # the layer "Mid" carries tile collision.
     shapes = [[0] * TILE_SIZE]
     shapeNumbers: dict[tuple[int, ...], int] = {}
     collision = [0] * cells
@@ -526,6 +553,7 @@ def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cell
             shapes.append(mask)
         x, y = cell[0], cell[1]
         collision[(y - min_y) * width + (x - min_x)] = number
+    add_solid_rects(collision, shapes, shapeNumbers, pixel_rects, width, min_x, min_y)
 
     # The grids of the layers.
     grids = []
@@ -740,9 +768,13 @@ def main() -> int:
     ROMFS_DIR.mkdir(parents=True, exist_ok=True)
     STAGE_BIN.write_bytes(data)
     write_tile_animations(frames, animations)
+    from intro_bridge_lights import export_intro_bridge_lights
+    export_intro_bridge_lights(SCENE_PATH, RESOURCES, STAGE_LAYERS, cells_by_layer, report, TILE_SIZE,
+                               ROOT / "generated/intro_bridge_lights.h")
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    bake_ambient(canvas).save(ATLAS_PNG)
+    # The tile renderer applies the source ambient and bridge lights together.
+    canvas.save(ATLAS_PNG)
 
     if not args.no_texture:
         devkitpro = find_devkitpro()

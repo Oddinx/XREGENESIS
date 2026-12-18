@@ -28,6 +28,7 @@ extern MuzzleFlash s_muzzleFlash;
 /* The tip of the cannon of X: sideways with the sign of the way X looks, upwards, and whether
  * the tip is behind X because he slides down a wall. */
 void muzzlePosition(const Player* p, int* dx, int* dy, int* behind);
+void shotOrigin(const Player& player, float& x, float& y, int& direction);
 
 /* A free place of the pool, NULL when the pool is full.  The shot is moved from the next update
  * on; use allocateShotNextFrame() for a shot made while the pool is being walked. */
@@ -47,9 +48,6 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX);
 /* Forget the charge and stop its sound. */
 void cancelCharge();
 
-/* True while a special weapon may be charged (player.gd: only with the Helmet upgrade; the
- * pause menu toggle lets the fire weapon be charged for testing). */
-bool specialChargeAllowed();
 int specialCooldownFrames();
 
 /* The weapon of Arson Vulpine (weapons_fire.cpp). */
@@ -57,19 +55,15 @@ int specialCooldownFrames();
 /* Looks up the pictures of the fire shots; call from weaponsReset(). */
 void fireReset();
 
-/* Lets a volley of the standard fire shot go out.  False when the weapon may not fire, which
- * leaves the energy alone. */
-bool fireShootStandard(Player* p, const PlayerInput* input);
+void fireShoot(Player* p, const PlayerInput* input, int charge);
+bool fireCanCharge();
 
 /* One big fireball and three small ones at the given place, without energy or cooldown.  Gives
  * back the big one, NULL when the pool is full. */
 PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType);
 
-/* Lets the wall of the charged fire shot go out.  False when the weapon may not fire. */
-bool fireShootCharged(Player* p);
-
 /* One step of a shot of the fire weapon, hit test included.  False when the shot is over. */
-bool fireUpdateShot(PlayerShot& s, float dt);
+bool fireUpdateShot(PlayerShot& s, const Player*, float dt);
 
 struct ShieldContacts
 {
@@ -80,14 +74,13 @@ struct ShieldContacts
 
 void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts);
 void swampWeaponReset();
-bool swampShootStandard(Player* p, const PlayerInput* input);
-bool swampShootCharged(Player* p);
+void swampShoot(Player* p, const PlayerInput* input, int charge);
+bool swampCanCharge();
 bool swampUpdateShot(PlayerShot& shot, const Player* player, float dt);
 
 void snowWeaponReset();
 PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted);
-bool snowShootStandard(Player* p);
-bool snowShootCharged(Player* p);
-bool snowUpdateShot(PlayerShot& shot, float dt);
+void snowShoot(Player* p, const PlayerInput* input, int charge);
+bool snowUpdateShot(PlayerShot& shot, const Player*, float dt);
 
 } // namespace weapons

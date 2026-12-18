@@ -12,7 +12,6 @@ constexpr float SPAWN_X = 6785.0f;
 constexpr float SPAWN_Y = -273.0f;
 constexpr int MAX_HP = 64;
 constexpr int INVULN_TICKS = 60;
-constexpr int WARNING_TICKS = 236;
 
 enum class Phase { Dormant, RunIn, Warning, Appear, Dialogue, Intro, Fight, Dying, Exit };
 enum class Action

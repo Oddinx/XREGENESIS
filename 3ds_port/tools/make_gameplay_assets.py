@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+import audit_godot_stage as godot
 from ambient_palette import bake_ambient
 from make_stage_assets import find_devkitpro, find_tex3ds
 
@@ -98,7 +99,7 @@ def health_frame():
     return frame
 
 
-def pack_animations(atlas, scenes, trim=False):
+def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60):
     images = {}
     steps = []
     animations = []
@@ -151,7 +152,7 @@ def pack_animations(atlas, scenes, trim=False):
                                     center_y2 = top + bottom - h
                                     frame = frame.crop(bounds)
                             index = atlas.add(frame)
-                        ticks = max(1, round(float(duration) * 60 / float(speed)))
+                        ticks = max(1, round(float(duration) * ticks_per_second / float(speed)))
                         steps.append((index, ticks, center_x2, center_y2))
                     if len(steps) == start:
                         raise ValueError(f"Animation {anim} in {path} has no frames")
@@ -456,6 +457,86 @@ def pack_hud_extras(atlas, steps, animations, hud_frames):
     return pips, digits
 
 
+def intro_ball_lights():
+    """Read Intro's ambient and the Ball De Voux lights that reach its sprite."""
+    exts, _, nodes = godot.parse(SOURCE / "scenes/Enemies/ball_de_voux.tscn")
+    _, _, intro = godot.parse(SOURCE / "scenes/Levels/intro_level.tscn")
+    ambient = intro["AmbientLight"]
+    assert ambient.props["blend_mode"] == "1"
+    darkening = float(ambient.props["energy"])
+    menu = (SOURCE / "scripts/Menu/menu_player.gd").read_text(encoding="utf-8")
+    ambient_level, = set(map(float, re.findall(
+        r'GameManager\.ambient_level = ([\d.]+)\s+TransitionScreen\.transition\("res://scenes/Levels/intro_level\.tscn"',
+        menu)))
+    sprite = nodes["AnimatedSprite2D"]
+    sprite_mask = int(sprite.props["light_mask"])
+    lights = []
+    for node in nodes.values():
+        if node.type != "PointLight2D" or not int(node.props["range_item_cull_mask"]) & sprite_mask:
+            continue
+        assert node.props.get("blend_mode", "0") == "0"
+        with Image.open(SOURCE / godot.res_path(node.props["texture"], exts)) as image:
+            gradient = image.convert("RGBA")
+        x, y = godot.vec(node, "position")
+        scale = float(node.props["texture_scale"])
+        r, g, b, a = map(float, node.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(","))
+        energy = (float(node.props["energy"]) + ambient_level) * a
+        lights.append((x, y, scale, gradient, (r * energy, g * energy, b * energy), node.name == "GlowLight"))
+    return 1 - darkening, godot.vec(sprite, "position"), lights
+
+
+def light_intro_ball_frame(frame, cx2, cy2, flipped, ambient, sprite_origin, lights):
+    """Keep the frame unflipped so the existing animation renderer can mirror it."""
+    width, height = frame.size
+    side = -1 if flipped else 1
+    x0 = sprite_origin[0] + (cx2 - width) * 0.5 + 0.5
+    y0 = sprite_origin[1] + (cy2 - height) * 0.5 + 0.5
+    pixels = []
+    for i, (r, g, b, alpha) in enumerate(frame.getdata()):
+        if alpha == 0:
+            pixels.append((0, 0, 0, 0))
+            continue
+        px, py = side * (x0 + i % width), y0 + i // width
+        gain = [ambient] * 3
+        for x, y, scale, gradient, intensities, follows_facing in lights:
+            lx = x * side if follows_facing else x
+            u = (px - lx) / (gradient.width * scale) + 0.5
+            v = (py - y) / (gradient.height * scale) + 0.5
+            if 0 <= u < 1 and 0 <= v < 1:
+                *rgb, opacity = gradient.getpixel((int(u * gradient.width), int(v * gradient.height)))
+                for channel, (value, intensity) in enumerate(zip(rgb, intensities)):
+                    gain[channel] += value * opacity * intensity / (255 * 255)
+        pixels.append(tuple(min(255, round(value * factor)) for value, factor in zip((r, g, b), gain)) + (alpha,))
+    result = Image.new("RGBA", frame.size)
+    result.putdata(pixels)
+    return result
+
+
+def pack_intro_ball_appearance(extra, steps, animations):
+    """Add Intro's lit facings while preserving the shared slots and their original colors."""
+    ambient, sprite_origin, lights = intro_ball_lights()
+    baked = bake_ambient(extra.image)
+    boxes = [(x, y, x + w, y + h) for x, y, w, h in extra.rects]
+    frames = [baked.crop(box) for box in boxes]
+    for name, start, count, loop in tuple(animations):
+        if name not in ("BALL_DE_VOUX_WALK", "BALL_DE_VOUX_TURN"):
+            continue
+        for facing, flip in (("LEFT", False), ("RIGHT", True)):
+            animations.append((f"INTRO_LIT_{name}_{facing}", len(steps), count, loop))
+            for rect, ticks, cx2, cy2 in steps[start:start + count]:
+                frame = extra.image.crop(boxes[rect])
+                steps.append((len(frames), ticks, cx2, cy2))
+                frames.append(light_intro_ball_frame(frame, cx2, cy2, flip, ambient, sprite_origin, lights))
+
+    # Pack taller sprites first and keep the logical rectangle indices used by existing clips.
+    packed = Atlas()
+    packed_indices = [0] * len(frames)
+    for i in sorted(range(len(frames)), key=lambda i: (frames[i].height, frames[i].width), reverse=True):
+        packed_indices[i] = packed.add(frames[i])
+    extra.image = packed.image
+    extra.rects = [packed.rects[i] for i in packed_indices]
+
+
 def main():
     atlas = Atlas()
     steps, anims = pack_animations(atlas, ANIMATIONS)
@@ -473,15 +554,16 @@ def main():
     with Image.open(missile) as image:
         extra_anims.append(("CITY_STORMER_MISSILE", len(extra_steps), 1, 1))
         extra_steps.append((extra.add(image.convert("RGBA")), 1, 0, 0))
-    anims.extend((name, start + len(steps), count, loop) for name, start, count, loop in extra_anims)
-    steps.extend((i + extra_rect_start if i >= 0 else -1, ticks, x2, y2)
-                 for i, ticks, x2, y2 in extra_steps)
     extra_enemies = ("ball_de_voux", "pusher", "smasher", "city_stormer", "birdy")
     debris.update(pack_debris(extra, extra_enemies, extra_rect_start))
     smasher_claws = []
     for part in (7, 8):
         with Image.open(SOURCE / f"assets/sprites/Enemies/smasher/BrokenPart{part}.png") as image:
             smasher_claws.append(extra.add(image.convert("RGBA")) + extra_rect_start)
+    pack_intro_ball_appearance(extra, extra_steps, extra_anims)
+    anims.extend((name, start + len(steps), count, loop) for name, start, count, loop in extra_anims)
+    steps.extend((i + extra_rect_start if i >= 0 else -1, ticks, x2, y2)
+                 for i, ticks, x2, y2 in extra_steps)
     scene = (SOURCE / "scenes/Levels/intro_level.tscn").read_text(encoding="utf-8")
     scene_sections = sections(scene)
     spawns = extract_spawns(scene_sections)
@@ -506,7 +588,7 @@ def main():
     with TemporaryDirectory(prefix="intro_gameplay_") as directory:
         for sheet, target in ((atlas, output), (extra, extra_output)):
             png = Path(directory) / f"{target.stem}.png"
-            image = bake_ambient(sheet.image)
+            image = bake_ambient(sheet.image) if sheet is atlas else sheet.image
             if sheet is atlas:
                 for index in hud_rects:
                     x, y, w, h = atlas.rects[index]

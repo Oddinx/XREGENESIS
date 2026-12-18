@@ -577,7 +577,7 @@ void feDrawFlames(float ox, float oy)
 	feEnemiesDrawFlames(ox, oy);
 }
 
-// Additive SpikeLights (43 SmallLight nodes: color 1.0/0.285/0.223, scale 0.5 -> r=16) and WallLights.
+// Additive highlights for the animated wall fixtures.
 void feDrawLights(float ox, float oy, C2D_Image radialLight)
 {
 	if (!s_loaded)
@@ -591,12 +591,6 @@ void feDrawLights(float ox, float oy, C2D_Image radialLight)
 		float s = 2.0f * radius / radialLight.subtex->width;
 		C2D_DrawImageAt(radialLight, wx + ox - radius, wy + oy - radius, 0.0f, &tint, s, s);
 	};
-	constexpr int SPIKE_LIGHT_COUNT = (int)(sizeof(feSpikeLights) / sizeof(feSpikeLights[0]));
-	for (int i = 0; i < SPIKE_LIGHT_COUNT; ++i)
-	{
-		float x = feSpikeLights[i].x, y = feSpikeLights[i].y;
-		drawGlow(x, y, 16.0f, C2D_Color32(255, 73, 57, 55));
-	}
 	constexpr int WALL_LIGHT_COUNT = (int)(sizeof(feWallLights) / sizeof(feWallLights[0]));
 	for (int i = 0; i < WALL_LIGHT_COUNT; ++i)
 	{

@@ -336,7 +336,7 @@ void fireReset()
 	                  vfxFindAnim("firePillarHit"), vfxFindAnim("firePillarFall") };
 }
 
-bool fireShootStandard(Player* p, const PlayerInput* input)
+static bool fireShootStandard(Player* p, const PlayerInput* input)
 {
 	if (gameState.currentWeapon != WEAPON_FIRE || s_specialCooldown > 0)
 		return false;
@@ -378,7 +378,7 @@ PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType)
 	return main;
 }
 
-bool fireShootCharged(Player* p)
+static bool fireShootCharged(Player* p)
 {
 	if (gameState.currentWeapon != WEAPON_FIRE)
 		return false;
@@ -400,7 +400,20 @@ bool fireShootCharged(Player* p)
 	return true;
 }
 
-bool fireUpdateShot(PlayerShot& s, float dt)
+void fireShoot(Player* p, const PlayerInput* input, int charge)
+{
+	if (charge == 2)
+		fireShootCharged(p);
+	else
+		fireShootStandard(p, charge == 0 ? input : nullptr);
+}
+
+bool fireCanCharge()
+{
+	return (gameState.upgradesUnlocked & UPGRADE_HELMET) || gameState.debugFireWeapon;
+}
+
+bool fireUpdateShot(PlayerShot& s, const Player*, float dt)
 {
 	s.life -= dt;
 	if (s.life <= 0.0f)

@@ -440,7 +440,6 @@ def main():
     pickups = [(n["pos"], 1) for n in points("37")]
     pickups += [(n["pos"], 2) for n in points("36") if n["pos"] == (-1034.0, 1978.0)]
     wall_lights = [(n["pos"], 0) for n in points("24")]
-    spike_lights = [(n["pos"], 0) for n in points("26") if n["parent"] == "FX/SpikeLights"]
     # chip_spawn._spawn_chips(20, 40): one chip per ChipsPoints/<number>, spawned at the
     # global position of the marker (chip.gd _ready: global_position = spawnPos).
     chip_rows = [(chips[i], i) for i in range(CHIP_FIRST, CHIP_END)]
@@ -572,7 +571,6 @@ static const FeAnim feAnims[] =
 // a is the Maverick whose Heart Tank it is (game_state.h: MAV_FIRE = 1).
 {placement("feHearts", heart_rows)}
 {placement("feWallLights", wall_lights)}
-{placement("feSpikeLights", spike_lights)}
 
 static const EnemySpawn feSpawns[] =
 {{

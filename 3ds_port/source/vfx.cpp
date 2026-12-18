@@ -279,12 +279,33 @@ void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
 }
 
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
-                      u32 initialColor, u32 finalColor)
+                      u32 initialColor, u32 finalColor, VfxParticleStyle style)
 {
 	// Ambient particles yield their pool space to gameplay effects.
 	if (Vfx* v = freeVfx())
-		*v = { 1, VFX_PARTICLE, x, y, vx, vy, life, 0.0f, 0, 0, life, gravity,
+		*v = { 1, static_cast<int>(style), x, y, vx, vy, life, 0.0f, 0, 0, life, gravity,
 		       initialColor, finalColor };
+}
+
+bool vfxSampleStream(const VfxStream& stream, float lifetime, int count, int index, u32 seed,
+                     VfxStreamParticle& particle)
+{
+	const float elapsed = stream.time - index * (lifetime / count);
+	if (elapsed < 0.0f)
+		return false;
+	const int cycle = (int)(elapsed / lifetime);
+	const float age = elapsed - cycle * lifetime;
+	if (stream.time - age > stream.lastEmission)
+		return false;
+
+	// Keep the offsets stable until this particle is emitted again.
+	u32 bits = seed + (u32)index * 0x9E3779B9u + (u32)cycle * 0x85EBCA77u;
+	bits ^= bits >> 16;
+	bits *= 0x7FEB352Du;
+	bits ^= bits >> 15;
+	constexpr float TO_SIGNED_UNIT = 1.0f / 32768.0f;
+	particle = { age, (bits >> 16) * TO_SIGNED_UNIT - 1.0f, (bits & 0xFFFFu) * TO_SIGNED_UNIT - 1.0f };
+	return true;
 }
 
 void vfxUpdate(float dt)
@@ -300,7 +321,7 @@ void vfxUpdate(float dt)
 		v->x += v->vx * dt;
 		v->y += v->vy * dt;
 		v->life -= dt;
-		if (v->anim == VFX_PARTICLE)
+		if (v->anim == VFX_PARTICLE || vfxIsDust(v->anim))
 			v->vy += v->gravity * dt;
 		else
 			vfxAdvance(v->anim, &v->frame, &v->frameTimer, dt);

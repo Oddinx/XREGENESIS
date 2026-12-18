@@ -19,11 +19,22 @@
 constexpr int MAX_DEBRIS = 40;
 constexpr int MAX_EXPLOSIONS = 24;
 
-enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS };
+enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS, DEBRIS_DESERT_GIMMICKS };
 
 // The stage draws this effect from its own atlas; the shared pool moves and expires it.
-constexpr int VFX_SWAMP_BUBBLE = -2;
+constexpr int VFX_WATER_BUBBLE = -2;
+constexpr int VFX_SWAMP_BUBBLE = VFX_WATER_BUBBLE;
 constexpr int VFX_PARTICLE = -3; // A colored pixel with ballistic movement.
+constexpr int VFX_DUST_FAR = -4;
+constexpr int VFX_DUST_CLOUD = -5;
+constexpr int VFX_DUST_MOTE = -6;
+
+enum class VfxParticleStyle {
+	Dot = VFX_PARTICLE, DustFar = VFX_DUST_FAR, DustCloud = VFX_DUST_CLOUD, DustMote = VFX_DUST_MOTE,
+	WaterBubble = VFX_WATER_BUBBLE
+};
+
+inline bool vfxIsDust(int anim) { return anim <= VFX_DUST_FAR && anim >= VFX_DUST_MOTE; }
 
 struct Debris
 {
@@ -62,7 +73,13 @@ void vfxUpdate(float dt);
 void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
               float life);
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
-                      u32 initialColor, u32 finalColor);
+                      u32 initialColor, u32 finalColor, VfxParticleStyle style = VfxParticleStyle::Dot);
+
+// Continuous ambient emitters can sample regularly staggered births without reserving pool slots.
+struct VfxStream { float time, lastEmission; };
+struct VfxStreamParticle { float age, offsetX, offsetY; };
+bool vfxSampleStream(const VfxStream& stream, float lifetime, int count, int index, u32 seed,
+                     VfxStreamParticle& particle);
 
 void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet = DEBRIS_GAMEPLAY);
 const Debris* vfxDebrisAt(int index);

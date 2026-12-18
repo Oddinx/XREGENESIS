@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "boss_death.h"
+#include "boss_hud.h"
 #include "camera.h"
 #include "snow_stage.h"
 
@@ -19,8 +20,6 @@ constexpr float RUN_IN_X = 6502.0f;
 constexpr float WARNING_X = 6600.0f;
 constexpr float EXIT_X = 6670.0f;
 constexpr int DIALOG_DELAY = 90;
-constexpr int BAR_FILL_TICKS = 154; // One pip per 0.04 s.
-constexpr int FIGHT_MUSIC_LEAD = 66;
 constexpr float HURT_RADIUS = 26.76f * 0.71f;
 constexpr float HURT_SEGMENT = (84.5f * 0.5f - 26.76f) * 0.71f;
 constexpr float HURT_Y = -32.0f;
@@ -82,13 +81,7 @@ void updateIntro()
 	else if (tundrion.body.id != SNB_INTRO)
 		advance(tundrion.body);
 
-	const int shown = tundrion.ticks < BAR_FILL_TICKS ? tundrion.ticks * MAX_HP / BAR_FILL_TICKS : MAX_HP;
-	if (shown > tundrion.bar)
-		audioPlaySfx(SFX_BAR_TICK);
-	tundrion.bar = shown;
-	if (tundrion.ticks == BAR_FILL_TICKS)
-		audioSetBgm(7);
-	if (tundrion.ticks >= BAR_FILL_TICKS + FIGHT_MUSIC_LEAD)
+	if (bossHud::updateBarFill(tundrion.ticks, MAX_HP, tundrion.bar))
 	{
 		enter(Phase::Fight);
 		tundrion.action = Action::Idle;
@@ -223,9 +216,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 			}
 			break;
 		case Phase::Warning:
-			if (t.ticks == 12 || t.ticks == 94 || t.ticks == 180)
-				audioPlaySfx(SFX_WARNING);
-			if (t.ticks >= WARNING_TICKS)
+			if (bossHud::updateWarning(t.ticks))
 			{
 				enter(Phase::Appear);
 				animPlay(t.body, SNB_TURN_FROM_SNOW);

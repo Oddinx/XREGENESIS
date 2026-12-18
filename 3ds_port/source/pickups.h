@@ -20,6 +20,7 @@ void pickupsSpawnPlaced(PickupKind kind, float x, float feet);
 /* Rolls the drop of an enemy, a prop or a box: the health roll of the port and, next to it, the
  * weapon energy of chance_drop.gd. */
 void pickupsTryDrop(float x, float y, bool fromProp = false);
+void pickupsTryDropExtraLife(float x, float y);
 void pickupsUpdate(Player* player, float dt);
 void pickupsDraw(const C2D_Image* images, float offsetX, float offsetY);
 void pickupsDrawPlaced(const C2D_Image* images, C2D_Image extraLife, float offsetX, float offsetY);

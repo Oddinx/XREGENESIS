@@ -39,15 +39,6 @@ int s_angleAnim;
 int s_hitAnim;
 int s_chargedAnim;
 
-void muzzle(const Player& player, float& x, float& y, int& direction)
-{
-	int dx, dy, behind;
-	muzzlePosition(&player, &dx, &dy, &behind);
-	direction = player.wallSliding ? -player.facing : player.facing;
-	x = player.x + (behind ? -player.facing : player.facing) * dx;
-	y = player.y + dy;
-}
-
 } // namespace
 
 void snowWeaponReset()
@@ -83,7 +74,7 @@ PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted
 	return shot;
 }
 
-bool snowShootStandard(Player* p)
+static bool snowShootStandard(Player* p)
 {
 	if (s_specialCooldown > 0 || weaponsShotCount() >= weaponsShotLimit() ||
 	    gameStateWeaponAmmo(WEAPON_SNOW) <= 0)
@@ -91,7 +82,7 @@ bool snowShootStandard(Player* p)
 
 	float x, y;
 	int direction;
-	muzzle(*p, x, y, direction);
+	shotOrigin(*p, x, y, direction);
 
 	PlayerShot* up = snowSpawnShot(x, y, direction, -1, true);
 	if (!up)
@@ -106,7 +97,7 @@ bool snowShootStandard(Player* p)
 	return true;
 }
 
-bool snowShootCharged(Player* p)
+static bool snowShootCharged(Player* p)
 {
 	if (gameStateWeaponAmmo(WEAPON_SNOW) <= 0)
 		return false;
@@ -117,7 +108,7 @@ bool snowShootCharged(Player* p)
 
 	float x, y;
 	int direction;
-	muzzle(*p, x, y, direction);
+	shotOrigin(*p, x, y, direction);
 
 	shot->weapon = WEAPON_SNOW;
 	shot->kind = SHOT_SNOW_CHARGED;
@@ -143,7 +134,15 @@ bool snowShootCharged(Player* p)
 	return true;
 }
 
-bool snowUpdateShot(PlayerShot& shot, float dt)
+void snowShoot(Player* p, const PlayerInput*, int charge)
+{
+	if (charge == 2)
+		snowShootCharged(p);
+	else
+		snowShootStandard(p);
+}
+
+bool snowUpdateShot(PlayerShot& shot, const Player*, float dt)
 {
 	shot.life -= dt;
 	if (shot.life <= 0.0f)

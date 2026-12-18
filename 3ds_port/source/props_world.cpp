@@ -21,10 +21,12 @@ namespace propsys {
 namespace {
 
 constexpr int MAX_EXTRA_SOLIDS = 16;
-struct ExtraSolid { bool active; float left, top, right, bottom; };
+struct ExtraSolid { bool active, climbable; float left, top, right, bottom; };
 ExtraSolid s_extraSolids[MAX_EXTRA_SOLIDS];
 struct SolidSet { const collision::Rect* rects; int count; };
 SolidSet s_solidSets[2]; // Stage gimmicks and the shared upgrade pod.
+const StageDeck* s_stageDecks;
+int s_stageDeckCount;
 bool s_ignoreStageSolids;
 
 int solidCount(const SolidSet& set)
@@ -57,23 +59,30 @@ void worldBindPodSolids(const collision::Rect* solids, int count)
 	s_solidSets[1] = { solids, count };
 }
 
+void worldBindStageDecks(const StageDeck* decks, int count)
+{
+	s_stageDecks = decks;
+	s_stageDeckCount = count;
+}
+
 void worldIgnoreStageSolids(bool ignore)
 {
 	s_ignoreStageSolids = ignore;
 }
 
-void propsSetExtraSolid(int slot, bool active, float left, float top, float right, float bottom)
+void propsSetExtraSolid(int slot, bool active, float left, float top, float right, float bottom, bool climbable)
 {
 	if (slot >= 0 && slot < MAX_EXTRA_SOLIDS)
-		s_extraSolids[slot] = { active, left, top, right, bottom };
+		s_extraSolids[slot] = { active, climbable, left, top, right, bottom };
 }
 
-bool worldColumnSolid(int x, int y0, int y1)
+static bool columnSolid(int x, int y0, int y1, bool climbableOnly)
 {
 	if (stageColumnSolid(x, y0, y1))
 		return true;
 	for (const ExtraSolid& box : s_extraSolids)
-		if (inExtraColumn(box, x) && y0 < (int)floorf(box.bottom) && y1 > (int)floorf(box.top) && y0 < y1)
+		if (inExtraColumn(box, x) && (!climbableOnly || box.climbable) &&
+		    y0 < (int)floorf(box.bottom) && y1 > (int)floorf(box.top) && y0 < y1)
 			return true;
 	if (feColumnSolid(x, y0, y1))
 		return true;
@@ -93,6 +102,16 @@ bool worldColumnSolid(int x, int y0, int y1)
 			return true;
 	}
 	return false;
+}
+
+bool worldColumnSolid(int x, int y0, int y1)
+{
+	return columnSolid(x, y0, y1, false);
+}
+
+bool worldClimbableColumn(int x, int y0, int y1)
+{
+	return columnSolid(x, y0, y1, true);
 }
 
 bool worldSolidPixel(int x, int y)
@@ -216,8 +235,34 @@ bool worldBoxSolid(float x0, float y0, float x1, float y1)
 	return false;
 }
 
+static float stageDeckRideDelta(const StageDeck& deck, float left, float right, float feet)
+{
+	const float delta = deck.top - deck.previousTop;
+	if (delta <= 0.0f)
+		return delta;
+
+	// Sweep the carried feet before the player starts their own movement.
+	// A descending block can keep moving through the floor after its rider lands.
+	float stop = feet + delta;
+	const int row = (int)floorf(feet);
+	const int end = (int)ceilf(right);
+	for (int column = (int)floorf(left); column < end; ++column)
+	{
+		const int floor = worldColumnFloor(column, row);
+		if (floor < stop && !worldSolidPixel(column, floor - 1))
+			stop = (float)floor;
+	}
+	return fmaxf(0.0f, stop - feet);
+}
+
 float propsRideDelta(float left, float right, float feet, bool pixelAligned)
 {
+	for (int i = 0; i < s_stageDeckCount; ++i)
+	{
+		const StageDeck& deck = s_stageDecks[i];
+		if (right > deck.left && left < deck.right && fabsf(feet - deck.previousTop) < 0.5f)
+			return stageDeckRideDelta(deck, left, right, feet);
+	}
 	uint32_t mask = slotsAcross(left, right);
 	while (mask)
 	{
@@ -237,6 +282,17 @@ bool propsMovingDeckLanding(float left, float right, float prevFeetY, float curr
                             bool falling, float& topY)
 {
 	bool found = false;
+	for (int i = 0; i < s_stageDeckCount; ++i)
+	{
+		const StageDeck& deck = s_stageDecks[i];
+		if (right > deck.left && left < deck.right && prevFeetY <= deck.previousTop &&
+		    currFeetY >= deck.top && (falling || deck.top < deck.previousTop) &&
+		    (!found || deck.top < topY))
+		{
+			topY = deck.top;
+			found = true;
+		}
+	}
 	uint32_t mask = slotsAcross(left, right);
 	while (mask)
 	{

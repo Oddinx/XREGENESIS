@@ -58,10 +58,11 @@ LAVA_FX_Y = 27
 class BossAtlas(FitAtlas):
     """MaxRects (Best-Short-Side-Fit) packer so full-res WARNING fits inside 512x512."""
 
-    def layout(self):
+    def layout(self, *, bounds=None):
         order = sorted(range(len(self.images)),
                        key=lambda i: (-max(self.images[i].size), -self.images[i].width * self.images[i].height))
-        free = [(0, 0, ATLAS_SIZE, ATLAS_SIZE)]
+        width, height = bounds or (ATLAS_SIZE, ATLAS_SIZE)
+        free = [(0, 0, width, height)]
         for i in order:
             w, h = self.images[i].size
             best = None
@@ -71,9 +72,9 @@ class BossAtlas(FitAtlas):
                     if best is None or score < best[0]:
                         best = (score, fx, fy)
             if best is None:
-                raise ValueError("Fire boss sprites exceed the atlas")
+                raise ValueError(f"Sprites exceed the {width}x{height} atlas")
             _, x, y = best
-            assert x >= 0 and y >= 0 and x + w <= ATLAS_SIZE and y + h <= ATLAS_SIZE
+            assert x >= 0 and y >= 0 and x + w <= width and y + h <= height
             self.rects[i] = (x, y, w, h)
             self.image.paste(self.images[i], (x, y))
             next_free = []
@@ -94,7 +95,7 @@ class BossAtlas(FitAtlas):
                     if not any(j != idx and o[0] <= r[0] and o[1] <= r[1] and
                                o[0] + o[2] >= r[0] + r[2] and o[1] + o[3] >= r[1] + r[3]
                                for j, o in enumerate(next_free))]
-        self.y, self.row_height = ATLAS_SIZE, 0
+        self.y, self.row_height = height, 0
 
 def grab(text, pattern, what):
     match = re.search(pattern, text, re.M)

@@ -3,6 +3,7 @@
 
 #include "audio.h"
 #include "boss_beeblader.h"
+#include "desert_stage.h"
 #include "ladder.h"
 #include "player_internal.h"
 #include "props.h"
@@ -88,18 +89,18 @@ static void updateWallFlags(Player* p, int blockedSide)
 		int row0, row1;
 		playerRows(p, &row0, &row1);
 		if (blockedSide < 0)
-			left = worldColumnSolid(leftEdge - 1, row0, row1);
+			left = worldClimbableColumn(leftEdge - 1, row0, row1);
 		else
-			right = worldColumnSolid(rightEdge + 1, row0, row1);
+			right = worldClimbableColumn(rightEdge + 1, row0, row1);
 	}
 
 	for (step = 1; step <= PLAYER_WALL_PROBE; ++step)
 	{
 		for (i = 0; i < rowCount; ++i)
 		{
-			if (!left && worldSolidPixel(leftEdge - step, rows[i]))
+			if (!left && worldClimbableColumn(leftEdge - step, rows[i], rows[i] + 1))
 				left = 1;
-			if (!right && worldSolidPixel(rightEdge + step, rows[i]))
+			if (!right && worldClimbableColumn(rightEdge + step, rows[i], rows[i] + 1))
 				right = 1;
 		}
 		if (left && right)
@@ -230,6 +231,7 @@ int standsOnGround(const Player* p)
 void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY)
 {
 	swamp::gimmicks::adjustFall(*p, dt, wasOnGround);
+	desert::adjustWaterFall(*p, dt, wasOnGround);
 	/* to the side */
 	int blockedSide = moveSideways(p, dt);
 

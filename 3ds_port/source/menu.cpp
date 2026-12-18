@@ -16,6 +16,7 @@ constexpr int CENTER_CELL = 0;
 constexpr int FIRE_CELL = 2;
 constexpr int SWAMP_CELL = 1 + MAV_SWAMP;
 constexpr int SNOW_CELL = 1 + MAV_SNOW;
+constexpr int DESERT_CELL = 1 + MAV_DESERT;
 constexpr int CELL_COUNT = 1 + MENU_BOSS_COUNT;
 
 struct Cell { int x, y; const char* name; };
@@ -241,6 +242,12 @@ MenuEvent menuUpdate(u32 down, int dx, int dy)
 			s_pending = MENU_EVENT_LAUNCH_SNOW;
 			s_fadingOut = true;
 		}
+		else if (s_cell == DESERT_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_DESERT;
+			s_fadingOut = true;
+		}
 		else
 			audioPlaySfx(SFX_MENU_DENY);
 	}
@@ -307,7 +314,7 @@ void menuDraw()
 		{
 			drawText(s_textNames[s_cell], CX, CY + 50, 0.55f, s_cell == CENTER_CELL ? yellow : white, true);
 			if (s_cell != CENTER_CELL && s_cell != FIRE_CELL && s_cell != SWAMP_CELL &&
-			    s_cell != SNOW_CELL)
+			    s_cell != SNOW_CELL && s_cell != DESERT_CELL)
 				drawText(s_textSoon, CX, CY + 62, 0.45f, red, true);
 			if (s_cell != CENTER_CELL && gameStateBossDefeated(s_cell - 1))
 				drawText(s_textDefeated, CX, CY + 62, 0.45f, C2D_Color32(120, 235, 140, 255), true);

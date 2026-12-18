@@ -21,13 +21,17 @@ constexpr int MAX_PICKUPS = 8;
 constexpr int PICKUP_LIFE = 360;
 constexpr int PICKUP_BLINK_TICKS = 90;
 constexpr int PLACED_PICKUP = -1;
+// extra_life.tscn's freeTimer, fadeTimer and moveUpTimer.
+constexpr int EXTRA_LIFE_TICKS = 7 * 60;
+constexpr int EXTRA_LIFE_BLINK_TICKS = 3 * 60;
+constexpr int PICKUP_RISE_TICKS = 12;
 
 /* GameManager.SMALL_HEALTH_AMOUNT / LARGE_HEALTH_AMOUNT and SMALL_AMMO_AMOUNT /
  * LARGE_AMMO_AMOUNT on normal difficulty (item_pickup.gd). */
 constexpr int PICKUP_AMOUNT[] = { 2, 4, GAME_SMALL_AMMO_AMOUNT, GAME_LARGE_AMMO_AMOUNT };
 
 /* chance_drop.gd, normal difficulty: out of one hundred, how many rolls drop the small and the
- * large weapon energy.  The port has no extra life drop and keeps its own health roll, so the
+ * large weapon energy.  The port keeps its own health roll, so the
  * weapon energy is rolled on its own, next to the health. */
 constexpr uint32_t WEAPON_ENERGY_SMALL_SPECIAL = 27;   /* roll < 0.27 */
 constexpr uint32_t WEAPON_ENERGY_LARGE_SPECIAL = 18;   /* roll < 0.45 */
@@ -86,6 +90,18 @@ void tryDropWeaponEnergy(float x, float y)
 		spawnPickup(x, y, PICKUP_WEAPON_LARGE);
 }
 
+void spawnRisingPickup(PickupKind kind, float x, float feet, int ticks)
+{
+	for (Pickup& pickup : s_pickups)
+	{
+		if (pickup.ticks != 0)
+			continue;
+		// ItemBase moves the pickup 15 px up, then lifts it at 80 px/s for 0.2 s.
+		pickup = { x, feet - 15.0f, -80.0f, ticks, kind, false };
+		return;
+	}
+}
+
 } // namespace
 
 void pickupsReset()
@@ -96,14 +112,14 @@ void pickupsReset()
 
 void pickupsSpawnPlaced(PickupKind kind, float x, float feet)
 {
-	for (Pickup& pickup : s_pickups)
-	{
-		if (pickup.ticks != 0)
-			continue;
-		// ItemBase._ready moves placed pickups 15 px up, then lifts them at 80 px/s for 0.2 s.
-		pickup = { x, feet - 15.0f, -80.0f, PLACED_PICKUP, kind, false };
-		return;
-	}
+	spawnRisingPickup(kind, x, feet, PLACED_PICKUP);
+}
+
+void pickupsTryDropExtraLife(float x, float y)
+{
+	// breakable_desert_wall.gd drops one life on a roll above 0.9.
+	if ((nextRandom() >> 16) % 10 == 0)
+		spawnRisingPickup(PICKUP_EXTRA_LIFE, x, y, EXTRA_LIFE_TICKS);
 }
 
 void pickupsTryDrop(float x, float y, bool fromProp)
@@ -124,15 +140,17 @@ void pickupsUpdate(Player* player, float dt)
 	for (Pickup& pickup : s_pickups)
 	{
 		const bool placed = pickup.ticks == PLACED_PICKUP;
+		const bool life = pickup.kind == PICKUP_EXTRA_LIFE;
 		if (pickup.ticks == 0 || (!placed && --pickup.ticks == 0))
 			continue;
 
-		if (placed && s_placedTicks <= 12)
+		if (placed ? s_placedTicks <= PICKUP_RISE_TICKS
+		           : life && pickup.ticks >= EXTRA_LIFE_TICKS - PICKUP_RISE_TICKS)
 			pickup.feet += pickup.vy * dt;
 		else if (!pickup.grounded)
 		{
-			pickup.vy = placed ? fminf(fmaxf(0.0f, pickup.vy) + 980.0f * dt, 600.0f)
-			                   : fminf(pickup.vy + 600.0f * dt, 240.0f);
+			pickup.vy = placed || life ? fminf(fmaxf(0.0f, pickup.vy) + 980.0f * dt, 600.0f)
+			                           : fminf(pickup.vy + 600.0f * dt, 240.0f);
 			float nextFeet = pickup.feet + pickup.vy * dt;
 			int column = (int)floorf(pickup.x);
 			int first = (int)ceilf(pickup.feet);
@@ -146,12 +164,11 @@ void pickupsUpdate(Player* player, float dt)
 			pickup.feet = nextFeet;
 		}
 
-		const bool life = pickup.kind == PICKUP_EXTRA_LIFE;
 		const GameplayRect& rect = pickupRect(life ? PICKUP_WEAPON_LARGE : pickup.kind);
 		if (player->hp > 0 &&
-		    enemyOverlapsPlayer({ pickup.x, pickup.feet - (placed ? (life ? 7.0f : 6.0f) : rect.h * 0.5f),
-		                          placed ? 8.0f : rect.w * 0.5f,
-		                          placed ? 8.0f : rect.h * 0.5f }, *player))
+		    enemyOverlapsPlayer({ pickup.x, pickup.feet - (life ? 7.0f : placed ? 6.0f : rect.h * 0.5f),
+		                          placed || life ? 8.0f : rect.w * 0.5f,
+		                          placed || life ? 8.0f : rect.h * 0.5f }, *player))
 		{
 			if (life)
 			{
@@ -176,13 +193,15 @@ static void drawPickups(const C2D_Image* images, C2D_Image extraLife, bool place
 {
 	for (const Pickup& pickup : s_pickups)
 	{
-		if ((pickup.ticks == PLACED_PICKUP) != placed || pickup.ticks == 0 ||
-		    (!placed && pickup.ticks <= PICKUP_BLINK_TICKS && (pickup.ticks / 6) % 2 == 0) ||
+		const bool life = pickup.kind == PICKUP_EXTRA_LIFE;
+		const int blinkTicks = life ? EXTRA_LIFE_BLINK_TICKS : PICKUP_BLINK_TICKS;
+		if ((pickup.ticks == PLACED_PICKUP || life) != placed || pickup.ticks == 0 ||
+		    (pickup.ticks > 0 && pickup.ticks <= blinkTicks && (pickup.ticks / 6) % 2 == 0) ||
 		    !enemyNearView(pickup.x, pickup.feet, 10.0f))
 			continue;
 
 		C2D_Image image;
-		if (pickup.kind == PICKUP_EXTRA_LIFE)
+		if (life)
 			image = extraLife;
 		else if (pickup.kind >= PICKUP_WEAPON_SMALL)
 		{
@@ -193,6 +212,8 @@ static void drawPickups(const C2D_Image* images, C2D_Image extraLife, bool place
 		{
 			image = images[gameplayPickupFrames[pickup.kind][(pickup.ticks / 12) % 2]];
 		}
+		if (!image.subtex)
+			continue;
 		const float y = placed ? pickup.feet - 7.0f - image.subtex->height * 0.5f
 		                       : pickup.feet - image.subtex->height;
 		C2D_DrawImageAt(image, roundf(pickup.x + offsetX - image.subtex->width * 0.5f),

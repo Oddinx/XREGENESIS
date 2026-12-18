@@ -49,7 +49,11 @@ static constexpr int SWAMP_WARP_COUNT = sizeof(SWAMP_WARP_TARGETS) / sizeof(SWAM
 #include "snow_warps.h"
 
 static constexpr int SNOW_WARP_COUNT = sizeof(SNOW_WARP_TARGETS) / sizeof(SNOW_WARP_TARGETS[0]);
-static constexpr int WARP_COUNT = INTRO_WARP_COUNT + FIRE_WARP_COUNT + SWAMP_WARP_COUNT + SNOW_WARP_COUNT;
+#include "desert_warps.h"
+
+static constexpr int DESERT_WARP_COUNT = sizeof(DESERT_WARP_TARGETS) / sizeof(DESERT_WARP_TARGETS[0]);
+static constexpr int WARP_COUNT = INTRO_WARP_COUNT + FIRE_WARP_COUNT + SWAMP_WARP_COUNT +
+                                  SNOW_WARP_COUNT + DESERT_WARP_COUNT;
 
 inline bool isFire() { return stageManagerCurrent() == STAGE_FIRE; }
 int warpBase();

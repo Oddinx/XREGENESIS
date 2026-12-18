@@ -11,6 +11,7 @@
 #include "boss_fire.h"
 #include "boss_swamp.h"
 #include "boss_snow.h"
+#include "desert_stage.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
@@ -19,6 +20,7 @@
 #include "swamp_enemies.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_progression.h"
 #include "upgrade_pod.h"
@@ -111,6 +113,16 @@ static bool loadSnow()
 	       loadExtraEnemies(TextureMemory::Ram) && snow::enemies::load() && snow::boss::load();
 }
 
+static bool loadDesert()
+{
+	if (!stageLoadFrom("romfs:/desert_stage.bin", "romfs:/desert_tiles.t3x", true))
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/desert_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	s_bgAnimLoaded = texLoad("romfs:/desert_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
+	return s_bgAnimLoaded && desert::load() && desert::gimmicks::load();
+}
+
 bool stageManagerLoad(StageId id)
 {
 	stageManagerUnload();
@@ -121,6 +133,7 @@ bool stageManagerLoad(StageId id)
 		case STAGE_FIRE: ok = loadFire(); break;
 		case STAGE_SWAMP: ok = loadSwamp(); break;
 		case STAGE_SNOW: ok = loadSnow(); break;
+		case STAGE_DESERT: ok = loadDesert(); break;
 		default: break;
 	}
 	if (!ok)
@@ -157,6 +170,8 @@ void stageManagerUnload()
 	swamp::gimmicks::exit();
 	snow::gimmicks::exit();
 	snow::enemies::exit();
+	desert::gimmicks::exit();
+	desert::exit();
 	if (s_extraLoaded)
 	{
 		for (int i = ENEMIES_EXTRA_RECT_START; i < GAMEPLAY_RECT_COUNT; ++i)

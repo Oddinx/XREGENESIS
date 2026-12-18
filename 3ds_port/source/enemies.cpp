@@ -10,6 +10,7 @@
 #include "enemy_common.h"
 #include "enemy_shot.h"
 #include "enemy_system.h"
+#include "game_state.h"
 #include "gameplay_anims.h"
 #include "intro_enemy_internal.h"
 #include "stage.h"
@@ -110,7 +111,15 @@ void drawMissile(const Shot& shot, const C2D_Image* images, float ox, float oy)
 
 void drawDefault(const Enemy& e, const EnemyDrawCtx& ctx, bool flip)
 {
-	drawIntroAnimation(ctx.images, e.anim, ctx.x, ctx.y, flip, ctx.tint);
+	SpriteAnim anim = e.anim;
+	if (gameState.lightsEnabled)
+	{
+		if (anim.id == BALL_DE_VOUX_WALK)
+			anim.id = flip ? INTRO_LIT_BALL_DE_VOUX_WALK_RIGHT : INTRO_LIT_BALL_DE_VOUX_WALK_LEFT;
+		else if (anim.id == BALL_DE_VOUX_TURN)
+			anim.id = flip ? INTRO_LIT_BALL_DE_VOUX_TURN_RIGHT : INTRO_LIT_BALL_DE_VOUX_TURN_LEFT;
+	}
+	drawIntroAnimation(ctx.images, anim, ctx.x, ctx.y, flip, ctx.tint);
 }
 
 // Indexed by EnemyType; null for the types this stage never spawns.

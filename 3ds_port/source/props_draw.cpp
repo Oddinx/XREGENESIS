@@ -9,6 +9,7 @@
 #include "boss_beeblader_data.h"
 #include "camera.h"
 #include "fire_entities.h"
+#include "game_view.h"
 #include "intro_props.h"
 #include "pickups.h"
 #include "props.h"
@@ -66,6 +67,7 @@ void propsDraw(float offsetX, float offsetY)
 		float y = prop.y + offsetY;
 		const C2D_ImageTint* tint = prop.flash > 0 && (prop.flash / 2) % 2 == 0 ? &flash : nullptr;
 		PropKind type = kind(prop);
+		const float bridgeX = prop.placement->x, bridgeY = prop.y;
 		switch (type)
 		{
 			case PROP_BRIDGE_LEFT:
@@ -74,28 +76,32 @@ void propsDraw(float offsetX, float offsetY)
 				bool left = type == PROP_BRIDGE_LEFT;
 				bool broken = prop.timer > 0 || prop.fallingTicks > 0;
 				float dx = broken ? (left ? -10.0f : -4.0f) : -7.0f;
-				drawSprite(broken ? PROP_BRIDGE_BROKEN : PROP_BRIDGE_SIDE,
-				           x + dx, y - (broken ? 4.0f : 0.0f), left, nullptr);
+				gameview::drawIntroBridgePiece(propsImage(broken ? PROP_BRIDGE_BROKEN : PROP_BRIDGE_SIDE),
+				                              bridgeX + dx, bridgeY - (broken ? 4.0f : 0.0f), left);
 				break;
 			}
 			case PROP_BRIDGE_CENTER:
 				if (prop.timer || prop.fallingTicks)
-					drawSprite(PROP_BRIDGE_BROKEN, x, y, false, nullptr);
+					gameview::drawIntroBridgePiece(propsImage(PROP_BRIDGE_BROKEN), bridgeX, bridgeY, false);
 				else
 				{
 					bool left = bridgeSupport(prop, -1);
 					bool right = bridgeSupport(prop, 1);
 					if (left == right)
-						drawSprite(PROP_BRIDGE_FULL, x, y, false, nullptr);
+						gameview::drawIntroBridgePiece(propsImage(PROP_BRIDGE_FULL), bridgeX, bridgeY, false);
 					else
-						drawSprite(PROP_BRIDGE_HALF, x - 2.0f, y, left, nullptr);
+						gameview::drawIntroBridgePiece(propsImage(PROP_BRIDGE_HALF), bridgeX - 2.0f, bridgeY, left);
 				}
 				break;
 			case PROP_BRIDGE_LONG:
 				if (prop.fallingTicks)
 					beeBladerDrawBrokenBridge(x, y);
 				else
-					drawAnim(PROP_LONG_INTACT, 0, x, y);
+				{
+					const PropFrame& frame = propFrames[propAnims[PROP_LONG_INTACT].start];
+					gameview::drawIntroBridgePiece(propsImage(frame.rect), bridgeX + frame.centerX2 * 0.5f,
+					                              bridgeY + frame.centerY2 * 0.5f, false);
+				}
 				break;
 			case PROP_ELEVATOR:
 				drawAnim(prop.anim, prop.frame, x, y + 5.0f);

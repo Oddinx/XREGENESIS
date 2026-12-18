@@ -12,7 +12,6 @@ constexpr float SPAWN_X = 11289.0f;
 constexpr float SPAWN_Y = 50.0f;
 constexpr int MAX_HP = 64; // BossBase, normal difficulty.
 constexpr int INVULN_TICKS = 60;
-constexpr int WARNING_TICKS = 236; // warning_label.tscn, _start_boss_fight at 3.933 s.
 
 enum class Phase { Dormant, RunIn, Warning, Appear, Dialogue, Intro, Fight, Dying, Exit };
 enum class Action { Idle, Charge, Bombs, LaserPrep, LaserFire, LaserEnd, Shoot };

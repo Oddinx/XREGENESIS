@@ -12,6 +12,7 @@
  *   STAGE_SWAMP: swamp_tiles.t3x + swamp_stage.bin, swamp_bg.t3x, swamp_bg_detail.t3x,
  *                enemies_extra.t3x, fire_entities.t3x, swamp_enemies.t3x, swamp_gimmicks.t3x
  *   STAGE_SNOW:  snow_tiles.t3x + snow_stage.bin, snow_bg.t3x, snow_bg_detail.t3x
+ *   STAGE_DESERT: desert_tiles.t3x + desert_stage.bin, desert_bg.t3x, desert_bg_detail.t3x
  */
 #pragma once
 
@@ -24,6 +25,7 @@ enum StageId
 	STAGE_FIRE,
 	STAGE_SWAMP,
 	STAGE_SNOW,
+	STAGE_DESERT,
 	STAGE_COUNT
 };
 

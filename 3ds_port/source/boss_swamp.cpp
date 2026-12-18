@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "boss_death.h"
+#include "boss_hud.h"
 #include "camera.h"
 #include "swamp_stage.h"
 
@@ -19,8 +20,6 @@ constexpr float RUN_IN_X = 10460.0f;
 constexpr float EXIT_X = 10565.0f;
 constexpr float WARNING_X = 11040.0f;
 constexpr int DIALOG_DELAY = 90;
-constexpr int BAR_FILL_TICKS = 154; // One pip per 0.04 s.
-constexpr int FIGHT_MUSIC_LEAD = 66; // startFightTimer: 1.1 s after the bar fills.
 constexpr float HURT_RADIUS = 25.352118f * 0.71f;
 constexpr float HURT_SEGMENT = (67.60565f * 0.5f - 25.352118f) * 0.71f;
 constexpr float HURT_Y = -17.0f;
@@ -70,13 +69,7 @@ void updateIntro()
 	else
 		advance(bog.body);
 
-	const int shown = bog.ticks < BAR_FILL_TICKS ? bog.ticks * MAX_HP / BAR_FILL_TICKS : MAX_HP;
-	if (shown > bog.bar)
-		audioPlaySfx(SFX_BAR_TICK);
-	bog.bar = shown;
-	if (bog.ticks == BAR_FILL_TICKS)
-		audioSetBgm(7); // BossBattleSong, shared by the Mavericks.
-	if (bog.ticks >= BAR_FILL_TICKS + FIGHT_MUSIC_LEAD)
+	if (bossHud::updateBarFill(bog.ticks, MAX_HP, bog.bar))
 		enter(Phase::Fight);
 }
 
@@ -203,9 +196,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 			}
 			break;
 		case Phase::Warning:
-			if (bog.ticks == 12 || bog.ticks == 94 || bog.ticks == 180)
-				audioPlaySfx(SFX_WARNING);
-			if (bog.ticks >= WARNING_TICKS)
+			if (bossHud::updateWarning(bog.ticks))
 			{
 				enter(Phase::Appear);
 				swamp::closeArena();

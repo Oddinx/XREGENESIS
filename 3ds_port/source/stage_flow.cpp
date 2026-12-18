@@ -11,6 +11,8 @@
 #include "boss_snow.h"
 #include "camera.h"
 #include "collectibles.h"
+#include "desert_progression.h"
+#include "desert_stage.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "fire_entities.h"
@@ -27,6 +29,7 @@
 #include "swamp_stage.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_gimmicks.h"
 #include "snow_progression.h"
 #include "snow_stage.h"
 #include "upgrade_pod.h"
@@ -335,6 +338,36 @@ void advanceStageVisuals()
 	stageAdvanceTileAnimations();
 }
 
+int startDesertStage()
+{
+	beeBladerReset(true);
+	vileReset();
+	introBossReset(true);
+	fireBossReset();
+	desert::start();
+	return gameview::idleAnimation;
+}
+
+void resetDesertStage(Player& player, int checkpoint, int warp)
+{
+	desert::reset(player, checkpoint);
+	if (warp >= 0)
+		playerResetAt(&player, DESERT_WARP_TARGETS[warp].x, DESERT_WARP_TARGETS[warp].y);
+	desert::resetWater(player);
+	desert::gimmicks::reset(player, checkpoint);
+}
+
+void updateDesertPrePlayer(Player& player, int, u32, const StageFrame& frame)
+{
+	desert::updatePrePlayer(player, frame.worldFrozen);
+	desert::gimmicks::update(player, frame.worldFrozen);
+	if (frame.freezePlayer)
+	{
+		advanceStageVisuals();
+		desert::updateAmbient(player, STEP_TIME);
+	}
+}
+
 void updateSwampPrePlayer(Player& player, int, u32 down, const StageFrame& frame)
 {
 	if (swamp::boss::titleActive())
@@ -563,6 +596,14 @@ const StageHooks STAGES[] = {
 		updateSnowBoss, nullptr, updateSnowEnemies, damageFromSnow, nullptr, snow::updateAmbient,
 		nullptr, startSnowReward, nullptr, snow::freezePlayer, snow::updatePostPlayer, snow::boss::freezesWorld,
 	},
+	{ // STAGE_DESERT
+		MENU_EVENT_LAUNCH_DESERT, DESERT_WARP_TARGETS, DESERT_WARP_COUNT,
+		desertKillRects, (int)(sizeof(desertKillRects) / sizeof(desertKillRects[0])), nullptr,
+		startDesertStage, resetDesertStage, [](int checkpoint, int) { desert::afterReset(checkpoint); },
+		desert::reachedCheckpoint, nullptr, nullptr, desert::doorActive, updateDesertPrePlayer,
+		desert::constrainPlayer, nullptr, nullptr, nullptr, desert::gimmicks::damagePlayer, nullptr, desert::updateAmbient,
+		nullptr, nullptr, nullptr, desert::freezePlayer, desert::updateWater, nullptr,
+	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
 
@@ -683,7 +724,12 @@ void updateStagePrePlayer(Player& player, int activeCheckpoint, u32 down, const 
 void constrainStagePlayer(Player& player)
 {
 	if (s_door.frozen && s_door.walking)
-		player.x += s_door.direction * 20.0f * STEP_TIME;
+	{
+		if (stageManagerCurrent() == STAGE_DESERT)
+			desert::walkThroughDoor(player, s_door.direction, STEP_TIME);
+		else
+			player.x += s_door.direction * 20.0f * STEP_TIME;
+	}
 	currentStage().constrainPlayer(player);
 }
 

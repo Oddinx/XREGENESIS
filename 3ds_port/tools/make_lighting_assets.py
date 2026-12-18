@@ -57,6 +57,9 @@ BEAM_TEXTURES = {"triangleGradientSoft": 1100.0, "triangleGradient": 1100.0}
 BEAM_ENERGY_SCALE = 0.6
 BEAM_RADIUS_SCALE = 0.45
 FIRE_WALL_LIGHT_ENERGY = 0.65  # wall_light.gd animates 0.3..1.0
+INTRO_BRIDGE_LIGHT_GROUPS = ("FX/BridgeLights", "FX/LampLights")
+INTRO_BRIDGE_BEAM_GROUP = "Landscape/BridgeLights"
+FIRE_SPIKE_LIGHT_GROUP = "FX/SpikeLights"
 
 COLOR_RE = re.compile(r"Color\(\s*([-\d.e]+)\s*,\s*([-\d.e]+)\s*,\s*([-\d.e]+)")
 FLOAT_RE = re.compile(r"^\s*([-\d.e]+)\s*$")
@@ -150,14 +153,21 @@ def point_light(node, by_path, texture_name, extra=None, energy=None):
     return light(matrix, offset, size * 0.5 * scale, color(node), value, blend)
 
 
+def intro_bridge_light(node):
+    return node.parent in INTRO_BRIDGE_LIGHT_GROUPS or (
+        node.type == "PointLight2D" and (node.parent or "").startswith(f"{INTRO_BRIDGE_BEAM_GROUP}/"))
+
+
 def collect(level):
     exts, nodes, by_path = godot.parse(LEVELS / f"{level}_level.tscn")
     ambient = None
     lights = []
     skipped = 0
     for node in nodes:
-        if hidden(node, by_path):
+        if hidden(node, by_path) or (level == "intro" and intro_bridge_light(node)):
             continue
+        if level == "fire" and node.parent == FIRE_SPIKE_LIGHT_GROUP:
+            continue  # The spike glow is packed with the tiles its mask affects.
         if node.type == "DirectionalLight2D" and ambient is None:
             col = color(node)
             ambient = {"color": tuple(round(c * 255) for c in col),

@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "ladder.h"
 #include "snow_gimmicks.h"
+#include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -75,7 +76,30 @@ MuzzleFlash s_muzzleFlash;
 
 using namespace weapons;
 
+static void busterShoot(Player* p, const PlayerInput*, int charge);
+static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt);
+
 namespace {
+
+struct WeaponOps
+{
+	void (*reset)();
+	void (*shoot)(Player* player, const PlayerInput* input, int charge);
+	bool (*update)(PlayerShot& shot, const Player* player, float dt);
+	bool (*canCharge)(); // Defaults to the Helmet upgrade rule.
+};
+
+const WeaponOps WEAPON_OPS[WEAPON_COUNT] = {
+	/* WEAPON_BUSTER */ { nullptr, busterShoot, busterUpdateShot, [] { return true; } },
+	/* WEAPON_AIR    */ {},
+	/* WEAPON_FIRE   */ { fireReset, fireShoot, fireUpdateShot, fireCanCharge },
+	/* WEAPON_TRAIN  */ {},
+	/* WEAPON_WATER  */ {},
+	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr },
+	/* WEAPON_DESERT */ {},
+	/* WEAPON_SPACE  */ {},
+	/* WEAPON_SWAMP  */ { swampWeaponReset, swampShoot, swampUpdateShot, swampCanCharge },
+};
 
 /* The pictures of the shots, the numbers are the names in the table of the animations of the
  * effects. */
@@ -210,6 +234,15 @@ void muzzlePosition(const Player* p, int* dx, int* dy, int* behind)
 	}
 }
 
+void shotOrigin(const Player& player, float& x, float& y, int& direction)
+{
+	int dx, dy, behind;
+	muzzlePosition(&player, &dx, &dy, &behind);
+	direction = player.wallSliding ? -player.facing : player.facing;
+	x = player.x + (behind ? -player.facing : player.facing) * dx;
+	y = player.y + dy;
+}
+
 PlayerShot* allocateShot()
 {
 	for (int i = 0; i < MAX_PLAYER_SHOTS; ++i)
@@ -250,17 +283,6 @@ void cancelCharge()
 	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = 0;
 }
 
-bool specialChargeAllowed()
-{
-	if (gameState.currentWeapon == WEAPON_SWAMP)
-		return busterUpgraded() || gameState.debugSwampWeapon;
-	/* player.gd only charges a special weapon with the Helmet upgrade.  The pause menu toggle
-	 * unlocks the fire weapon for testing, so it lets X charge that one as well. */
-	if (gameState.upgradesUnlocked & UPGRADE_HELMET)
-		return true;
-	return gameState.debugFireWeapon && gameState.currentWeapon == WEAPON_FIRE;
-}
-
 } // namespace weapons
 
 void weaponsReset(void)
@@ -281,9 +303,9 @@ void weaponsReset(void)
 	s_wallSparkAnim = vfxFindAnim("wallSpark");
 	s_targetsEnabled = true;
 	s_demoSolid = s_demoTarget = nullptr;
-	fireReset();
-	swampWeaponReset();
-	snowWeaponReset();
+	for (const WeaponOps& ops : WEAPON_OPS)
+		if (ops.reset)
+			ops.reset();
 }
 
 /* The number of shots that are alive. */
@@ -411,6 +433,7 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_SWAMP_BOSS  */ { swamp::boss::trace, swamp::boss::hp, swampBossApplyAt, nullptr, swamp::boss::shotDamage },
 	/* BUSTER_SNOW_GIMMICK */ { snow::gimmicks::trace, snow::gimmicks::hp, snowApplyAt, nullptr, nullptr },
 	/* BUSTER_SNOW_BOSS   */ { snow::boss::trace, snow::boss::hp, snowBossApplyAt, nullptr, snow::boss::shotDamage },
+	/* BUSTER_DESERT_GIMMICK */ { desert::gimmicks::trace, desert::gimmicks::hp, desert::gimmicks::hit, nullptr, desert::gimmicks::shotDamage },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -450,7 +473,7 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 	{
 		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
 		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
-		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits };
+		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits };
 		for (int i = 0; i < skipCount; ++i)
 		{
 			sweep.skipTarget[i] = skipTarget[i];
@@ -503,6 +526,8 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 			feRefreshSolids();
 		if (sweep.target == BUSTER_SWAMP_GIMMICK)
 			shot.swampHits |= (uint8_t)(1u << sweep.index);
+		if (sweep.target == BUSTER_DESERT_GIMMICK)
+			shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 
 		if (shot.pierces)
 		{
@@ -541,7 +566,7 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 {
 	const float x = shot.x + 1.0f; // Rotated Area2D and child offset in charged_swamp_shot.tscn.
 	BusterSweep sweep = { x, x, shot.y, shot.hitW * 0.5f, shot.hitH * 0.5f,
-	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits };
+	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits };
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
 		sweep.target = BUSTER_NO_TARGET;
@@ -562,6 +587,8 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 				const int damage = hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
 				if (hit.apply(sweep.index, damage, shot.weapon))
 					feRefreshSolids();
+				if (sweep.target == BUSTER_DESERT_GIMMICK)
+					shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 			}
 		}
 		sweep.skipTarget[sweep.skipCount] = sweep.target;
@@ -577,12 +604,9 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 
 } // namespace weapons
 
-/* Let a shot go out of the barrel of X.  It gives back whether a shot was
- * really made, the original game only waits for the next shot when there
- * was one. */
-static int fireShot(Player* p, ShotKind kind)
+static void busterShoot(Player* p, const PlayerInput*, int charge)
 {
-	PlayerShot* s = NULL;
+	const ShotKind kind = charge == 0 ? SHOT_LEMON : charge == 2 ? SHOT_CHARGE2 : SHOT_CHARGE1;
 	int dir;
 	int travel;
 	int side;
@@ -592,11 +616,11 @@ static int fireShot(Player* p, ShotKind kind)
 
 	/* the original game lets three shots live at the same time */
 	if (weaponsShotCount() >= weaponsShotLimit())
-		return 0;
+		return;
 
-	s = allocateShot();
+	PlayerShot* s = allocateShot();
 	if (!s)
-		return 0;
+		return;
 
 	/* the shot flies in the direction X looks at.  While X slides down a
 	 * wall the shot goes the other way, the original game turns it around
@@ -671,175 +695,95 @@ static int fireShot(Player* p, ShotKind kind)
 	s->frameTimer = 0.0f;
 
 	armShot(p, s);
-	return 1;
 }
 
-/* Move the shots and let the ones that hit a wall die. */
-static void updateShots(float dt, const Player* player = nullptr)
+static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 {
-	int i;
+	shot.life -= dt;
 
-	for (i = 0; i < MAX_PLAYER_SHOTS; ++i)
+	if (!shot.hit)
 	{
-		PlayerShot* s = &s_shots[i];
-		if (!s->active)
-			continue;
-
-		/* A shot made while the pool is walked waits for the next update. */
-		if (s->bornFrame > s_frame)
-			continue;
-
-		if (s->weapon != WEAPON_BUSTER)
+		if (shot.delay > 0.0f)
 		{
-			const bool active = s->weapon == WEAPON_SWAMP ? swampUpdateShot(*s, player, dt) :
-			                    s->weapon == WEAPON_SNOW  ? snowUpdateShot(*s, dt) :
-			                                                fireUpdateShot(*s, dt);
-			if (!active)
-				s->active = 0;
-			continue;
-		}
-
-		s->life -= dt;
-
-		if (s->hit)
-		{
-			/* the shot shows the flash of the hit and waits for its
-			 * life to be over */
-		}
-		else if (s->delay > 0.0f)
-		{
-			/* the shot waits in the barrel for a moment */
-			s->delay -= dt;
-			if (s->delay <= 0.0f)
+			shot.delay -= dt;
+			if (shot.delay <= 0.0f)
 			{
-				s->delay = 0.0f;
-				s->flying = 1;
-				if (s->anim != s->flyAnim)
+				shot.delay = 0.0f;
+				shot.flying = 1;
+				if (shot.anim != shot.flyAnim)
 				{
-					s->anim = s->flyAnim;
-					s->frame = 0;
-					s->frameTimer = 0.0f;
+					shot.anim = shot.flyAnim;
+					shot.frame = 0;
+					shot.frameTimer = 0.0f;
 				}
 			}
 		}
 		else
 		{
-			s->flying = 1;
-			s->anim = s->flyAnim;
+			shot.flying = 1;
+			shot.anim = shot.flyAnim;
 		}
+	}
 
-		float fromX = s->x;
-		/* the shot flies */
-		if (s->flying)
-		{
-			s->x += s->vx * dt;
-			s->y += s->vy * dt;
-		}
+	const float fromX = shot.x;
+	if (shot.flying)
+	{
+		shot.x += shot.vx * dt;
+		shot.y += shot.vy * dt;
+	}
+	vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
+	if (shot.life <= 0.0f)
+		return false;
+	if (s_targetsEnabled &&
+	    (shot.x < (float)cameraLeft() - 32.0f ||
+	     shot.x > (float)cameraRight() + 32.0f ||
+	     shot.y < (float)cameraTop() - 32.0f ||
+	     shot.y > (float)cameraBottom() + 32.0f))
+		return false;
 
-		/* the picture of the shot */
-		vfxAdvance(s->anim, &s->frame, &s->frameTimer, dt);
+	// Godot PlayerShotBase has collision_mask = 0 (shots pass through static stage walls).
+	if (shot.flying && !shot.deflected)
+		hitTargets(shot, fromX, shot.x);
+	return true;
+}
 
-		/* the shot is over when its life is over */
-		if (s->life <= 0.0f)
-		{
-			s->active = 0;
+static void updateShots(float dt, const Player* player = nullptr)
+{
+	for (PlayerShot& shot : s_shots)
+	{
+		/* A shot made while the pool is walked waits for the next update. */
+		if (!shot.active || shot.bornFrame > s_frame)
 			continue;
-		}
-
-		/* The shot left the picture of the camera */
-		if (s_targetsEnabled &&
-		    (s->x < (float)cameraLeft() - 32.0f ||
-		     s->x > (float)cameraRight() + 32.0f ||
-		     s->y < (float)cameraTop() - 32.0f ||
-		     s->y > (float)cameraBottom() + 32.0f))
-		{
-			s->active = 0;
-			continue;
-		}
-
-		// Godot PlayerShotBase has collision_mask = 0 (shots pass through static stage walls).
-		if (s->flying && !s->deflected)
-		{
-			if (hitTargets(*s, fromX, s->x))
-				continue;
-		}
+		const auto update = WEAPON_OPS[shot.weapon].update;
+		if (!update || !update(shot, player, dt))
+			shot.active = 0;
 	}
 }
 
-/* The weapon that is equipped and whether it has energy to shoot. */
-static bool weaponReady(WeaponId weapon)
-{
-	return weapon == WEAPON_BUSTER || gameStateWeaponAmmo(weapon) > 0;
-}
-
-/* The button was let go: the charged shot of the weapon leaves the barrel. */
-static void releaseCharge(Player* p, const PlayerInput* input)
+static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 {
 	const WeaponId weapon = gameState.currentWeapon;
-
-	if (s_chargeLevel <= 0)
-		return;
-	if (weapon == WEAPON_BUSTER)
+	if (gameStateWeaponUsesAmmo(weapon))
 	{
-		fireShot(p, s_chargeLevel == 2 ? SHOT_CHARGE2 : SHOT_CHARGE1);
-		return;
+		if (charge == 0 && s_specialCooldown > 0)
+			return;
+		if (gameStateWeaponAmmo(weapon) <= 0)
+		{
+			/* A tap with an empty special weapon switches back to the buster. */
+			if (charge == 0)
+				gameStateSetWeapon(WEAPON_BUSTER);
+			return;
+		}
 	}
-	if (!weaponReady(weapon))
-		return;
-	/* shots.gd: the first level of a special weapon is its standard shot, the second one its
-	 * charged shot. */
-	if (weapon == WEAPON_SWAMP)
-	{
-		if (s_chargeLevel == 1)
-			swampShootStandard(p, input);
-		else
-			swampShootCharged(p);
-	}
-	else if (weapon == WEAPON_SNOW)
-	{
-		if (s_chargeLevel == 1)
-			snowShootStandard(p);
-		else
-			snowShootCharged(p);
-	}
-	else if (s_chargeLevel == 1)
-		fireShootStandard(p, nullptr);
-	else
-		fireShootCharged(p);
-}
-
-/* A tap of the button. */
-static void tapShot(Player* p, const PlayerInput* input)
-{
-	const WeaponId weapon = gameState.currentWeapon;
-
-	if (weapon == WEAPON_BUSTER)
-	{
-		fireShot(p, SHOT_LEMON);
-		return;
-	}
-	if (s_specialCooldown > 0)
-		return;
-	if (!weaponReady(weapon))
-	{
-		/* player.gd: a weapon without energy falls back to the buster. */
-		gameStateSetWeapon(WEAPON_BUSTER);
-		return;
-	}
-	if (weapon == WEAPON_SWAMP)
-		swampShootStandard(p, input);
-	else if (weapon == WEAPON_SNOW)
-		snowShootStandard(p);
-	else
-		fireShootStandard(p, input);
+	if (const auto shoot = WEAPON_OPS[weapon].shoot)
+		shoot(p, input, charge);
 }
 
 /* The button is held: the shot is charged. */
 static void holdShot(void)
 {
-	const WeaponId weapon = gameState.currentWeapon;
-
-	if (weapon != WEAPON_BUSTER && !specialChargeAllowed())
+	const auto canCharge = WEAPON_OPS[gameState.currentWeapon].canCharge;
+	if (!(canCharge ? canCharge() : (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0))
 		return;
 	if (s_chargeLevel == 0)
 	{
@@ -899,8 +843,8 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 	{
 		/* The button was let go: a charged shot leaves the barrel. */
 		audioSetChargeLoop(false);
-		if (!traversingLadderTop)
-			releaseCharge(p, input);
+		if (!traversingLadderTop && s_chargeLevel > 0)
+			shootWeapon(p, input, s_chargeLevel);
 
 		s_chargeLevel = 0;
 		s_chargeTimer = 0;
@@ -909,7 +853,7 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 	else if (input->shotPressed && s_cooldown == 0 && !traversingLadderTop)
 	{
 		/* A tap of the button fires a shot. */
-		tapShot(p, input);
+		shootWeapon(p, input, 0);
 	}
 	else if (s_cooldown == 0)
 	{

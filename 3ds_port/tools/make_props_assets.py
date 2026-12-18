@@ -290,7 +290,16 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="intro_props_") as directory:
         png = Path(directory) / "stage_props.png"
-        bake_ambient(image).save(png)
+        baked = bake_ambient(image)
+        bridge_rects = {sprites[name] for name in ("PROP_BRIDGE_BROKEN", "PROP_BRIDGE_SIDE",
+                                                  "PROP_BRIDGE_FULL", "PROP_BRIDGE_HALF")}
+        start, count = next((start, count) for name, start, count, _ in animations if name == "PROP_LONG_INTACT")
+        bridge_rects.update(step[0] for step in steps[start:start + count])
+        # Bridge sprites use the same ambient and world-space lighting as the road tiles.
+        for index in bridge_rects:
+            x, y, w, h = rects[index]
+            baked.paste(image.crop((x, y, x + w, y + h)), (x, y))
+        baked.save(png)
         subprocess.run([str(tex3ds), "-f", "rgba5551", "-o", str(output), str(png)], check=True)
 
     kinds = "\n".join(f"    {kind}," for kind in SCENE_TYPES.values())

@@ -14,6 +14,7 @@ constexpr int START_TICKS = 6; // startClimbLadder reaches its second frame in 1
 constexpr int TOP_TICKS = 17; // The first two frames of the top transitions total 280 ms.
 const Ladder* s_ladders;
 size_t s_count;
+bool s_grabWhileHeld;
 
 float topFeet(const Ladder& ladder)
 {
@@ -31,7 +32,8 @@ bool canCenter(const Player& player, float x, float y)
 
 bool grab(Player& player, const PlayerInput& input)
 {
-	if (!input.upPressed && !input.downPressed)
+	const bool up = input.upPressed || (s_grabWhileHeld && input.upHeld);
+	if (!up && !input.downPressed)
 		return false;
 	const auto body = collision::playerRect(player);
 	for (size_t i = 0; i < s_count; ++i)
@@ -41,7 +43,7 @@ bool grab(Player& player, const PlayerInput& input)
 		const bool above = body.left < ladder.above.right && body.right > ladder.above.left &&
 		                   fabsf(player.y - top) <= PLAYER_STEP_DOWN;
 		const bool descend = input.downPressed && !input.upHeld && player.onGround && above;
-		const bool ascend = input.upPressed && !above && collision::overlap(body, ladder.climb);
+		const bool ascend = up && !above && collision::overlap(body, ladder.climb);
 		if ((!descend && !ascend) || !canCenter(player, ladder.x, player.y))
 			continue;
 
@@ -82,10 +84,11 @@ void traverseTop(Player& player, const Ladder& ladder)
 
 } // namespace
 
-void ladderBind(const Ladder* ladders, size_t count)
+void ladderBind(const Ladder* ladders, size_t count, bool grabWhileHeld)
 {
 	s_ladders = ladders;
 	s_count = count;
+	s_grabWhileHeld = grabWhileHeld;
 }
 
 bool ladderUpdate(Player& player, const PlayerInput& input, float dt)
@@ -100,7 +103,7 @@ bool ladderUpdate(Player& player, const PlayerInput& input, float dt)
 		traverseTop(player, ladder);
 		return true;
 	}
-	if (input.jumpPressed)
+	if (input.jumpPressed && (!s_grabWhileHeld || !input.upHeld))
 	{
 		// The jump button releases the grip in Godot, letting X fall.
 		player.ladder = player.jumpBuffer = 0;
