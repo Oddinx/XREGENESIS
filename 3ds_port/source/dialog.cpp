@@ -46,6 +46,7 @@ u32 speakerColor(int speaker)
 		case DLG_ZERO: return C2D_Color32(240, 80, 8, 255);
 		case DLG_ARSON: return C2D_Color32(232, 95, 100, 255);
 		case DLG_BOG: return C2D_Color32(149, 165, 80, 255);
+		case DLG_TUNDRION: return C2D_Color32(110, 185, 225, 255);
 		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
 		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
 		default: return C2D_Color32(69, 126, 255, 255);
@@ -60,6 +61,7 @@ int mugshotRect(int speaker)
 		case DLG_VILE: return DLG_RECT_VILE;
 		case DLG_ARSON: return talk ? DLG_RECT_ARSON_TALK : DLG_RECT_ARSON_IDLE;
 		case DLG_BOG: return typing() && (s_ticks / 15) % 2 ? DLG_RECT_BOG_TALK : DLG_RECT_BOG_IDLE;
+		case DLG_TUNDRION: return talk ? DLG_RECT_TUNDRION_TALK : DLG_RECT_TUNDRION_IDLE;
 		case DLG_CAIN: return talk ? DLG_RECT_CAIN_TALK : DLG_RECT_CAIN_IDLE;
 		case DLG_ZERO:
 		{

@@ -302,6 +302,33 @@ void hit(int index, int damage, WeaponId weapon)
 		damageSpike(state.spikes[index - SPIKE_FIRST], damage);
 }
 
+void punch(float left, float top, float right, float bottom, uint32_t& hitMask, int damage)
+{
+	if (!s_loaded)
+		return;
+	auto touch = [&](const collision::Rect& hurt, float x, float y, int slot, int hp)
+	{
+		if (hp <= 0 || (hitMask >> slot & 1u))
+			return false;
+		const auto box = translated(hurt, x, y);
+		if (right < box.left || left > box.right || bottom < box.top || top > box.bottom)
+			return false;
+		hitMask |= 1u << slot;
+		return true;
+	};
+	for (int i = 0; i < MAX_SPIKES; ++i)
+		if (state.spikes[i].active && touch(SPIKE_HURT, state.spikes[i].x, state.spikes[i].y, SPIKE_FIRST + i, state.spikes[i].hp))
+			hit(SPIKE_FIRST + i, damage, WEAPON_BUSTER);
+	for (int i = 0; i < MAX_PILLARS; ++i)
+		if (state.pillars[i].active && touch(PILLAR_HURT, state.pillars[i].x, state.pillars[i].y, PILLAR_FIRST + i, state.pillars[i].hp))
+			hit(PILLAR_FIRST + i, damage, WEAPON_BUSTER);
+	for (int i = 0; i < MAX_PLATFORMS; ++i)
+		if (state.platforms[i].active && touch(PLATFORM_HURT, state.platforms[i].x, state.platforms[i].y, PLATFORM_FIRST + i, state.platforms[i].hp))
+			hit(PLATFORM_FIRST + i, damage, WEAPON_BUSTER);
+	if (state.box.active && touch(BOX_HURT, state.box.x, state.box.y, BOX_TARGET, state.box.hp))
+		hit(BOX_TARGET, damage, WEAPON_BUSTER);
+}
+
 C2D_Image image(int rect)
 {
 	return s_loaded && rect >= 0 ? C2D_Image{ &s_texture, &s_subtextures[rect] } : C2D_Image{};

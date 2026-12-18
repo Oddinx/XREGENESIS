@@ -8,6 +8,7 @@ namespace snow {
 
 void start();
 void reset(Player& player, int checkpoint);
+void closeArena();
 void afterReset(int checkpoint);
 bool reachedCheckpoint(const Player& player, int checkpoint);
 bool freezePlayer();

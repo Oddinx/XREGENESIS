@@ -14,6 +14,7 @@ extern const EnemyDef FROST_RAVEN_DEF;
 extern const EnemyDef FROST_HOGANMER_DEF;
 extern const EnemyDef RIDE_ARMOR_DEF;
 
+void rideReset();
 void setShotDefs(ShotDef (&defs)[SHOT_KIND_COUNT]);
 void spawnIceShot(float x, float y, int dir);
 void spawnRavenShot(float x, float y, int dir);

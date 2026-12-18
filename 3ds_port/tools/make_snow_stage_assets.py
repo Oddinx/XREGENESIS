@@ -253,6 +253,7 @@ def export_progression(exts, nodes, data, report, spawn):
              ("CP1", 1, respawns[0][0] + PLAYER_ORIGIN_X, respawns[0][1]),
              ("HEART TANK", 1, int(heart[0]), int(heart[1]) - 32),
              ("E-TANK", 0, int(etank[0]), int(etank[1]) - 32),
+             ("UPGRADE POD", 1, 3417 - 128, -576),
              ("CP2 / BOSS", 2, respawns[1][0] + PLAYER_ORIGIN_X, respawns[1][1])]
     obstacles = kills + solid_walls + [door[3] for door in doors]
     safe_warps = []
@@ -596,13 +597,27 @@ SNOW_ENEMY_SCENES = {
     "scenes/FX/frost_raven_shot.tscn": {"default": "RAVEN_SHOT"},
     "scenes/FX/wolf_ice_block.tscn": {("SpriteFrames_j0wvs", "default"): "ICE_BLOCK", "shine": "ICE_BLOCK_SHINE",
                                       ("SpriteFrames_u7jmc", "default"): "ICE_BLOCK_FX"},
-    "scenes/Player/ride_armor.tscn": {("SpriteFrames_v2tdq", "sittingEmpty"): "RIDE_ARMOR_PARKED"},
+    "scenes/Player/ride_armor.tscn": {
+        ("SpriteFrames_v2tdq", "sittingEmpty"): "RIDE_ARMOR_PARKED",
+        ("SpriteFrames_v2tdq", "idle"): "RIDE_ARMOR_IDLE",
+        ("SpriteFrames_v2tdq", "walking"): "RIDE_ARMOR_WALK",
+        ("SpriteFrames_v2tdq", "dash"): "RIDE_ARMOR_DASH",
+        ("SpriteFrames_v2tdq", "endDash"): "RIDE_ARMOR_END_DASH",
+        ("SpriteFrames_v2tdq", "jump"): "RIDE_ARMOR_JUMP",
+        ("SpriteFrames_v2tdq", "landing"): "RIDE_ARMOR_LANDING",
+        ("SpriteFrames_v2tdq", "punch"): "RIDE_ARMOR_PUNCH",
+        ("SpriteFrames_v2tdq", "dashPunch"): "RIDE_ARMOR_DASH_PUNCH",
+        ("SpriteFrames_v2tdq", "jumpPunch"): "RIDE_ARMOR_JUMP_PUNCH",
+        ("SpriteFrames_v2tdq", "sitUp"): "RIDE_ARMOR_SIT_UP",
+        ("SpriteFrames_v2tdq", "sitDown"): "RIDE_ARMOR_SIT_DOWN",
+    },
+
 }
 SNOW_DEBRIS_SCRIPTS = (("ice_jumper", "ice_jumper"), ("wolf", "wolf"), ("stork", "stork"),
                        ("frost_raven", "frost_raven"), ("frost_hoganmer", "flame_hoganmer"))
 
 def export_enemy_atlas(tex3ds):
-    atlas = FitAtlas(511, 511)
+    atlas = FitAtlas(511, 1023)
     steps, clips = pack_animations(atlas, SNOW_ENEMY_SCENES, trim=True)
 
     def sprite(path):
@@ -618,10 +633,14 @@ def export_enemy_atlas(tex3ds):
     with Image.open(RES / "assets/sprites/Enemies/frost_hoganmer/frostParticle.png") as sheet:
         sheet = sheet.convert("RGBA")
         particles = [atlas.add(sheet.crop((i * 16, 0, i * 16 + 16, 16))) for i in range(sheet.width // 16)]
+    with Image.open(RES / "assets/sprites/Menus/HealthBars/emptyRideArmorBar.png") as bar:
+        ride_bar = atlas.add(bar.convert("RGBA"))
+    with Image.open(RES / "assets/sprites/Menus/HealthBars/oneHealthAnimated.png") as pip:
+        ride_pip = atlas.add(pip.convert("RGBA").crop((0, 0, 8, 3)))
     atlas.layout()
     width = max(64, 1 << max(x + w for x, _, w, _ in atlas.rects).bit_length())
     height = max(64, 1 << max(y + h for _, y, _, h in atlas.rects).bit_length())
-    if width > 512 or height > 512:
+    if width > 512 or height > 1024:
         raise ValueError(f"Snow enemy atlas exceeds 512x512 with padding: {width}x{height}")
     assert all(0 <= x < x + w < width and 0 <= y < y + h < height for x, y, w, h in atlas.rects)
     export_texture(tex3ds, "enemies", atlas.image.crop((0, 0, width, height)))
@@ -649,6 +668,8 @@ constexpr SnowEnemyClip clips[] = {{
 constexpr int blockParts[] = {{ {", ".join(map(str, block_parts))} }};
 constexpr int frostParticles[] = {{ {", ".join(map(str, particles))} }};
 constexpr int FROST_PARTICLE_COUNT = {len(particles)};
+constexpr int rideBarRect = {ride_bar};
+constexpr int ridePipRect = {ride_pip};
 {debris}
 
 }} }} // namespace snow::enemies

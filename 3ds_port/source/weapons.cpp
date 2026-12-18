@@ -19,6 +19,7 @@
 #include "boss_vile.h"
 #include "boss_fire.h"
 #include "boss_swamp.h"
+#include "boss_snow.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -282,6 +283,7 @@ void weaponsReset(void)
 	s_demoSolid = s_demoTarget = nullptr;
 	fireReset();
 	swampWeaponReset();
+	snowWeaponReset();
 }
 
 /* The number of shots that are alive. */
@@ -394,6 +396,7 @@ static bool fireBossApplyAt(int index, int damage, WeaponId weapon) { fireBossAp
 static bool swampApplyAt(int index, int damage, WeaponId) { swamp::gimmicks::hit(index, damage); return false; }
 static bool snowApplyAt(int index, int damage, WeaponId weapon) { snow::gimmicks::hit(index, damage, weapon); return false; }
 static bool swampBossApplyAt(int index, int damage, WeaponId weapon) { swamp::boss::hit(index, damage, weapon); return false; }
+static bool snowBossApplyAt(int index, int damage, WeaponId weapon) { snow::boss::hit(index, damage, weapon); return false; }
 
 static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_NO_TARGET   */ { nullptr, nullptr, nullptr, nullptr, nullptr },
@@ -407,6 +410,7 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_SWAMP_GIMMICK */ { swamp::gimmicks::trace, swamp::gimmicks::hp, swampApplyAt, nullptr, nullptr },
 	/* BUSTER_SWAMP_BOSS  */ { swamp::boss::trace, swamp::boss::hp, swampBossApplyAt, nullptr, swamp::boss::shotDamage },
 	/* BUSTER_SNOW_GIMMICK */ { snow::gimmicks::trace, snow::gimmicks::hp, snowApplyAt, nullptr, nullptr },
+	/* BUSTER_SNOW_BOSS   */ { snow::boss::trace, snow::boss::hp, snowBossApplyAt, nullptr, snow::boss::shotDamage },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -688,7 +692,8 @@ static void updateShots(float dt, const Player* player = nullptr)
 		if (s->weapon != WEAPON_BUSTER)
 		{
 			const bool active = s->weapon == WEAPON_SWAMP ? swampUpdateShot(*s, player, dt) :
-			                                                 fireUpdateShot(*s, dt);
+			                    s->weapon == WEAPON_SNOW  ? snowUpdateShot(*s, dt) :
+			                                                fireUpdateShot(*s, dt);
 			if (!active)
 				s->active = 0;
 			continue;
@@ -790,6 +795,13 @@ static void releaseCharge(Player* p, const PlayerInput* input)
 		else
 			swampShootCharged(p);
 	}
+	else if (weapon == WEAPON_SNOW)
+	{
+		if (s_chargeLevel == 1)
+			snowShootStandard(p);
+		else
+			snowShootCharged(p);
+	}
 	else if (s_chargeLevel == 1)
 		fireShootStandard(p, nullptr);
 	else
@@ -816,6 +828,8 @@ static void tapShot(Player* p, const PlayerInput* input)
 	}
 	if (weapon == WEAPON_SWAMP)
 		swampShootStandard(p, input);
+	else if (weapon == WEAPON_SNOW)
+		snowShootStandard(p);
 	else
 		fireShootStandard(p, input);
 }
@@ -936,6 +950,14 @@ void weaponsDemoReset(WeaponDemoCollision solid, WeaponDemoCollision target)
 void weaponsDemoFireVolley(float x, float y, int direction, int shotType)
 {
 	fireSpawnVolley(x, y, direction, shotType);
+}
+
+void weaponsDemoSnowVolley(float x, float y)
+{
+	snowSpawnShot(x, y, 1, -1, true);
+	snowSpawnShot(x, y, 1, 0, false);
+	snowSpawnShot(x, y, 1, 1, false);
+	audioPlaySfx(SFX_ICE_BREAK2);
 }
 
 void weaponsDemoUpdate(float dt)

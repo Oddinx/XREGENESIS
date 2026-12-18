@@ -14,6 +14,7 @@
 #include "boss_vile.h"
 #include "boss_fire.h"
 #include "boss_swamp.h"
+#include "boss_snow.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "dialog.h"
@@ -325,6 +326,7 @@ void renderFrame(const FrameInfo& info)
 	else if (snowStage)
 	{
 		collectiblesDraw(gameplayImages, offsetX, offsetY);
+		upgradePodDraw(offsetX, offsetY);
 		snow::gimmicks::draw(offsetX, offsetY);
 	}
 	else if (swampStage)
@@ -336,7 +338,8 @@ void renderFrame(const FrameInfo& info)
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
-	if ((podPose || (player.invulnTimer / 4) % 2 == 0) && vileOutroPose() != 5 && !bossDeathPlayerHidden())
+	if ((podPose || (player.invulnTimer / 4) % 2 == 0) && vileOutroPose() != 5 && !bossDeathPlayerHidden() &&
+	    !(snowStage && snow::enemies::rideHidesPlayer(player)))
 	{
 		drawSprite(animIndex, frameIndex, &player);
 		if (snowStage)
@@ -360,6 +363,8 @@ void renderFrame(const FrameInfo& info)
 		fireBossDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	if (swampStage)
 		swamp::boss::draw(offsetX, offsetY);
+	else if (snowStage)
+		snow::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -370,7 +375,7 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage)
+	if (swampStage || snowStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
@@ -401,6 +406,8 @@ void renderFrame(const FrameInfo& info)
 	{
 		drawHealthHud(&player);
 		drawWeaponHud();
+		if (snowStage)
+			snow::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
 	}
 	if (introStage)
 	{
@@ -416,6 +423,8 @@ void renderFrame(const FrameInfo& info)
 	}
 	if (swampStage)
 		swamp::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (snowStage)
+		snow::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

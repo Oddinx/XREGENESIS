@@ -223,7 +223,7 @@ constexpr ShotDef BOSS_SHOTS[] = {
 	{ INFINITY, moveHoming, touchHoming, drawHoming, nullptr },
 	{ ARENA_MARGIN, moveCopter, touchCopter, drawBomb, nullptr },
 };
-static_assert(SHOT_SWAMP_PARACHUTE + sizeof(BOSS_SHOTS) / sizeof(BOSS_SHOTS[0]) == SHOT_KIND_COUNT);
+static_assert(SHOT_SWAMP_PARACHUTE + sizeof(BOSS_SHOTS) / sizeof(BOSS_SHOTS[0]) == SHOT_SNOW_BLAST);
 
 } // namespace
 

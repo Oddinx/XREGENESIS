@@ -101,6 +101,7 @@ void reset(int checkpoint)
 {
 	enemySystemBind(SET, false);
 	frostParticlesReset();
+	rideReset();
 	s_checkpoint = checkpoint;
 }
 

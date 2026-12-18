@@ -107,6 +107,12 @@ void afterReset(int checkpoint)
 	audioSetBgm(BGM_TRACK);
 }
 
+void closeArena()
+{
+	propsSetExtraSolid(ARENA_SLOT, true, snowArenaWall.left, snowArenaWall.top, snowArenaWall.right,
+	                   snowArenaWall.bottom);
+}
+
 bool reachedCheckpoint(const Player& player, int checkpoint)
 {
 	if (checkpoint >= CHECKPOINT_COUNT)

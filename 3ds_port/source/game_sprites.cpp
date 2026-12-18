@@ -30,6 +30,7 @@
 #include "stage_flow.h"
 #include "stage_manager.h"
 #include "snow_enemies.h"
+#include "boss_snow.h"
 #include "snow_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_enemies.h"
@@ -54,6 +55,8 @@ static C3D_Tex s_fxTexture;
 static Tex3DS_Texture s_fx;
 static C3D_Tex s_swampFxTexture;
 static bool s_swampFxLoaded;
+static C3D_Tex s_snowFxTexture;
+static bool s_snowFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -236,9 +239,10 @@ static C2D_Image fxFrameImage(int index)
 {
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
-	const bool swamp = index >= FX_SWAMP_FIRST_FRAME;
-	const float width = swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_WIDTH;
-	const float height = swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_HEIGHT;
+	const bool snow = index >= FX_SNOW_FIRST_FRAME;
+	const bool swamp = !snow && index >= FX_SWAMP_FIRST_FRAME;
+	const float width = snow ? FX_SNOW_ATLAS_SIZE : swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_WIDTH;
+	const float height = width;
 
 	sub->width  = frame->w;
 	sub->height = frame->h;
@@ -250,7 +254,7 @@ static C2D_Image fxFrameImage(int index)
 	sub->bottom = 1.0f - (float)(frame->y + frame->h) / height;
 
 	C2D_Image image;
-	image.tex = swamp ? &s_swampFxTexture : &s_fxTexture;
+	image.tex = snow ? &s_snowFxTexture : swamp ? &s_swampFxTexture : &s_fxTexture;
 	image.subtex = sub;
 	return image;
 }
@@ -375,6 +379,7 @@ void drawEffects(void)
 			case DEBRIS_SWAMP_ENEMIES: image = swamp::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_GIMMICKS: image = snow::gimmicks::image(chunk->rect); break;
 			case DEBRIS_SNOW_ENEMIES: image = snow::enemies::image(chunk->rect); break;
+			case DEBRIS_SNOW_BOSS: image = snow::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;
 		}
 		if (!image.tex || !image.subtex)
@@ -584,6 +589,9 @@ bool spritesLoad()
 	s_swampFxLoaded = texLoad("romfs:/swamp_weapon_fx.t3x", s_swampFxTexture, TextureMemory::Ram);
 	if (!s_swampFxLoaded)
 		return false;
+	s_snowFxLoaded = texLoad("romfs:/snow_weapon_fx.t3x", s_snowFxTexture, TextureMemory::Ram);
+	if (!s_snowFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -597,6 +605,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_snowFxLoaded)
+		C3D_TexDelete(&s_snowFxTexture);
+	s_snowFxLoaded = false;
 	if (s_swampFxLoaded)
 		C3D_TexDelete(&s_swampFxTexture);
 	s_swampFxLoaded = false;

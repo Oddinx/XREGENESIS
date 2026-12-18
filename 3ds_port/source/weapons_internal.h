@@ -84,4 +84,10 @@ bool swampShootStandard(Player* p, const PlayerInput* input);
 bool swampShootCharged(Player* p);
 bool swampUpdateShot(PlayerShot& shot, const Player* player, float dt);
 
+void snowWeaponReset();
+PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted);
+bool snowShootStandard(Player* p);
+bool snowShootCharged(Player* p);
+bool snowUpdateShot(PlayerShot& shot, float dt);
+
 } // namespace weapons

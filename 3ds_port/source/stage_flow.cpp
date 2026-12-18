@@ -8,6 +8,7 @@
 #include "boss_vile.h"
 #include "boss_fire.h"
 #include "boss_swamp.h"
+#include "boss_snow.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "dialog.h"
@@ -270,6 +271,7 @@ void resetSnowStage(Player& player, int checkpoint, int warp)
 
 void afterSnowReset(int checkpoint, int)
 {
+	snow::boss::reset();
 	snow::afterReset(checkpoint);
 }
 
@@ -279,15 +281,41 @@ void updateSnowEnemies(const Player* player, float dt, int checkpoint)
 	snow::gimmicks::update(*player, checkpoint);
 }
 
+void updateSnowBoss(Player& player, int checkpoint, const StageFrame& frame)
+{
+	snow::boss::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
+}
+
+void snowOverrideInput(PlayerInput& input, const Player& player)
+{
+	snow::boss::overrideInput(input, player);
+	snow::enemies::rideCaptureInput(input, player);
+}
+
 void damageFromSnow(Player* player)
 {
+	if (snow::enemies::rideBoarded())
+	{
+		snow::enemies::rideDamage(*player);
+		return;
+	}
+	if (snow::boss::locksControls())
+		return;
+	snow::boss::damagePlayer(*player);
 	snow::gimmicks::damagePlayer(player);
 	snow::enemies::damagePlayer(player);
+}
+
+void constrainSnowPlayer(Player& player)
+{
+	snow::constrainPlayer(player);
+	snow::enemies::rideUpdate(player);
 }
 
 void updateSnowPrePlayer(Player& player, int, u32, const StageFrame& frame)
 {
 	snow::updatePrePlayer(player, STEP_TIME, frame.worldFrozen);
+	snow::boss::updateDialogue();
 	if (frame.freezePlayer)
 	{
 		vfxUpdateExplosions();
@@ -451,6 +479,14 @@ bool startSwampReward()
 	return true;
 }
 
+bool startSnowReward()
+{
+	if (!weaponobtain::load(WEAPON_SNOW))
+		return false;
+	weaponobtain::start();
+	return true;
+}
+
 const char* introOutroAnim()
 {
 	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
@@ -523,9 +559,9 @@ const StageHooks STAGES[] = {
 		MENU_EVENT_LAUNCH_SNOW, SNOW_WARP_TARGETS, SNOW_WARP_COUNT,
 		snowKillRects, (int)(sizeof(snowKillRects) / sizeof(snowKillRects[0])), nullptr,
 		startSnowStage, resetSnowStage, afterSnowReset, snow::reachedCheckpoint,
-		nullptr, nullptr, snow::doorActive, updateSnowPrePlayer, snow::constrainPlayer,
-		nullptr, nullptr, updateSnowEnemies, damageFromSnow, nullptr, snow::updateAmbient,
-		nullptr, nullptr, nullptr, snow::freezePlayer, snow::updatePostPlayer, nullptr,
+		snowOverrideInput, snow::boss::locksControls, snow::doorActive, updateSnowPrePlayer, constrainSnowPlayer,
+		updateSnowBoss, nullptr, updateSnowEnemies, damageFromSnow, nullptr, snow::updateAmbient,
+		nullptr, startSnowReward, nullptr, snow::freezePlayer, snow::updatePostPlayer, snow::boss::freezesWorld,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -720,8 +756,10 @@ StageFinish finishStage(u32 down)
 	const StageHooks& stage = currentStage();
 	if (bossDeathStageClear())
 	{
+		const bool rewardAllowed = stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain();
 		stageManagerUnload();
-		return stage.startReward && stage.startReward() ? StageFinish::WeaponObtain : StageFinish::StageSelect;
+		return rewardAllowed && stage.startReward && stage.startReward()
+		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;
 	}
 	if (stage.confirmClear && stage.confirmClear(down))
 		return StageFinish::StageSelect;

@@ -55,9 +55,9 @@ void drawLayer(const SnowParallaxLayer& layer)
 {
 	const float originX = layer.x - layer.scrollX * gameview::camPixelX;
 	const float originY = layer.y - layer.scrollY * gameview::camPixelY;
-	const float firstX = firstRepeat(originX, layer.width, layer.repeatX);
+	const float firstX = roundf(firstRepeat(originX, layer.width, layer.repeatX));
 	const float height = layer.height + layer.bottomPadding;
-	const float firstY = firstRepeat(originY, height, layer.repeatY);
+	const float firstY = roundf(firstRepeat(originY, height, layer.repeatY));
 	const float stepX = layer.repeatX > 0.0f ? layer.repeatX : VIEW_WIDTH + layer.width;
 	const float stepY = layer.repeatY > 0.0f ? layer.repeatY : VIEW_HEIGHT + height;
 	C2D_ImageTint tint;

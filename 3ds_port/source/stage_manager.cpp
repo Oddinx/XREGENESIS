@@ -10,6 +10,7 @@
 #include "boss_vile.h"
 #include "boss_fire.h"
 #include "boss_swamp.h"
+#include "boss_snow.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
@@ -38,7 +39,12 @@ constexpr UpgradePodDef SWAMP_POD = {
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SWAMP_POD_LOCKED), upgradePodDialog(SWAMP_POD_UNLOCKED),
 	-2.0f, "upgradingNormal", "upgradeBoots2", nullptr,
 };
-collision::Rect s_swampPodSolids[UPGRADE_POD_SOLID_COUNT];
+constexpr UpgradePodDef SNOW_POD = {
+	3417.0f, -576.0f, false, UPGRADE_CHEST, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SNOW_POD_LOCKED), upgradePodDialog(SNOW_POD_UNLOCKED),
+	-2.0f, "upgradingNormal", "upgradeChest", nullptr,
+};
+collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
 } // namespace
 
@@ -88,7 +94,7 @@ static bool loadSwamp()
 		return false;
 	s_bgAnimLoaded = texLoad("romfs:/swamp_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
 	return s_bgAnimLoaded && upgradePodLoad(SWAMP_POD) &&
-	       upgradePodSolids(s_swampPodSolids) && swamp::gimmicks::load() &&
+	       upgradePodSolids(s_podSolids) && swamp::gimmicks::load() &&
 	       loadExtraEnemies(TextureMemory::Ram) &&
 	       feLoadAtlas(TextureMemory::Ram) && swamp::enemies::load() && swamp::boss::load();
 }
@@ -100,7 +106,9 @@ static bool loadSnow()
 	if (!(s_bgLoaded = texLoad("romfs:/snow_bg.t3x", s_bgTexture, TextureMemory::Ram)))
 		return false;
 	s_bgAnimLoaded = texLoad("romfs:/snow_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
-	return s_bgAnimLoaded && snow::gimmicks::load() && snow::enemies::load();
+	return s_bgAnimLoaded && upgradePodLoad(SNOW_POD) &&
+	       upgradePodSolids(s_podSolids) && snow::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && snow::enemies::load() && snow::boss::load();
 }
 
 bool stageManagerLoad(StageId id)
@@ -126,8 +134,8 @@ bool stageManagerLoad(StageId id)
 		stageManagerUnload();
 		return false;
 	}
-	if (id == STAGE_SWAMP)
-		worldBindPodSolids(s_swampPodSolids, UPGRADE_POD_SOLID_COUNT);
+	if (id == STAGE_SWAMP || id == STAGE_SNOW)
+		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }
 
@@ -139,6 +147,7 @@ void stageManagerUnload()
 	vileExit();
 	fireBossExit();
 	swamp::boss::exit();
+	snow::boss::exit();
 	worldBindPodSolids(nullptr, 0);
 	upgradePodExit();
 	beeBladerExit();

@@ -272,7 +272,7 @@ void propsExit()
 {
 	memset(s_props, 0, sizeof(s_props));
 	memset(s_buckets, 0, sizeof(s_buckets));
-	for (int i = 0; i < 4; ++i)
+	for (int i = 0; i < 16; ++i)
 		propsSetExtraSolid(i, false, 0.0f, 0.0f, 0.0f, 0.0f);
 	if (s_texture.data)
 	{

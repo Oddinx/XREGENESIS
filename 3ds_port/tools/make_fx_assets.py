@@ -186,6 +186,18 @@ SWAMP_SOURCES = (
     },
 )
 
+SNOW_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_snow_shot.tscn",
+        "animations": (("initialShot", "snowStart"), ("straightShot", "snowStraight"),
+                       ("angleShot", "snowAngle"), ("shotHit", "snowHit")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_snow_shot.tscn",
+        "animations": (("default", "snowCharged"),),
+    },
+)
+
 # The parsing of the Godot text resources.
 SECTION_RE = re.compile(r"^\[(?P<kind>[a-z_]+)\b.*\]\s*$")
 ID_RE = re.compile(r'\bid="([^"]+)"')
@@ -713,6 +725,22 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(swamp_frames)
     animations.extend(swamp_anims)
+
+    snow_frames, snow_anims = build_animation_list(SNOW_SOURCES)
+    snow_size = 128
+    snow_rects = pack_frames(snow_frames, snow_size)
+    assert snow_rects is not None, "Snow FX must fit in the 128x128 atlas"
+    snow_png = BUILD_DIR / "snow_weapon_fx.png"
+    bake_ambient(build_atlas(snow_frames, snow_rects, snow_size)).save(snow_png)
+    pack_texture(snow_png, tex3ds, ROMFS_DIR / "snow_weapon_fx.t3x", "rgba5551")
+    light_frames["FX_SNOW_FIRST_FRAME"] = len(frames)
+    light_frames["FX_SNOW_ATLAS_SIZE"] = snow_size
+    for index, frame in enumerate(snow_frames):
+        frame["x"], frame["y"] = snow_rects[index]
+    for anim in snow_anims:
+        anim["start"] += len(frames)
+    frames.extend(snow_frames)
+    animations.extend(snow_anims)
     write_header(frames, animations, size, light_frames)
 
     print(f"atlas:     {ATLAS_T3X} ({ATLAS_T3X.stat().st_size} bytes, {size}x{size})")

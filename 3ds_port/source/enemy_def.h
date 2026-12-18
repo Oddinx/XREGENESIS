@@ -96,6 +96,7 @@ struct EnemyDef
 	void (*adjustDraw)(const Enemy& e, float& x, float& y);
 	void (*drawExtra)(const Enemy& e, const EnemyDrawCtx& ctx);
 	void (*draw)(const Enemy& e, const EnemyDrawCtx& ctx);   // replaces the default sprite draw
+	void (*drawUnculled)(const Enemy& e, const EnemyDrawCtx& ctx); // runs even when the enemy is outside drawMargin
 	bool (*spawnInRange)(const EnemySpawn& spawn);
 	bool (*stayInRange)(const Enemy& e);
 	float drawMargin;

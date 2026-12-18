@@ -12,6 +12,7 @@
 #include "tex_loader.h"
 #include "weapon_obtain.h"
 #include "weapon_obtain_data.h"
+#include "weapon_obtain_snow_data.h"
 #include "weapon_obtain_swamp_data.h"
 #include "weapons.h"
 
@@ -105,6 +106,11 @@ constexpr DemoBat BAT_SPAWNS[] = {
 	{ 315.0f, 117.0f, 0, 0, true, {} },
 	{ 370.0f, 69.0f, 0, 0, true, {} },
 };
+constexpr DemoBat SNOW_BAT_SPAWNS[] = {
+	{ 292.0f, 65.0f, 0, 0, true, {} },
+	{ 372.0f, 115.0f, 0, 0, true, {} },
+	{ 232.0f, 125.0f, 0, 0, true, {} },
+};
 DemoBat s_bats[3];
 
 C3D_Tex s_texture;
@@ -114,12 +120,13 @@ Tex3DS_SubTexture s_starSub, s_stripSub, s_shadowSub;
 Tex3DS_SubTexture s_xSubs[X_FRAME_COUNT];
 C2D_Image s_star, s_strip, s_shadow;
 C2D_Image s_xFrames[X_FRAME_COUNT];
-Tex3DS_SubTexture s_platformSub, s_batSubs[BAT_FRAME_COUNT];
-C2D_Image s_platform, s_batFrames[BAT_FRAME_COUNT];
+Tex3DS_SubTexture s_platformSub, s_obtainedSub, s_titleSub, s_batSubs[BAT_FRAME_COUNT];
+C2D_Image s_platform, s_obtainedBanner, s_titleBanner, s_batFrames[BAT_FRAME_COUNT];
 const WeaponObtainXFrame* s_xData;
 const WeaponObtainXAnim* s_animData;
 int s_atlasWidth, s_atlasHeight;
-bool s_swamp;
+WeaponId s_weapon = WEAPON_FIRE;
+bool hasDemo() { return s_weapon == WEAPON_SWAMP || s_weapon == WEAPON_SNOW; }
 C2D_TextBuf s_textBuf;
 C2D_Text s_obtainedText, s_weaponText;
 bool s_loaded;
@@ -165,8 +172,9 @@ float fade(int tick, int inStart, int inEnd, int outStart, int outEnd)
 void applyPose(int tick)
 {
 	int index = 0;
-	const Pose* poses = s_swamp ? SWAMP_POSES : POSES;
-	const unsigned poseCount = s_swamp ? sizeof(SWAMP_POSES) / sizeof(Pose) : sizeof(POSES) / sizeof(Pose);
+	const bool demo = hasDemo();
+	const Pose* poses = demo ? SWAMP_POSES : POSES;
+	const unsigned poseCount = demo ? sizeof(SWAMP_POSES) / sizeof(Pose) : sizeof(POSES) / sizeof(Pose);
 	for (unsigned i = 0; i < poseCount; ++i)
 	{
 		if (poses[i].tick <= tick)
@@ -214,7 +222,7 @@ bool demoSolid(float x, float y, float radius)
 {
 	const collision::Rect body = { x - radius, y - radius, x + radius, y + radius };
 	return collision::overlap(body, SWAMP_FLOOR) ||
-	       (s_ticks >= SWAMP_SPAWN_TICK && collision::overlap(body, SWAMP_PLATFORM));
+	       (s_weapon == WEAPON_SWAMP && s_ticks >= SWAMP_SPAWN_TICK && collision::overlap(body, SWAMP_PLATFORM));
 }
 
 bool batSpawned(int index)
@@ -267,7 +275,7 @@ void updateSwampDemo()
 
 void drawSwampDemo()
 {
-	if (s_ticks >= SWAMP_SPAWN_TICK)
+	if (s_weapon == WEAPON_SWAMP && s_ticks >= SWAMP_SPAWN_TICK)
 		C2D_DrawImageAt(s_platform, VIEW_X + PLATFORM_X - s_platformSub.width * 0.5f,
 		                VIEW_Y + PLATFORM_Y - s_platformSub.height * 0.5f, 0.0f, nullptr);
 	for (int i = 0; i < 3; ++i)
@@ -313,26 +321,36 @@ bool load(WeaponId weapon)
 	if (s_loaded)
 		return true;
 
-	s_swamp = weapon == WEAPON_SWAMP;
-	s_atlas = texLoadAtlas(s_swamp ? "romfs:/weapon_obtain_swamp.t3x" : "romfs:/weapon_obtain.t3x",
-	                       s_texture, TextureMemory::Vram);
+	s_weapon = weapon;
+	const bool snow = weapon == WEAPON_SNOW;
+	const bool swamp = weapon == WEAPON_SWAMP;
+	const char* atlasPath = snow ? "romfs:/weapon_obtain_snow.t3x" :
+	                        swamp ? "romfs:/weapon_obtain_swamp.t3x" :
+	                                "romfs:/weapon_obtain.t3x";
+	s_atlas = texLoadAtlas(atlasPath, s_texture, TextureMemory::Vram);
 	if (!s_atlas)
 		return false;
 
-	s_atlasWidth = s_swamp ? swampobtain::WO_ATLAS_WIDTH : WO_ATLAS_WIDTH;
-	s_atlasHeight = s_swamp ? swampobtain::WO_ATLAS_HEIGHT : WO_ATLAS_HEIGHT;
-	s_xData = s_swamp ? swampobtain::woXFrames : woXFrames;
-	s_animData = s_swamp ? swampobtain::woXAnims : woXAnims;
-	s_star = makeImage(s_starSub, s_swamp ? swampobtain::woStarRect : woStarRect);
-	s_strip = makeImage(s_stripSub, s_swamp ? swampobtain::woStripRect : woStripRect);
-	s_shadow = makeImage(s_shadowSub, s_swamp ? swampobtain::woShadowRect : woShadowRect);
+	s_atlasWidth = snow ? snowobtain::WO_ATLAS_WIDTH : swamp ? swampobtain::WO_ATLAS_WIDTH : WO_ATLAS_WIDTH;
+	s_atlasHeight = snow ? snowobtain::WO_ATLAS_HEIGHT : swamp ? swampobtain::WO_ATLAS_HEIGHT : WO_ATLAS_HEIGHT;
+	s_xData = snow ? snowobtain::woXFrames : swamp ? swampobtain::woXFrames : woXFrames;
+	s_animData = snow ? snowobtain::woXAnims : swamp ? swampobtain::woXAnims : woXAnims;
+	s_star = makeImage(s_starSub, snow ? snowobtain::woStarRect : swamp ? swampobtain::woStarRect : woStarRect);
+	s_strip = makeImage(s_stripSub, snow ? snowobtain::woStripRect : swamp ? swampobtain::woStripRect : woStripRect);
+	s_shadow = makeImage(s_shadowSub, snow ? snowobtain::woShadowRect : swamp ? swampobtain::woShadowRect : woShadowRect);
 	for (int i = 0; i < X_FRAME_COUNT; ++i)
 		s_xFrames[i] = makeImage(s_xSubs[i], s_xData[i].x, s_xData[i].y, s_xData[i].w, s_xData[i].h);
-	if (s_swamp)
+	if (snow || swamp)
 	{
-		s_platform = makeImage(s_platformSub, swampobtain::woPlatformRect);
+		s_platform = makeImage(s_platformSub, snow ? snowobtain::woPlatformRect : swampobtain::woPlatformRect);
+		if (snow)
+		{
+			s_obtainedBanner = makeImage(s_obtainedSub, snowobtain::woObtainedRect);
+			s_titleBanner = makeImage(s_titleSub, snowobtain::woTitleRect);
+		}
+		const WeaponObtainRect* batRects = snow ? snowobtain::woBatRects : swampobtain::woBatRects;
 		for (int i = 0; i < BAT_FRAME_COUNT; ++i)
-			s_batFrames[i] = makeImage(s_batSubs[i], swampobtain::woBatRects[i]);
+			s_batFrames[i] = makeImage(s_batSubs[i], batRects[i]);
 	}
 
 	s_loaded = true;
@@ -343,7 +361,7 @@ bool load(WeaponId weapon)
 		return false;
 	}
 	C2D_TextParse(&s_obtainedText, s_textBuf, "NEW SPECIAL WEAPON OBTAINED");
-	C2D_TextParse(&s_weaponText, s_textBuf, s_swamp ? "BOULDER BOUNCER" : "Flare Burst");
+	C2D_TextParse(&s_weaponText, s_textBuf, snow ? "CRYO SHARD" : swamp ? "BOULDER BOUNCER" : "Flare Burst");
 
 	return true;
 }
@@ -377,10 +395,11 @@ void start()
 	/* The shots of the demonstration are drawn in the picture of the screen. */
 	camPixelX = 0;
 	camPixelY = 0;
-	if (s_swamp)
+	if (hasDemo())
 	{
+		const DemoBat* spawns = s_weapon == WEAPON_SNOW ? SNOW_BAT_SPAWNS : BAT_SPAWNS;
 		for (int i = 0; i < 3; ++i)
-			s_bats[i] = BAT_SPAWNS[i];
+			s_bats[i] = spawns[i];
 		vfxReset();
 		weaponsDemoReset(demoSolid, demoTarget);
 	}
@@ -405,8 +424,9 @@ void update(u32 down)
 	if (!s_active)
 		return;
 
+	const bool demo = hasDemo();
 	++s_ticks;
-	if (s_ticks < (s_swamp ? SWAMP_STOP_RUNNING_TICK : STOP_RUNNING_TICK))
+	if (s_ticks < (demo ? SWAMP_STOP_RUNNING_TICK : STOP_RUNNING_TICK))
 	{
 		s_scroll += STRIP_SPEED;
 		if (s_scroll >= (float)WO_STRIP_REPEAT)
@@ -416,11 +436,13 @@ void update(u32 down)
 	applyPose(s_ticks);
 	advancePose();
 
-	const int* shotTicks = s_swamp ? SWAMP_SHOT_TICKS : SHOT_TICKS;
+	const int* shotTicks = demo ? SWAMP_SHOT_TICKS : SHOT_TICKS;
 	while (s_shotsFired < 3 && s_ticks >= shotTicks[s_shotsFired])
 	{
-		if (s_swamp)
+		if (s_weapon == WEAPON_SWAMP)
 			weaponsDemoSwampShot(SHOT_X, SHOT_Y, -SHOT_TYPES[s_shotsFired]);
+		else if (s_weapon == WEAPON_SNOW)
+			weaponsDemoSnowVolley(SHOT_X, SHOT_Y);
 		else
 		{
 			weaponsDemoFireVolley(SHOT_X, SHOT_Y, 1, SHOT_TYPES[s_shotsFired]);
@@ -429,18 +451,18 @@ void update(u32 down)
 		++s_shotsFired;
 	}
 	weaponsDemoUpdate(1.0f / 60.0f);
-	if (s_swamp)
+	if (demo)
 		updateSwampDemo();
 
 	/* weapon_obtain_base.gd: menu_select_pressed and menu_back_pressed end the scene. */
-	const bool skippable = s_ticks >= WEAPON_OUT_END - (s_swamp ? 2 : 0);
-	const u32 skipKeys = KEY_A | KEY_START | (s_swamp ? (u32)KEY_B : 0u);
-	if (s_ticks >= (s_swamp ? SWAMP_END_TICK : END_TICK) || (skippable && (down & skipKeys)))
+	const bool skippable = s_ticks >= WEAPON_OUT_END - (demo ? 2 : 0);
+	const u32 skipKeys = KEY_A | KEY_START | (demo ? (u32)KEY_B : 0u);
+	if (s_ticks >= (demo ? SWAMP_END_TICK : END_TICK) || (skippable && (down & skipKeys)))
 	{
 		s_active = false;
 		s_finished = true;
 		weaponsReset();
-		if (s_swamp)
+		if (demo)
 			vfxReset();
 	}
 }
@@ -488,28 +510,59 @@ void draw(C3D_RenderTarget* top)
 			                2.0f * radius / radialLight.subtex->height);
 		}
 
-		if (s_swamp)
+		const bool demo = hasDemo();
+		if (demo)
 			drawSwampDemo();
 		drawShots();
 
 		/* The two labels and the two bars under the name of the weapon. */
-		const int labelTick = s_ticks + (s_swamp ? 2 : 0);
+		const int labelTick = s_ticks + (demo ? 2 : 0);
 		const float obtained = fade(labelTick, OBTAINED_IN_START, OBTAINED_IN_END,
 		                            OBTAINED_OUT_START, OBTAINED_OUT_END);
 		const float weapon = fade(labelTick, WEAPON_IN_START, WEAPON_IN_END,
 		                          WEAPON_OUT_START, WEAPON_OUT_END);
-		drawLabel(s_obtainedText, 36.0f, 0.5f, C2D_Color32(205, 215, 217, 255),
-		          C2D_Color32(79, 127, 139, 255), obtained);
-		drawLabel(s_weaponText, 62.0f, 0.8f,
-		          s_swamp ? C2D_Color32(230, 235, 236, 255) : C2D_Color32(254, 240, 238, 255),
-		          s_swamp ? C2D_Color32(169, 83, 142, 255) : C2D_Color32(251, 174, 164, 255), weapon);
-		if (weapon > 0.0f)
+		if (s_weapon == WEAPON_SNOW)
 		{
-			const u32 a = (u32)(weapon * 255.0f);
-			drawRect(VIEW_X + (s_swamp ? 70.0f : 107.0f), VIEW_Y + 50.0f, s_swamp ? 240.0f : 166.0f, 5.0f,
-			         s_swamp ? C2D_Color32(133, 203, 211, a) : C2D_Color32(252, 136, 125, a), 0.2f);
-			drawRect(VIEW_X + (s_swamp ? 71.0f : 107.0f), VIEW_Y + 60.0f, s_swamp ? 240.0f : 166.0f, 5.0f,
-			         s_swamp ? C2D_Color32(68, 119, 110, a) : C2D_Color32(220, 65, 45, a), 0.2f);
+			if (obtained > 0.0f)
+			{
+				C2D_ImageTint tint;
+				C2D_AlphaImageTint(&tint, obtained);
+				C2D_DrawImageAt(s_obtainedBanner,
+				                roundf(VIEW_CENTER_X - s_obtainedSub.width * 0.5f),
+				                roundf(VIEW_Y + 32.0f - s_obtainedSub.height * 0.5f),
+				                0.2f, &tint);
+			}
+			if (weapon > 0.0f)
+			{
+				C2D_ImageTint titleTint;
+				C2D_AlphaImageTint(&titleTint, weapon);
+				C2D_DrawImageAt(s_titleBanner,
+				                roundf(VIEW_CENTER_X - s_titleSub.width * 0.5f),
+				                roundf(VIEW_Y + 58.0f - s_titleSub.height * 0.5f),
+				                0.2f, &titleTint);
+			}
+		}
+		else
+		{
+			drawLabel(s_obtainedText, 36.0f, 0.5f, C2D_Color32(205, 215, 217, 255),
+			          C2D_Color32(79, 127, 139, 255), obtained);
+			const u32 titleShadow = s_weapon == WEAPON_SWAMP ? C2D_Color32(169, 83, 142, 255) :
+			                                                   C2D_Color32(251, 174, 164, 255);
+			drawLabel(s_weaponText, 62.0f, 0.8f,
+			          demo ? C2D_Color32(230, 235, 236, 255) : C2D_Color32(254, 240, 238, 255),
+			          titleShadow, weapon);
+			if (weapon > 0.0f)
+			{
+				const u32 a = (u32)(weapon * 255.0f);
+				const u32 topBar = s_weapon == WEAPON_SWAMP ? C2D_Color32(133, 203, 211, a) :
+				                                              C2D_Color32(252, 136, 125, a);
+				const u32 botBar = s_weapon == WEAPON_SWAMP ? C2D_Color32(68, 119, 110, a) :
+				                                              C2D_Color32(220, 65, 45, a);
+				drawRect(VIEW_X + (demo ? 70.0f : 107.0f), VIEW_Y + 50.0f, demo ? 240.0f : 166.0f, 5.0f,
+				         topBar, 0.2f);
+				drawRect(VIEW_X + (demo ? 71.0f : 107.0f), VIEW_Y + 60.0f, demo ? 240.0f : 166.0f, 5.0f,
+				         botBar, 0.2f);
+			}
 		}
 
 		/* BlackCover: the screen stays black for the first moments and then lifts. */

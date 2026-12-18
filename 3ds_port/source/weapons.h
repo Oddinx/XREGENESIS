@@ -61,10 +61,12 @@ typedef enum
 	SHOT_FIRE,           /* one of the three small fireballs of the standard fire shot */
 	SHOT_FIRE_CHARGED,   /* one pillar of the wall of the charged fire shot */
 	SHOT_SWAMP,
-	SHOT_SWAMP_SHIELD
+	SHOT_SWAMP_SHIELD,
+	SHOT_SNOW,
+	SHOT_SNOW_CHARGED
 } ShotKind;
 
-enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK };
+enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS };
 
 /* One shot. */
 typedef struct
@@ -159,6 +161,7 @@ using WeaponDemoCollision = bool (*)(float x, float y, float radius);
 void weaponsDemoReset(WeaponDemoCollision solid = nullptr, WeaponDemoCollision target = nullptr);
 void weaponsDemoFireVolley(float x, float y, int direction, int shotType);
 void weaponsDemoSwampShot(float x, float y, int aim);
+void weaponsDemoSnowVolley(float x, float y);
 void weaponsDemoUpdate(float dt);
 
 /* The number of shots that are alive. */

@@ -15,7 +15,7 @@ FONT = ROOT.parent / "Regenesisresources/assets/fonts/MegamaxJones.ttf"
 FONT_SIZE = 8
 GLYPH_SPACING = 1
 GLYPH_TOP = 2
-GLYPH_Y0 = 180
+GLYPH_Y0 = 212
 ATLAS = 256
 
 
@@ -59,6 +59,9 @@ def main():
     with Image.open(SOURCE / "bogSnapperMugshot.png") as src:
         bog = src.convert("RGBA")
     mugs += [("BOG_IDLE", bog.crop((32, 0, 64, 32))), ("BOG_TALK", bog.crop((0, 0, 32, 32)))]
+    with Image.open(SOURCE / "tundrionMugshot.png") as src:
+        tundrion = src.convert("RGBA")
+    mugs += [("TUNDRION_IDLE", tundrion.crop((32, 0, 64, 32))), ("TUNDRION_TALK", tundrion.crop((0, 0, 32, 32)))]
     for i, (name, image) in enumerate(mugs):
         put(name, image, (i % 8) * 32, 112 + (i // 8) * 32)
 

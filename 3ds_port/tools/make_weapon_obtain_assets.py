@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from make_fx_assets import parse_scene, resolve_texture
 from make_stage_assets import find_devkitpro, find_tex3ds
@@ -58,6 +58,9 @@ FIRE_PALETTE = (
 )
 SWAMP_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("356200", "8bbb00", "efff63", "8e6c23", "d3ac51", "f5dca5", "181818")
+))
+SNOW_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("5080e5", "6b9dff", "e1ecff", "00dae9", "aaf7ff", "ffffff", "181818")
 ))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
@@ -217,9 +220,64 @@ def pack(pieces, size):
     return shelf.image, rects
 
 
+def build_snow_labels():
+    """Render 'NEW SPECIAL WEAPON OBTAINED' and 'CRYO SHARD' with mega-man-x.otf."""
+    font_path = str(SOURCE / "assets/fonts/mega-man-x.otf")
+    font8 = ImageFont.truetype(font_path, 8)
+    font16 = ImageFont.truetype(font_path, 16)
+
+    # 1. WeaponObtained: centered in 384 px at y=29, with Gradient_tatvg stepped bands + black outline.
+    obtained_mask = Image.new("RGBA", (384, 16), (0, 0, 0, 0))
+    draw8_m = ImageDraw.Draw(obtained_mask)
+    draw8_m.text((192, 6), "NEW SPECIAL WEAPON OBTAINED", font=font8, anchor="mm", fill=(255, 255, 255, 255))
+    bbox8 = obtained_mask.getbbox()
+    gy0, gy1 = bbox8[1], bbox8[3]
+    gh = max(1, gy1 - gy0)
+    px8 = obtained_mask.load()
+    for y in range(gy0, gy1):
+        t = 1.0 - (y - gy0) / gh  # 1 at top, 0 at bottom (fill_from=(0,1) -> fill_to=(0,0))
+        color = (215, 215, 215) if t >= 0.591 else (255, 255, 255) if t >= 0.389 else (136, 136, 136)
+        for x in range(bbox8[0], bbox8[2]):
+            a = px8[x, y][3]
+            if a > 0:
+                px8[x, y] = (*color, a)
+    obtained = Image.new("RGBA", (384, 16), (0, 0, 0, 0))
+    draw8 = ImageDraw.Draw(obtained)
+    draw8.text((192, 6), "NEW SPECIAL WEAPON OBTAINED", font=font8, anchor="mm",
+               fill=(0, 0, 0, 255), stroke_width=1, stroke_fill=(0, 0, 0, 255))
+    obtained.alpha_composite(obtained_mask)
+    obtained = obtained.crop(obtained.getbbox())
+
+    # 2. Weapon ("CRYO SHARD"): centered in 384 px at y=51, with ColorRect bands clipped inside glyphs.
+    title_mask = Image.new("RGBA", (384, 24), (0, 0, 0, 0))
+    draw16 = ImageDraw.Draw(title_mask)
+    draw16.text((192, 10), "CRYO SHARD", font=font16, anchor="mm", fill=(230, 235, 236, 255))
+
+    # Clip ColorRect (y=0..5) and ColorRect2 (y=10..15) inside the glyph alpha.
+    banded = title_mask.copy()
+    px = banded.load()
+    for y in range(banded.height):
+        if 0 <= y < 5:
+            color = (139, 223, 255)
+        elif 10 <= y < 15:
+            color = (110, 174, 253)
+        else:
+            continue
+        for x in range(banded.width):
+            a = px[x, y][3]
+            if a > 0:
+                px[x, y] = (*color, a)
+
+    title = Image.new("RGBA", (384, 24), (0, 0, 0, 0))
+    draw_bg = ImageDraw.Draw(title)
+    draw_bg.text((192, 10), "CRYO SHARD", font=font16, anchor="mm",
+                 fill=(0, 32, 72, 180), stroke_width=1, stroke_fill=(0, 32, 72, 180))
+    title.alpha_composite(banded)
+    title = title.crop(title.getbbox())
+    return obtained, title
 def build_obtain(weapon, palette, tex3ds):
     scene = SOURCE / f"scenes/Weapon_Obtains/weapon_obtain_{weapon}.tscn"
-    atlas_name = "weapon_obtain_swamp" if weapon == "swamp" else "weapon_obtain"
+    atlas_name = "weapon_obtain" if weapon == "fire" else f"weapon_obtain_{weapon}"
     atlas_path = ROMFS / f"{atlas_name}.t3x"
     star = build_star()
     strip = build_strip(scene)
@@ -229,9 +287,13 @@ def build_obtain(weapon, palette, tex3ds):
     pieces = [star, strip, shadow]
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
-    if weapon == "swamp":
+    has_demo = weapon in ("swamp", "snow")
+    if has_demo:
         demo, bat_ticks = build_swamp_demo()
         pieces.extend(demo)
+    if weapon == "snow":
+        obtained_img, title_img = build_snow_labels()
+        pieces.extend((obtained_img, title_img))
 
     for size in ATLAS_SIZES:
         try:
@@ -256,8 +318,8 @@ def build_obtain(weapon, palette, tex3ds):
         "#pragma once",
         "",
     ]
-    if weapon == "swamp":
-        lines.extend(['#include "weapon_obtain_data.h"', "", "namespace swampobtain {", ""])
+    if has_demo:
+        lines.extend(['#include "weapon_obtain_data.h"', "", f"namespace {weapon}obtain {{", ""])
     else:
         lines.extend([
             "struct WeaponObtainRect { int x, y, w, h; };",
@@ -308,15 +370,21 @@ def build_obtain(weapon, palette, tex3ds):
     lines.append("};")
     lines.append("")
     GENERATED.mkdir(parents=True, exist_ok=True)
-    if weapon == "swamp":
+    if has_demo:
+        bat_end = len(rects) - (2 if weapon == "snow" else 0)
         lines.extend([
             "static const WeaponObtainRect woPlatformRect = { %d, %d, %d, %d };" % rects[cursor],
             "static const WeaponObtainRect woBatRects[] = {",
-            *("\t{ %d, %d, %d, %d }," % rect for rect in rects[cursor + 1:]),
+            *("\t{ %d, %d, %d, %d }," % rect for rect in rects[cursor + 1:bat_end]),
             "};",
             "struct BatStep { int ticks; };",
             "constexpr BatStep WO_BAT_STEPS[] = { " + ", ".join(f"{{ {n} }}" for n in bat_ticks) + " };",
-            "} // namespace swampobtain",
+        ])
+        if weapon == "snow":
+            lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
+            lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
+        lines.extend([
+            f"}} // namespace {weapon}obtain",
             "",
         ])
     else:
@@ -333,6 +401,7 @@ def main() -> int:
     tex3ds = find_tex3ds(find_devkitpro())
     build_obtain("fire", FIRE_PALETTE, tex3ds)
     build_obtain("swamp", SWAMP_PALETTE, tex3ds)
+    build_obtain("snow", SNOW_PALETTE, tex3ds)
     return 0
 
 

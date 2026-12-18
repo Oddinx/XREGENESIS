@@ -72,6 +72,7 @@ SFX = (
     ("SWAMP_SHIELD_END", "enemySound10", 0.50, 0.688),
     ("ICE_BREAK", "iceBreak", 0.55, 1.58),
     ("ICE_BREAK2", "iceBreak2", 0.55, 1.11),
+    ("WING_FLAP", "wingFlap", 0.50, 0.595),
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),

@@ -64,7 +64,7 @@ void carry(Player& player, const collision::Rect& old, const collision::Rect& no
 		return;
 
 	const bool riding = player.onGround && fabsf(player.y - old.top) < 0.5f;
-	const bool risingIntoFeet = player.vy >= 0.0f && old.top >= player.y && now.top < player.y;
+	const bool risingIntoFeet = old.top >= player.y && now.top < player.y;
 	const bool fallingOntoHead = old.bottom <= body.top && now.bottom > body.top;
 	if (riding || risingIntoFeet)
 	{

@@ -20,8 +20,9 @@
 namespace propsys {
 namespace {
 
+constexpr int MAX_EXTRA_SOLIDS = 16;
 struct ExtraSolid { bool active; float left, top, right, bottom; };
-ExtraSolid s_extraSolids[4];
+ExtraSolid s_extraSolids[MAX_EXTRA_SOLIDS];
 struct SolidSet { const collision::Rect* rects; int count; };
 SolidSet s_solidSets[2]; // Stage gimmicks and the shared upgrade pod.
 bool s_ignoreStageSolids;
@@ -36,21 +37,9 @@ bool stageSolidColumn(const collision::Rect& box, int x)
 	return x >= box.left && x < box.right && box.top < box.bottom;
 }
 
-bool extraColumn(int x, int& top, int& end)
+bool inExtraColumn(const ExtraSolid& box, int x)
 {
-	bool found = false;
-	for (const ExtraSolid& box : s_extraSolids)
-	{
-		if (!box.active || x < (int)floorf(box.left) || x >= (int)floorf(box.right))
-			continue;
-		const int boxTop = (int)floorf(box.top), boxEnd = (int)floorf(box.bottom);
-		if (!found || boxTop < top)
-			top = boxTop;
-		if (!found || boxEnd > end)
-			end = boxEnd;
-		found = true;
-	}
-	return found;
+	return box.active && x >= (int)floorf(box.left) && x < (int)floorf(box.right);
 }
 
 } // namespace
@@ -75,7 +64,7 @@ void worldIgnoreStageSolids(bool ignore)
 
 void propsSetExtraSolid(int slot, bool active, float left, float top, float right, float bottom)
 {
-	if (slot >= 0 && slot < 4)
+	if (slot >= 0 && slot < MAX_EXTRA_SOLIDS)
 		s_extraSolids[slot] = { active, left, top, right, bottom };
 }
 
@@ -83,9 +72,9 @@ bool worldColumnSolid(int x, int y0, int y1)
 {
 	if (stageColumnSolid(x, y0, y1))
 		return true;
-	int extraTop, extraEnd;
-	if (extraColumn(x, extraTop, extraEnd) && y0 < extraEnd && y1 > extraTop && y0 < y1)
-		return true;
+	for (const ExtraSolid& box : s_extraSolids)
+		if (inExtraColumn(box, x) && y0 < (int)floorf(box.bottom) && y1 > (int)floorf(box.top) && y0 < y1)
+			return true;
 	if (feColumnSolid(x, y0, y1))
 		return true;
 	for (const SolidSet& set : s_solidSets)
@@ -125,10 +114,13 @@ int worldColumnFloor(int x, int y)
 				best = floor;
 		}
 	}
-	int extraTop, extraEnd;
-	if (extraColumn(x, extraTop, extraEnd) && y < extraEnd)
+	for (const ExtraSolid& box : s_extraSolids)
 	{
-		int floor = extraTop > y ? extraTop : y;
+		const int end = (int)floorf(box.bottom);
+		if (!inExtraColumn(box, x) || y >= end)
+			continue;
+		const int top = (int)floorf(box.top);
+		const int floor = top > y ? top : y;
 		if (floor < best)
 			best = floor;
 	}
@@ -161,10 +153,12 @@ int worldColumnCeiling(int x, int y0, int y1)
 				best = ceiling;
 		}
 	}
-	int extraTop, extraEnd;
-	if (extraColumn(x, extraTop, extraEnd) && y0 < extraEnd && y1 >= extraTop && y0 <= y1)
+	for (const ExtraSolid& box : s_extraSolids)
 	{
-		int ceiling = extraEnd - 1 < y1 ? extraEnd - 1 : y1;
+		const int end = (int)floorf(box.bottom), top = (int)floorf(box.top);
+		if (!inExtraColumn(box, x) || y0 >= end || y1 < top || y0 > y1)
+			continue;
+		const int ceiling = end - 1 < y1 ? end - 1 : y1;
 		if (best == STAGE_NO_ROW || ceiling > best)
 			best = ceiling;
 	}

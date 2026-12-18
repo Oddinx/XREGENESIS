@@ -77,6 +77,12 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 	if (gameState.debugInvincible || p->invulnTimer > 0 || p->hp <= 0 || dmg <= 0)
 		return false;
 
+	if (gameState.upgradesUnlocked & UPGRADE_CHEST)
+	{
+		dmg = (int)lroundf(dmg * 0.5f);
+		if (dmg < 1)
+			dmg = 1;
+	}
 	audioSetChargeLoop(false);
 	audioPlaySfx(SFX_HURT);
 	p->hp -= dmg;
@@ -91,13 +97,17 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 		return true;
 	}
 
+	const bool chestArmor = (gameState.upgradesUnlocked & UPGRADE_CHEST) != 0;
 	p->state = PLAYER_HURT;
-	p->hurtTimer = PLAYER_HURT_FRAMES;
+	p->hurtTimer = chestArmor ? 12 : PLAYER_HURT_FRAMES;
 	p->invulnTimer = PLAYER_INVULN_FRAMES;
-	int hitDirection = sourceX == p->x ? p->facing : (sourceX > p->x ? 1 : -1);
-	p->vx = -hitDirection * PLAYER_KNOCKBACK_X;
-	p->vy = PLAYER_KNOCKBACK_Y;
-	p->onGround = 0;
+	if (!chestArmor)
+	{
+		int hitDirection = sourceX == p->x ? p->facing : (sourceX > p->x ? 1 : -1);
+		p->vx = -hitDirection * PLAYER_KNOCKBACK_X;
+		p->vy = PLAYER_KNOCKBACK_Y;
+		p->onGround = 0;
+	}
 	p->jumping = p->falling = p->fromWall = p->dashJump = 0;
 	p->dashing = p->wallSliding = p->pushingOff = p->wallJumpWait = 0;
 	p->dashTimer = p->dashAnimTimer = p->dashEndTimer = p->dashOffEdge = 0;

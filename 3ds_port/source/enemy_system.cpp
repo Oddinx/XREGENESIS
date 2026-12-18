@@ -352,6 +352,7 @@ bool enemiesApplyBuster(int index, int damage, WeaponId weapon)
 			return enemyHit(enemyPool[index], damage);
 		case WEAPON_BUSTER:
 		case WEAPON_SWAMP:
+		case WEAPON_SNOW:
 			return enemyHit(enemyPool[index], damage);
 		default:
 			return false;
@@ -388,7 +389,14 @@ void enemySystemDraw(const C2D_Image* images, float ox, float oy, unsigned tick)
 			continue;
 		const EnemyDef& def = enemyDef(e);
 		if (!enemyNearView(e.x, e.y, def.drawMargin))
+		{
+			if (def.drawUnculled)
+			{
+				EnemyDrawCtx far = { images, e.x + ox, e.y + oy, ox, oy, tick, nullptr };
+				def.drawUnculled(e, far);
+			}
 			continue;
+		}
 		if (def.blinkWhenDying && e.deathTimer > 0 && (e.deathTimer / 2) % 2 == 0)
 			continue;
 		float x = e.x;
@@ -397,6 +405,8 @@ void enemySystemDraw(const C2D_Image* images, float ox, float oy, unsigned tick)
 			def.adjustDraw(e, x, y);
 		const C2D_ImageTint* tint = e.flash > 0 ? &flash : nullptr;
 		EnemyDrawCtx ctx = { images, x + ox, y + oy, ox, oy, tick, tint };
+		if (def.drawUnculled)
+			def.drawUnculled(e, ctx);
 		if (def.drawExtra)
 			def.drawExtra(e, ctx);
 		if (def.draw)

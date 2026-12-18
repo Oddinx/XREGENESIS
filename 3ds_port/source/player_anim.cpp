@@ -1,5 +1,6 @@
 /* Names of the states and animations of X. */
 #include "player.h"
+#include "game_state.h"
 #include "ladder.h"
 
 const char* playerStateName(PlayerState state)
@@ -29,7 +30,7 @@ const char* playerAnimationName(const Player* p)
 	int shoot = p->shooting;
 
 	if (p->state == PLAYER_HURT)
-		return "normalDamage";
+		return (gameState.upgradesUnlocked & UPGRADE_CHEST) ? "upgradedDamage" : "normalDamage";
 	if (p->state == PLAYER_DEAD)
 		return "dying";
 	if (p->state == PLAYER_LADDER)
