@@ -18,10 +18,14 @@
 #include "boss_swamp.h"
 #include "boss_snow.h"
 #include "boss_desert.h"
+#include "boss_train.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
 #include "desert_stage.h"
+#include "train_progression.h"
+#include "train_enemies.h"
+#include "train_stage.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "fire_entities.h"
@@ -46,6 +50,7 @@
 #include "snow_gimmicks.h"
 #include "desert_enemies.h"
 #include "desert_gimmicks.h"
+#include "train_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_stage.h"
 #include "snow_progression.h"
@@ -333,6 +338,16 @@ static void drawStageBackground(u8 desertBrightness, u8 desertTerrainBrightness)
 		desert::gimmicks::drawTerrain(ox, oy, desertTerrainBrightness);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_TRAIN)
+	{
+		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
+		train::drawLandscapeTower(ox, oy);
+		drawStageLayers(0, TRAIN_MID_LAYER);
+		train::drawDoors(ox, oy);
+		train::gimmicks::drawBack(ox, oy);
+		train::drawElectricSparks(ox, oy);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(0, FIRE_FOREGROUND_FIRST_LAYER - 1);
@@ -383,6 +398,12 @@ static void drawStageForeground(const Player& player, u8 desertBrightness, u8 de
 		drawStageLayers(DESERT_FRONT2_LAYER, DESERT_FRONT2_LAYER, 255, DESERT_FRONT2_OFFSET_X, desertBrightness);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_TRAIN)
+	{
+		drawStageLayers(TRAIN_FRONT_LAYER, TRAIN_FRONT_LAYER);
+		train::drawParallax(true);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(FIRE_FOREGROUND_FIRST_LAYER, STAGE_LAYER_COUNT - 1);
@@ -423,6 +444,7 @@ void renderFrame(const FrameInfo& info)
 	const bool swampStage = stageManagerCurrent() == STAGE_SWAMP;
 	const bool snowStage = stageManagerCurrent() == STAGE_SNOW;
 	const bool desertStage = stageManagerCurrent() == STAGE_DESERT;
+	const bool trainStage = stageManagerCurrent() == STAGE_TRAIN;
 	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
 	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
 	const bool desertArena = desertStage && desert::boss::usesArenaHud();
@@ -449,6 +471,8 @@ void renderFrame(const FrameInfo& info)
 		if (backgroundShade)
 			drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(0, 0, 0, backgroundShade));
 	}
+	else if (trainStage)
+		train::drawParallax(false);
 	drawStageBackground(255 - backgroundShade, desertTerrainBrightness);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
@@ -485,11 +509,17 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDraw(offsetX, offsetY);
 		desert::gimmicks::drawRacks(offsetX, offsetY);
 	}
+	else if (trainStage)
+	{
+		collectiblesDraw(gameplayImages, offsetX, offsetY);
+		train::gimmicks::draw(offsetX, offsetY);
+	}
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
 	if ((podPose || (player.invulnTimer / 4) % 2 == 0) && vileOutroPose() != 5 && !bossDeathPlayerHidden() &&
-	    !(snowStage && snow::enemies::rideHidesPlayer(player)))
+	    !(snowStage && snow::enemies::rideHidesPlayer(player)) &&
+	    !(trainStage && train::enemies::rideHidesPlayer(player)))
 	{
 		drawSprite(animIndex, frameIndex, &player);
 		if (snowStage)
@@ -504,6 +534,8 @@ void renderFrame(const FrameInfo& info)
 		snow::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (desertStage)
 		desert::enemies::draw(gameplayImages, offsetX, offsetY, 255 - backgroundShade);
+	else if (trainStage)
+		train::enemies::draw(gameplayImages, offsetX, offsetY);
 	pickupsDraw(gameplayImages, offsetX, offsetY);
 	if (introStage)
 	{
@@ -519,6 +551,8 @@ void renderFrame(const FrameInfo& info)
 		snow::boss::draw(offsetX, offsetY);
 	else if (desertStage)
 		desert::boss::draw(offsetX, offsetY);
+	else if (trainStage)
+		train::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -572,6 +606,8 @@ void renderFrame(const FrameInfo& info)
 		drawWeaponHud(hudOffsetY);
 		if (snowStage)
 			snow::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
+		else if (trainStage)
+			train::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
 	}
 	if (introStage)
 	{
@@ -591,6 +627,8 @@ void renderFrame(const FrameInfo& info)
 		snow::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	else if (desertStage)
 		desert::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (trainStage)
+		train::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

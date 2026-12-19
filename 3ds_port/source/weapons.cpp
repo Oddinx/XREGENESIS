@@ -11,6 +11,7 @@
 #include "ladder.h"
 #include "snow_gimmicks.h"
 #include "desert_gimmicks.h"
+#include "train_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -22,6 +23,7 @@
 #include "boss_swamp.h"
 #include "boss_snow.h"
 #include "boss_desert.h"
+#include "boss_train.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -422,7 +424,9 @@ static bool snowApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { sno
 static bool swampBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { swamp::boss::hit(s.index, damage, weapon); return false; }
 static bool snowBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { snow::boss::hit(s.index, damage, weapon); return false; }
 static bool desertApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return desert::gimmicks::hit(s.index, damage, weapon); }
+static bool trainApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return train::gimmicks::hit(s.index, damage, weapon); }
 static bool desertBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { desert::boss::hit(s.index, damage, weapon); return false; }
+static bool trainBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { train::boss::hit(s.index, damage, weapon); return false; }
 
 static int enemyShotDamageAt(int index, const PlayerShot& shot)
 {
@@ -446,6 +450,8 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_SNOW_BOSS   */ { snow::boss::trace, snow::boss::hp, snowBossApplyAt, nullptr, snow::boss::shotDamage },
 	/* BUSTER_DESERT_GIMMICK */ { desert::gimmicks::trace, desert::gimmicks::hp, desertApplyAt, nullptr, desert::gimmicks::shotDamage },
 	/* BUSTER_DESERT_BOSS */ { desert::boss::trace, desert::boss::hp, desertBossApplyAt, nullptr, desert::boss::shotDamage },
+	/* BUSTER_TRAIN_GIMMICK */ { train::gimmicks::trace, train::gimmicks::hp, trainApplyAt, nullptr, nullptr },
+	/* BUSTER_TRAIN_BOSS */ { train::boss::trace, train::boss::hp, trainBossApplyAt, nullptr, train::boss::shotDamage },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -462,8 +468,10 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 		feRefreshSolids();
 	if (sweep.target == BUSTER_SWAMP_GIMMICK)
 		shot.swampHits |= (uint8_t)(1u << sweep.index);
-	if (sweep.target == BUSTER_DESERT_GIMMICK)
+	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK)
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
+	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
+		shot.trainBossHits |= 1u << sweep.index;
 	// ShieldContacts already tracks overlap and lets the shield hit again on reentry.
 	if (sweep.part && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.multipartEnemyHits |= 1u << sweep.index;
@@ -501,7 +509,7 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
 		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
 		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits,
-		                      shot.multipartEnemyHits, 0 };
+		                      shot.multipartEnemyHits, 0, shot.trainBossHits };
 		for (int i = 0; i < skipCount; ++i)
 		{
 			sweep.skipTarget[i] = skipTarget[i];
@@ -588,7 +596,7 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 {
 	const float x = shot.x + 1.0f; // Rotated Area2D and child offset in charged_swamp_shot.tscn.
 	BusterSweep sweep = { x, x, shot.y, shot.hitW * 0.5f, shot.hitH * 0.5f,
-	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits, 0, 0 };
+	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits, 0, 0, 0 };
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
 		sweep.target = BUSTER_NO_TARGET;

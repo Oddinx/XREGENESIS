@@ -2,7 +2,7 @@
 
 #include <3ds.h>
 
-enum DialogSpeaker { DLG_VILE = 0, DLG_X = 1, DLG_ZERO = 2, DLG_X_CLOSED = 3, DLG_ARSON = 4, DLG_CAIN, DLG_BOG, DLG_TUNDRION, DLG_SUBTERRA };
+enum DialogSpeaker { DLG_VILE = 0, DLG_X = 1, DLG_ZERO = 2, DLG_X_CLOSED = 3, DLG_ARSON = 4, DLG_CAIN, DLG_BOG, DLG_TUNDRION, DLG_SUBTERRA, DLG_RAIL_RACCOON };
 
 struct DialogLine { int speaker; const char* text; };
 

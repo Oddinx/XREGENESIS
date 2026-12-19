@@ -381,7 +381,7 @@ def particle_ramp(blocks, value, grade):
     rgba = particle_values(gradient["colors"])
     ramp = []
     for sample in range(64):
-        t = sample / 63
+        t = min(offsets[-1], max(offsets[0], sample / 63))
         i = max(1, bisect_left(offsets, t))
         blend = (t - offsets[i - 1]) / (offsets[i] - offsets[i - 1])
         ramp.append(row(str(round(255 * gain * (a + (b - a) * blend))) for gain, a, b in

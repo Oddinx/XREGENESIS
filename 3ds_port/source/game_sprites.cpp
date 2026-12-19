@@ -13,6 +13,7 @@
 #include "boss_fire.h"
 #include "boss_intro.h"
 #include "boss_desert.h"
+#include "boss_train.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
@@ -36,6 +37,8 @@
 #include "snow_gimmicks.h"
 #include "desert_enemies.h"
 #include "desert_gimmicks.h"
+#include "train_gimmicks.h"
+#include "train_enemies.h"
 #include "swamp_gimmicks.h"
 #include "swamp_enemies.h"
 #include "tex_loader.h"
@@ -497,6 +500,9 @@ void drawEffects(void)
 			case DEBRIS_DESERT_ENEMIES: image = desert::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_ENEMIES: image = snow::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_BOSS: image = snow::boss::image(chunk->rect); break;
+			case DEBRIS_TRAIN_GIMMICKS: image = train::gimmicks::image(chunk->rect); break;
+			case DEBRIS_TRAIN_ENEMIES: image = train::enemies::image(chunk->rect); break;
+			case DEBRIS_TRAIN_BOSS: image = train::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;
 		}

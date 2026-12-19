@@ -12,10 +12,28 @@
 #include "camera.h"
 #include "dialog.h"
 #include "game_state.h"
+#include "ride_armor.h"
 #include "snow_enemy_internal.h"
 #include "snow_gimmicks.h"
 #include "snow_stage.h"
 #include "vfx.h"
+
+namespace {
+
+const rideArmor::StageHooks SNOW_HOOKS = {
+	snow::doorActive, snow::gimmicks::damagePlayer,
+	[](float left, float top, float right, float bottom, uint32_t* hits, int damage) {
+		snow::gimmicks::punch(left, top, right, bottom, hits[0], damage);
+	},
+};
+const rideArmor::StageHooks* s_stage = &SNOW_HOOKS;
+
+}
+
+void rideArmor::bindStage(const StageHooks* hooks)
+{
+	s_stage = hooks ? hooks : &SNOW_HOOKS;
+}
 
 namespace snow { namespace enemies {
 namespace {
@@ -53,7 +71,7 @@ struct Ride
 	bool dashPossible, jumpPossible, releaseRequired, blocked;
 	int dir, health, invuln, dyingTicks, cooldown, dashTimer, upAge, jumpAge, smokeTick, stepFrame;
 	float dashStartX, jumpStartY, playerX;
-	uint32_t punchHits, gimmickHits;
+	uint32_t punchHits, gimmickHits[rideArmor::PUNCH_HIT_WORDS];
 	PlayerInput input;
 };
 Ride s_ride;
@@ -91,7 +109,8 @@ void punchHit(const Enemy& self, int anim, int frame)
 	const PunchBox& box = PUNCH_BOXES[kind][part];
 	const float px = self.x - CENTER_X + (s_ride.flip ? box.left : box.right);
 	const float py = self.y + box.dy;
-	gimmicks::punch(px - 8.0f, py - 8.0f, px + 8.0f, py + 8.0f, s_ride.gimmickHits, PUNCH_DAMAGE);
+	if (s_stage->punch)
+		s_stage->punch(px - 8.0f, py - 8.0f, px + 8.0f, py + 8.0f, s_ride.gimmickHits, PUNCH_DAMAGE);
 	for (int i = 0; i < MAX_ENEMIES; ++i)
 	{
 		Enemy& target = enemyPool[i];
@@ -304,7 +323,8 @@ void punch(Enemy& e, const PlayerInput& in)
 		return;
 	r.punching = true;
 	r.punchHits = 0;
-	r.gimmickHits = 0;
+	for (uint32_t& word : r.gimmickHits)
+		word = 0;
 	animPlay(e.anim, !e.grounded ? RIDE_ARMOR_JUMP_PUNCH : r.dashing ? RIDE_ARMOR_DASH_PUNCH : RIDE_ARMOR_PUNCH);
 }
 
@@ -466,7 +486,7 @@ void rideUpdate(Player& player)
 
 	int doorDirection;
 	bool doorWalking;
-	const bool door = doorActive(&doorDirection, &doorWalking);
+	const bool door = s_stage->doorActive(&doorDirection, &doorWalking);
 	const PlayerInput none = {};
 	const PlayerInput& in = r.boarded && !door ? r.input : none;
 
@@ -527,7 +547,7 @@ void rideDamage(Player& player)
 		probe.invulnTimer = 0;
 		probe.x = e->x;
 		probe.y = e->y - 36.0f * level;
-		gimmicks::damagePlayer(&probe);
+		s_stage->damage(&probe);
 		enemySystemDamagePlayer(&probe);
 		worst = worst > PROBE_HP - probe.hp ? worst : PROBE_HP - probe.hp;
 	}

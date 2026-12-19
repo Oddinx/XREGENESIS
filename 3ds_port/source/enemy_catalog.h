@@ -21,9 +21,22 @@ void drawIntroAnimation(const C2D_Image* images, const SpriteAnim& anim, float x
 namespace fireEnemy {
 
 extern const EnemyDef SWAMP_METALL_DEF;
+extern const EnemyDef BAR_DEF;
 const ShotDef& metallShotDef();
 
 }
 
 // Fire's existing sheet also contains Metall and its projectile.
 bool feLoadAtlas(TextureMemory memory);
+
+namespace desert::enemies {
+
+extern const EnemyDef SPINE_DEF;
+
+}
+
+namespace snow::enemies {
+
+extern const EnemyDef RIDE_ARMOR_DEF;
+
+}

@@ -117,12 +117,13 @@ bool gameStateWeaponUnlocked(int maverick)
 	return validMaverick(maverick) && (gameState.weaponsUnlocked >> maverick & 1);
 }
 
-void gameStateDefeatBoss(int maverick)
+void gameStateDefeatBoss(int maverick, bool unlockWeapon)
 {
 	if (!validMaverick(maverick))
 		return;
 	gameState.bossesDefeated |= (uint8_t)(1u << maverick);
-	gameState.weaponsUnlocked |= (uint8_t)(1u << maverick);
+	if (unlockWeapon)
+		gameState.weaponsUnlocked |= (uint8_t)(1u << maverick);
 }
 
 bool gameStateWeaponAvailable(WeaponId weapon)

@@ -17,6 +17,7 @@
 #include "swamp_tile_animations.h"
 #include "snow_tile_animations.h"
 #include "desert_tile_animations.h"
+#include "train_tile_animations.h"
 #include "tex_loader.h"
 
 /* The grids of the layers of the map. */
@@ -54,14 +55,17 @@ static constexpr int FIRE_TILE_ANIM_COUNT = sizeof(fireTileAnimations) / sizeof(
 static constexpr int SWAMP_TILE_ANIM_COUNT = sizeof(swampTileAnimations) / sizeof(swampTileAnimations[0]);
 static constexpr int SNOW_TILE_ANIM_COUNT = sizeof(snowTileAnimations) / sizeof(snowTileAnimations[0]);
 static constexpr int DESERT_TILE_ANIM_COUNT = sizeof(desertTileAnimations) / sizeof(desertTileAnimations[0]);
+static constexpr int TRAIN_TILE_ANIM_COUNT = sizeof(trainTileAnimations) / sizeof(trainTileAnimations[0]);
 static constexpr int MAX_EXISTING_TILE_ANIMATIONS = INTRO_TILE_ANIM_COUNT > FIRE_TILE_ANIM_COUNT
                                                   ? INTRO_TILE_ANIM_COUNT : FIRE_TILE_ANIM_COUNT;
 static constexpr int MAX_WITH_SWAMP = SWAMP_TILE_ANIM_COUNT > MAX_EXISTING_TILE_ANIMATIONS
                                     ? SWAMP_TILE_ANIM_COUNT : MAX_EXISTING_TILE_ANIMATIONS;
 static constexpr int MAX_WITH_SNOW = SNOW_TILE_ANIM_COUNT > MAX_WITH_SWAMP
                                     ? SNOW_TILE_ANIM_COUNT : MAX_WITH_SWAMP;
-static constexpr int MAX_TILE_ANIMATIONS = DESERT_TILE_ANIM_COUNT > MAX_WITH_SNOW
-                                         ? DESERT_TILE_ANIM_COUNT : MAX_WITH_SNOW;
+static constexpr int MAX_WITH_DESERT = DESERT_TILE_ANIM_COUNT > MAX_WITH_SNOW
+                                     ? DESERT_TILE_ANIM_COUNT : MAX_WITH_SNOW;
+static constexpr int MAX_TILE_ANIMATIONS = TRAIN_TILE_ANIM_COUNT > MAX_WITH_DESERT
+                                         ? TRAIN_TILE_ANIM_COUNT : MAX_WITH_DESERT;
 static StageTilePlayback s_tilePlayback[MAX_TILE_ANIMATIONS];
 static const StageTileFrame* s_animFrames = stageTileFrames;
 static const StageTileAnimation* s_animTable = stageTileAnimations;
@@ -165,6 +169,12 @@ static void chooseTileAnimations(const char* mapPath)
 		s_animFrames = desertTileFrames;
 		s_animTable = desertTileAnimations;
 		s_animCount = DESERT_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "train") != NULL)
+	{
+		s_animFrames = trainTileFrames;
+		s_animTable = trainTileAnimations;
+		s_animCount = TRAIN_TILE_ANIM_COUNT;
 	}
 	else
 	{

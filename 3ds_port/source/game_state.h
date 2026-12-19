@@ -123,7 +123,7 @@ int gameStateChipsAvailable(); /* collected + debug bonus - spent */
 /* Mavericks: a defeated boss unlocks his weapon. */
 bool gameStateBossDefeated(int maverick);
 bool gameStateWeaponUnlocked(int maverick);
-void gameStateDefeatBoss(int maverick);
+void gameStateDefeatBoss(int maverick, bool unlockWeapon = true);
 
 /* Weapons. */
 inline bool gameStateWeaponUsesAmmo(WeaponId weapon) { return weapon > WEAPON_BUSTER && weapon < WEAPON_COUNT; }

@@ -120,7 +120,7 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                 resource_id = re.search(r'id="([^"]+)"', name)[1] if name != "resource" else ""
 
                 for frames, loop, anim, speed in re.findall(
-                    r'"frames": \[(.*?)\],\s*"loop": ([01]),\s*"name": &"([^"]+)",\s*"speed": ([\d.]+)',
+                    r'"frames": \[(.*?)\],\s*"loop": ([012]),\s*"name": &"([^"]+)",\s*"speed": ([\d.]+)',
                     body, re.S,
                 ):
                     # Multiple SpriteFrames resources in a scene can have the same clip name.

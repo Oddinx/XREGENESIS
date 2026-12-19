@@ -13,6 +13,7 @@ struct SpriteAnim
 	int id;
 	int frame;
 	int ticks;
+	bool backward;
 };
 
 inline void animPlay(SpriteAnim& anim, int id)
@@ -27,12 +28,21 @@ inline bool animAdvance(SpriteAnim& anim, const AnimT* anims, const StepT* steps
 {
 	anim.ticks += ticks;
 	const AnimT& clip = anims[anim.id];
+	const int loop = clip.loop; // Legacy clips store a bool, Godot clips can also ping-pong.
 	while (anim.ticks >= steps[clip.start + anim.frame].ticks)
 	{
 		anim.ticks -= steps[clip.start + anim.frame].ticks;
-		if (anim.frame + 1 < clip.count)
+		if (loop == 2 && clip.count > 1)
+		{
+			if (anim.frame == clip.count - 1)
+				anim.backward = true;
+			else if (anim.frame == 0)
+				anim.backward = false;
+			anim.frame += anim.backward ? -1 : 1;
+		}
+		else if (anim.frame + 1 < clip.count)
 			anim.frame++;
-		else if (clip.loop)
+		else if (loop)
 			anim.frame = 0;
 		else
 			return true;

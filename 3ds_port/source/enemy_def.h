@@ -126,4 +126,5 @@ struct EnemyDef
 	bool ignoresDashShotBonus;
 	void (*traceShotParts)(const Enemy& e, BusterSweep& sweep, int index);
 	void (*damageShotPart)(Enemy& e, int part, int damage); // updates HP and leaves death handling to the system
+	bool weakToDesert;        // WEAPON_DESERT deals double damage
 };

@@ -11,10 +11,15 @@
 #include "boss_swamp.h"
 #include "boss_snow.h"
 #include "boss_desert.h"
+#include "boss_train.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
 #include "desert_stage.h"
+#include "train_progression.h"
+#include "train_enemies.h"
+#include "train_gimmicks.h"
+#include "train_stage.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "fire_entities.h"
@@ -391,6 +396,65 @@ void updateDesertPrePlayer(Player& player, int, u32, const StageFrame& frame)
 	}
 }
 
+int startTrainStage()
+{
+	beeBladerReset(true);
+	vileReset();
+	introBossReset(true);
+	fireBossReset();
+	train::start();
+	return gameview::idleAnimation;
+}
+
+void resetTrainStage(Player& player, int checkpoint, int warp)
+{
+	train::reset(player, checkpoint);
+	upgradePodReset();
+	if (warp >= 0)
+		playerResetAt(&player, TRAIN_WARP_TARGETS[warp].x, TRAIN_WARP_TARGETS[warp].y);
+	train::gimmicks::reset(player);
+	train::enemies::reset(checkpoint);
+	train::boss::reset();
+}
+
+void trainOverrideInput(PlayerInput& input, const Player& player)
+{
+	train::boss::overrideInput(input, player);
+	if (train::boss::locksControls())
+		input = {};
+	train::enemies::overrideInput(input, player);
+}
+
+void updateTrainBoss(Player& player, int checkpoint, const StageFrame& frame)
+{
+	train::boss::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
+}
+
+void damageFromTrain(Player* player)
+{
+	train::enemies::damagePlayer(player);
+	train::boss::damagePlayer(*player);
+}
+
+void updateTrainPostPlayer(Player& player)
+{
+	train::enemies::postPlayer(player);
+	train::updatePostPlayer(player);
+}
+
+void updateTrainPrePlayer(Player& player, int, u32, const StageFrame& frame)
+{
+	train::updatePrePlayer(player, frame.worldFrozen);
+	train::gimmicks::update(player, frame.worldFrozen);
+	train::boss::updateDialogue();
+	if (frame.freezePlayer)
+	{
+		vfxUpdateExplosions();
+		advanceStageVisuals();
+		train::updateAmbient(player, STEP_TIME);
+	}
+}
+
 void updateSwampPrePlayer(Player& player, int, u32 down, const StageFrame& frame)
 {
 	if (swamp::boss::titleActive())
@@ -651,6 +715,14 @@ const StageHooks STAGES[] = {
 		desert::constrainPlayer, updateDesertBoss, nullptr, desert::enemies::update, damageFromDesert, nullptr, desert::updateAmbient,
 		nullptr, startDesertReward, nullptr, desert::freezePlayer, desert::updatePostPlayer, desert::boss::freezesWorld, &DESERT_WATER,
 	},
+	{ // STAGE_TRAIN
+		MENU_EVENT_LAUNCH_TRAIN, TRAIN_WARP_TARGETS, TRAIN_WARP_COUNT,
+		trainKillRects, (int)(sizeof(trainKillRects) / sizeof(trainKillRects[0])), nullptr,
+		startTrainStage, resetTrainStage, [](int checkpoint, int) { train::afterReset(checkpoint); },
+		train::reachedCheckpoint, trainOverrideInput, train::boss::locksControls, train::doorActive, updateTrainPrePlayer,
+		train::constrainPlayer, updateTrainBoss, nullptr, train::enemies::update, damageFromTrain, nullptr, train::updateAmbient,
+		nullptr, nullptr, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr,
+	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
 
@@ -778,6 +850,8 @@ void constrainStagePlayer(Player& player)
 	{
 		if (stageManagerCurrent() == STAGE_DESERT)
 			desert::walkThroughDoor(player, s_door.direction, STEP_TIME);
+		else if (stageManagerCurrent() == STAGE_TRAIN)
+			train::walkThroughDoor(player, s_door.direction, STEP_TIME);
 		else
 			player.x += s_door.direction * 20.0f * STEP_TIME;
 	}
@@ -861,7 +935,8 @@ StageFinish finishStage(u32 down)
 	if (bossDeathStageClear())
 	{
 		const bool rewardAllowed = (stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain()) &&
-		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain());
+		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain()) &&
+		                           (stageManagerCurrent() != STAGE_TRAIN || train::boss::newWeaponObtain());
 		stageManagerUnload();
 		return rewardAllowed && stage.startReward && stage.startReward()
 		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;

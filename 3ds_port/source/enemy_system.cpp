@@ -177,6 +177,13 @@ bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player)
 	return def && spawnOne(spawn, TRIGGERED_SPAWN, player, *def);
 }
 
+void enemySystemUnbind()
+{
+	s_set = nullptr;
+	memset(enemyPool, 0, sizeof(enemyPool));
+	enemyShotsReset();
+}
+
 void enemySystemUpdate(const Player& player, float dt)
 {
 	if (!s_set)
@@ -371,7 +378,10 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 		case WEAPON_BUSTER:
 		case WEAPON_SWAMP:
 		case WEAPON_SNOW:
+			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_DESERT:
+			if (enemyDef(enemyPool[index]).weakToDesert)
+				damage *= 2;
 			return enemyHit(enemyPool[index], damage, sweep.part);
 		default:
 			return false;

@@ -65,6 +65,10 @@ def main():
     with Image.open(SOURCE / "subterraScorpionMugshot.png") as src:
         subterra = src.convert("RGBA")
     mugs += [("SUBTERRA_IDLE", subterra.crop((32, 0, 64, 32))), ("SUBTERRA_TALK", subterra.crop((0, 0, 32, 32)))]
+    with Image.open(SOURCE / "railRaccoonMugshot.png") as src:
+        rail = src.convert("RGBA")
+    mugs += [(f"RAIL_{i}", rail.crop((i * 32, 0, (i + 1) * 32, 32))) for i in range(4)]
+    assert 112 + ((len(mugs) + 7) // 8) * 32 <= GLYPH_Y0
     for i, (name, image) in enumerate(mugs):
         put(name, image, (i % 8) * 32, 112 + (i // 8) * 32)
 

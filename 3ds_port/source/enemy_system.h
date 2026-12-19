@@ -44,6 +44,7 @@ const StageEnemySet* enemySystemSet();   // the bound stage, null before the fir
 
 // Clears the pool and binds the stage.  opening: spawn the `opening` markers on the next update.
 void enemySystemBind(const StageEnemySet& set, bool opening);
+void enemySystemUnbind();
 bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player);
 void enemySystemUpdate(const Player& player, float dt);
 void enemySystemDamagePlayer(Player* player);

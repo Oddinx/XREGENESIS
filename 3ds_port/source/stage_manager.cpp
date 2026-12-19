@@ -12,7 +12,11 @@
 #include "boss_swamp.h"
 #include "boss_snow.h"
 #include "boss_desert.h"
+#include "boss_train.h"
 #include "desert_stage.h"
+#include "train_enemies.h"
+#include "train_gimmicks.h"
+#include "train_stage.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
@@ -61,9 +65,11 @@ collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 static StageId s_current = STAGE_NONE;
 static C3D_Tex s_bgTexture;
 static C3D_Tex s_bgAnimTexture;
+static C3D_Tex s_trainMountainTexture;
 static C3D_Tex s_extraEnemiesTexture;
 static bool s_bgLoaded;
 static bool s_bgAnimLoaded;
+static bool s_trainMountainLoaded;
 static bool s_extraLoaded;
 
 static bool loadExtraEnemies(TextureMemory memory)
@@ -133,6 +139,20 @@ static bool loadDesert()
 	       desert::enemies::load() && desert::boss::load();
 }
 
+static bool loadTrain()
+{
+	if (!stageLoadFrom("romfs:/train_stage.bin", "romfs:/train_tiles.t3x", true))
+		return false;
+	if (!(s_bgLoaded = texLoad("romfs:/train_bg.t3x", s_bgTexture, TextureMemory::Ram)))
+		return false;
+	if (!(s_bgAnimLoaded = texLoad("romfs:/train_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram)))
+		return false;
+	s_trainMountainLoaded = texLoad("romfs:/train_mountains.t3x", s_trainMountainTexture, TextureMemory::Ram);
+	return s_trainMountainLoaded && train::load(s_trainMountainTexture) && train::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       snow::enemies::load() && desert::enemies::load() && train::enemies::load() && train::boss::load();
+}
+
 bool stageManagerLoad(StageId id)
 {
 	stageManagerUnload();
@@ -144,6 +164,7 @@ bool stageManagerLoad(StageId id)
 		case STAGE_SWAMP: ok = loadSwamp(); break;
 		case STAGE_SNOW: ok = loadSnow(); break;
 		case STAGE_DESERT: ok = loadDesert(); break;
+		case STAGE_TRAIN: ok = loadTrain(); break;
 		default: break;
 	}
 	if (!ok)
@@ -173,6 +194,7 @@ void stageManagerUnload()
 	swamp::boss::exit();
 	snow::boss::exit();
 	desert::boss::exit();
+	train::boss::exit();
 	worldBindPodSolids(nullptr, 0);
 	upgradePodExit();
 	beeBladerExit();
@@ -185,6 +207,14 @@ void stageManagerUnload()
 	desert::enemies::exit();
 	desert::gimmicks::exit();
 	desert::exit();
+	train::enemies::exit();
+	train::gimmicks::exit();
+	train::exit();
+	if (s_trainMountainLoaded)
+	{
+		C3D_TexDelete(&s_trainMountainTexture);
+		s_trainMountainLoaded = false;
+	}
 	if (s_extraLoaded)
 	{
 		for (int i = ENEMIES_EXTRA_RECT_START; i < GAMEPLAY_RECT_COUNT; ++i)
