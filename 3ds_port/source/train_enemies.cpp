@@ -126,7 +126,7 @@ void syncBarSolids(Player& player)
 
 bool load()
 {
-	if (!texLoad("romfs:/train_enemies.t3x", s_texture, TextureMemory::Ram) || !loadCopterBombArt())
+	if (!texLoad("romfs:/train_enemies.t3x", s_texture, TextureMemory::Ram))
 		return false;
 	for (unsigned i = 0; i < sizeof(rects) / sizeof(rects[0]); ++i)
 	{
@@ -160,7 +160,6 @@ void exit()
 		rideArmor::bindStage(nullptr);
 	}
 	clearBarSolids();
-	exitCopterBombArt();
 	if (s_texture.data)
 	{
 		C3D_TexDelete(&s_texture);

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "audio.h"
+#include "box_hit.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "fire_enemies.h"
@@ -529,10 +530,13 @@ void feApplyBuster(int index, int damage, WeaponId weapon)
 	Box& box = platform ? s_platforms[index - BOX_COUNT] : s_boxes[index];
 	if (!box.alive)
 		return;
+	if (!platform)
+		startBoxHitFlash(box.flash);
 	if (damage < box.hp)
 	{
 		box.hp -= damage;
-		box.flash = 6;
+		if (platform)
+			box.flash = 6;
 		audioPlaySfx(SFX_ENEMY_HIT);
 		return;
 	}

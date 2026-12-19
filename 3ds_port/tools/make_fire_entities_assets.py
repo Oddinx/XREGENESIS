@@ -13,6 +13,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ambient_palette import bake_ambient
+from box_assets import pack_box_hit_clip
 from make_gameplay_assets import (ATLAS_SIZE, ROOT, SOURCE, Atlas, find_devkitpro, find_tex3ds,
                                   pack_animations, sections, table_rows)
 
@@ -412,6 +413,9 @@ def main():
         ],
     }
 
+    # AmbientLight subtracts 0.5 in fire_level.tscn. Pack the flash separately
+    # from the normal FE_BOX frames that receive the palette grade below.
+    pack_box_hit_clip(atlas, atlas.images.__getitem__, steps, anims, "FE_BOX", "FE_HIT_BOX", 0.5)
     atlas.layout()
     nodes, spawns, spikes, flow_lava, chips = parse_level()
     by_res = {}

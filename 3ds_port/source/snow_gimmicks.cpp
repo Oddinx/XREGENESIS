@@ -370,9 +370,12 @@ void draw(float ox, float oy)
 		if (spike.active)
 			drawSprite(SPIKE_RECT, spike.x + SPIKE_SPRITE.x, spike.y + SPIKE_SPRITE.y, ox, oy,
 			           spike.flash ? &flash : nullptr);
-	if (state.box.active && state.box.hp > 0)
+	if (state.box.active)
 	{
-		drawAnim(state.box.anim, state.box.x, state.box.y, ox, oy, state.box.flash ? &flash : nullptr);
+		SpriteAnim anim = state.box.anim;
+		if (state.box.flash)
+			anim.id = BOX_HIT;
+		drawAnim(anim, state.box.x, state.box.y, ox, oy, nullptr);
 	}
 }
 

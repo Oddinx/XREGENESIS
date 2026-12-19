@@ -48,6 +48,7 @@ EXTRA_ANIMATIONS = {
         "default": "CITY_STORMER_JET",
     },
     "scenes/Enemies/birdy.tscn": {"idle": "BIRDY_IDLE", "flying": "BIRDY_FLY"},
+    "scenes/FX/copter_shot.tscn": {"idle": "COPTER_BOMB_IDLE", "countDown": "COPTER_BOMB_COUNTDOWN"},
 }
 
 

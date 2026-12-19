@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "box_hit.h"
 #include "camera.h"
 #include "game_state.h"
 #include "pickups.h"
@@ -26,14 +27,15 @@ using Rect = collision::Rect;
 constexpr float STEP = 1.0f / 60.0f;
 constexpr float MARGIN = 128.0f;
 constexpr int CANNISTER_HP = 24, CANNISTER_FLASH = 6, CANNISTER_STEP = 3;
+constexpr int CAR_FLASH_TICKS = 18;
 constexpr int EXPLOSION_TICKS = 12, PLATFORM_FUSE = 6;
 constexpr float PLATFORM_ACCEL = 50.0f, FAN_BRAKE = 0.004f;
 
-struct Spec { Rect body, hurt; int hp, flash; float gravity, maxFall; };
+struct Spec { Rect body, hurt; int hp; float gravity, maxFall; };
 constexpr Spec SPECS[] = {
-	{ { -16, -16, 16, 16 }, { -15.5f, -18, 16, 15.5f }, 4, 6, 980, 600 },
-	{ { -23, -21, 23.5f, 22 }, { -22, -24, 22, 23 }, 8, 6, 980, 600 },
-	{ { -35, -9, 35, 18 }, { -19, -14, 33, 16 }, 6, 18, 700, 500 },
+	{ { -16, -16, 16, 16 }, { -15.5f, -18, 16, 15.5f }, 4, 980, 600 },
+	{ { -23, -21, 23.5f, 22 }, { -22, -24, 22, 23 }, 8, 980, 600 },
+	{ { -35, -9, 35, 18 }, { -19, -14, 33, 16 }, 6, 700, 500 },
 };
 constexpr Rect CANNISTER_BODY = { -8, -48, 8, 48 };
 constexpr Rect PLATFORM_BODY = { -37, -1.5f, 39, 15.5f };
@@ -130,7 +132,6 @@ void killBody(int i)
 {
 	Body& b = bodies[i];
 	b.dying = true;
-	b.flash = 0;
 	const int kind = kindOf(i);
 	if (kind == BOX)
 	{
@@ -528,11 +529,15 @@ bool hit(int index, int damage, WeaponId weapon)
 	if (b.dying || b.hp <= 0)
 		return false;
 	b.hp -= damage;
+	const bool car = kindOf(i) == CAR;
+	if (!car)
+		startBoxHitFlash(b.flash);
 	if (b.hp <= 0)
 		killBody(i);
 	else
 	{
-		b.flash = SPECS[kindOf(i)].flash;
+		if (car)
+			b.flash = CAR_FLASH_TICKS;
 		audioPlaySfx(SFX_ENEMY_HIT);
 	}
 	return false;

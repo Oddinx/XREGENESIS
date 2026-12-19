@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "boss_beeblader.h"
 #include "boss_beeblader_data.h"
+#include "box_hit.h"
 #include "camera.h"
 #include "fire_entities.h"
 #include "intro_props.h"
@@ -234,7 +235,10 @@ void beginDestruction(Prop& prop)
 	PropKind type = kind(prop);
 	prop.saved->hp = 0;
 	prop.saved->removed = true;
-	prop.flash = type == PROP_CAR ? 18 : 6;
+	if (type == PROP_LARGE_BOX)
+		startBoxHitFlash(prop.flash);
+	else
+		prop.flash = type == PROP_CAR ? 18 : 6;
 	float x = prop.placement->x;
 	explosion(x - 5.0f, prop.y + 5.0f);
 	if (type == PROP_CAR || type == PROP_LARGE_BOX)
@@ -411,7 +415,11 @@ void propsApplyBuster(int index, int damage, WeaponId weapon)
 	PlacementState& state = *prop.saved;
 	if (damage < state.hp)
 	{
-		prop.flash = kind(prop) == PROP_CAR ? 18 : 6;
+		const PropKind type = kind(prop);
+		if (type == PROP_BOX || type == PROP_LARGE_BOX)
+			startBoxHitFlash(prop.flash);
+		else
+			prop.flash = type == PROP_CAR ? 18 : 6;
 		state.hp -= damage;
 		audioPlaySfx(SFX_ENEMY_HIT);
 		return;

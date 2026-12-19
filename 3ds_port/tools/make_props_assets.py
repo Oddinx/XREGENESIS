@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from ambient_palette import bake_ambient
+from box_assets import bake_box_hit, pack_box_hit_clip
 from make_gameplay_assets import ROOT, SOURCE, pack_animations, sections, table_rows
 from make_stage_assets import (
     TILE_SIZE, VENT_TILE, Tileset, find_devkitpro, find_tex3ds, read_scene_layers, turn_image,
@@ -282,6 +283,13 @@ def main():
     atlas, steps, animations, sprites, debris = extract_art()
     decorations = pack_room_consoles(atlas)
     spinning, swinging, rail_glows, bees = extract_environment(steps, animations)
+    # Intro's AmbientLight is 0.45. The overbright frames bypass the normal
+    # prop palette curve, which would darken the clipped white highlights.
+    box_light = 0.55
+    small_hit = atlas.add(bake_box_hit(atlas.frames[sprites["PROP_BOX_IMAGE"]], box_light))
+    sprites["PROP_BOX_HIT_IMAGE"] = small_hit
+    box_hit_rects = {small_hit, *pack_box_hit_clip(atlas, atlas.frames.__getitem__, steps, animations,
+                                                "PROP_LARGE_BOX_IDLE", "PROP_LARGE_BOX_HIT", box_light)}
     image, rects = atlas.pack()
     placements = extract_placements()
     vents = extract_steam_vents()
@@ -295,8 +303,8 @@ def main():
                                                   "PROP_BRIDGE_FULL", "PROP_BRIDGE_HALF")}
         start, count = next((start, count) for name, start, count, _ in animations if name == "PROP_LONG_INTACT")
         bridge_rects.update(step[0] for step in steps[start:start + count])
-        # Bridge sprites use the same ambient and world-space lighting as the road tiles.
-        for index in bridge_rects:
+        # Bridge lighting is applied at draw time. Box flashes already include ambient.
+        for index in bridge_rects | box_hit_rects:
             x, y, w, h = rects[index]
             baked.paste(image.crop((x, y, x + w, y + h)), (x, y))
         baked.save(png)

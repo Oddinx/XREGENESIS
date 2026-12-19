@@ -112,8 +112,12 @@ void propsDraw(float offsetX, float offsetY)
 				}
 				break;
 			case PROP_CAR: drawSprite(PROP_CAR_IMAGE, x, y, false, tint); break;
-			case PROP_BOX: drawSprite(PROP_BOX_IMAGE, x, y, false, tint); break;
-			case PROP_LARGE_BOX: drawAnim(prop.anim, prop.frame, x, y, tint); break;
+			case PROP_BOX:
+				drawSprite(prop.flash ? PROP_BOX_HIT_IMAGE : PROP_BOX_IMAGE, x, y, false, nullptr);
+				break;
+			case PROP_LARGE_BOX:
+				drawAnim(prop.flash ? PROP_LARGE_BOX_HIT : prop.anim, prop.frame, x, y);
+				break;
 			case PROP_SERVER_RACK: drawAnim(prop.anim, prop.frame, x, y + 0.25f, tint); break;
 			case PROP_INTRO_WALL:
 				drawSprite(PROP_WALL_IMAGE, x, y, prop.placement->reversed, tint,

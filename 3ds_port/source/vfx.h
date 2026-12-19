@@ -79,7 +79,7 @@ void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float
 struct VfxStream { float time, lastEmission; };
 struct VfxStreamParticle { float age, offsetX, offsetY; };
 bool vfxSampleStream(const VfxStream& stream, float lifetime, int count, int index, u32 seed,
-                     VfxStreamParticle& particle);
+                     VfxStreamParticle& particle, float randomness = 0.0f);
 
 void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet = DEBRIS_GAMEPLAY);
 const Debris* vfxDebrisAt(int index);

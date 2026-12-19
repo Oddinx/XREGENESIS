@@ -9,11 +9,12 @@ from pathlib import Path
 from PIL import Image
 
 import audit_godot_stage as godot
-from make_desert_stage_assets import light_profile, particle_ramp, particle_resource, particle_values
+from make_desert_stage_assets import particle_ramp, particle_resource, particle_values
 from make_gameplay_assets import ROOT, SOURCE, pack_animations, sections, table_rows
 from make_snow_boss_assets import TallAtlas, write_atlas
 from make_stage_assets import find_devkitpro, find_tex3ds
 from make_swamp_stage_assets import cpp_float, row, rows
+from sprite_lighting import light_profile
 
 BOSS = "scenes/Enemies/Desert_Boss/"
 BODY = BOSS + "desert_boss.tscn"

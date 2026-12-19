@@ -3,11 +3,14 @@
 #include <math.h>
 
 #include "enemy_common.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "stage_manager.h"
 #include "train_art.h"
 #include "train_electric.h"
 #include "train_mountains.h"
+#include "train_tile_lights.h"
+#include "train_wheel_sparks.h"
 #include "vfx.h"
 
 namespace train {
@@ -32,7 +35,58 @@ float s_railX = -9138.0f;
 float s_towerFrontX = -9295.0f;
 float s_towerBackX = -7298.0f;
 int s_starTicks;
-float s_sparkTime;
+float s_particleTime;
+
+void drawWheelSparks()
+{
+	constexpr int EMITTER_COUNT = sizeof(trainWheelSparkEmitters) / sizeof(trainWheelSparkEmitters[0]);
+	constexpr int DIRECTIONS = sizeof(trainWheelSparkDirections) / sizeof(trainWheelSparkDirections[0]);
+	constexpr int RAMP_SIZE = sizeof(trainWheelSparkRamp) / sizeof(trainWheelSparkRamp[0]);
+	constexpr float LAUNCH_REACH = TRAIN_WHEEL_SPARK_MAX_SPEED * TRAIN_WHEEL_SPARK_LIFE + TRAIN_WHEEL_SPARK_MAX_SIZE;
+	constexpr float FALL_REACH = 0.5f * TRAIN_WHEEL_SPARK_GRAVITY * TRAIN_WHEEL_SPARK_LIFE *
+	                             TRAIN_WHEEL_SPARK_LIFE + TRAIN_WHEEL_SPARK_MAX_SIZE;
+	const float time = s_particleTime * TRAIN_WHEEL_SPARK_SPEED_SCALE;
+	const VfxStream stream = { time, time };
+	const float ox = (float)(VIEW_X - gameview::camPixelX);
+	const float oy = (float)(VIEW_Y - gameview::camPixelY);
+	const unsigned brightness = gameState.lightsEnabled ? TRAIN_TERRAIN_BRIGHTNESS : 255;
+	for (int i = 0; i < EMITTER_COUNT; ++i)
+	{
+		const auto& emitter = trainWheelSparkEmitters[i];
+		const float x = emitter.x + ox, y = emitter.y + oy;
+		if (x + TRAIN_WHEEL_SPARK_MAX_SIZE <= VIEW_X || x - LAUNCH_REACH >= VIEW_RIGHT ||
+		    y + FALL_REACH <= VIEW_Y || y - LAUNCH_REACH >= VIEW_BOTTOM)
+			continue;
+
+		for (int index = 0; index < TRAIN_WHEEL_SPARK_COUNT; ++index)
+		{
+			VfxStreamParticle spark;
+			if (!vfxSampleStream(stream, TRAIN_WHEEL_SPARK_LIFE, TRAIN_WHEEL_SPARK_COUNT, index,
+			                     (u32)(i + 1), spark, TRAIN_WHEEL_SPARK_RANDOMNESS))
+				continue;
+			const int rampIndex = (int)(spark.age * ((RAMP_SIZE - 1) / TRAIN_WHEEL_SPARK_LIFE) + 0.5f);
+			const auto& rgba = trainWheelSparkRamp[rampIndex];
+			if (!rgba[3])
+				continue;
+			const float choice = (spark.offsetX + 1.0f) * (0.5f * DIRECTIONS);
+			const int sector = (int)choice;
+			const auto& dir = trainWheelSparkDirections[sector];
+			const float speed = TRAIN_WHEEL_SPARK_MIN_SPEED + (TRAIN_WHEEL_SPARK_MAX_SPEED - TRAIN_WHEEL_SPARK_MIN_SPEED) *
+			                    (0.5f + 0.5f * spark.offsetY);
+			const float travel = speed * spark.age;
+			const float px = x + dir.x * travel;
+			const float py = y + dir.y * travel + 0.5f * TRAIN_WHEEL_SPARK_GRAVITY * spark.age * spark.age;
+			const float half = 0.5f * (TRAIN_WHEEL_SPARK_MIN_SIZE + (choice - sector) *
+			                           (TRAIN_WHEEL_SPARK_MAX_SIZE - TRAIN_WHEEL_SPARK_MIN_SIZE));
+			const float left = roundf(px - half), right = roundf(px + half);
+			const float top = roundf(py - half), bottom = roundf(py + half);
+			if (right > VIEW_X && left < VIEW_RIGHT && bottom > VIEW_Y && top < VIEW_BOTTOM)
+				gameview::drawRect(left, top, right - left, bottom - top,
+				                   C2D_Color32(rgba[0] * brightness / 255, rgba[1] * brightness / 255,
+				                               rgba[2] * brightness / 255, rgba[3]));
+		}
+	}
+}
 
 Tex3DS_SubTexture subtexture(const C3D_Tex& tex, int x, int y, int w, int h)
 {
@@ -111,7 +165,7 @@ bool load(C3D_Tex& mountainTexture)
 	s_towerFrontX = -9295.0f;
 	s_towerBackX = -7298.0f;
 	s_starTicks = 0;
-	s_sparkTime = 0.0f;
+	s_particleTime = 0.0f;
 	return true;
 }
 
@@ -139,7 +193,7 @@ C2D_Image detailImage(int rect)
 
 void updateAmbient(const Player&, float dt)
 {
-	s_sparkTime += dt * TRAIN_SPARK_SPEED;
+	s_particleTime += dt;
 	if (++s_starTicks >= STAR_FRAME_TICKS * 4)
 		s_starTicks = 0;
 
@@ -174,7 +228,8 @@ void drawElectricSparks(float offsetX, float offsetY)
 	constexpr int RAMP_SIZE = sizeof(trainSparkRamp) / sizeof(trainSparkRamp[0]);
 	constexpr float HALF_LIFE_SQUARED = 0.5f * TRAIN_SPARK_LIFE * TRAIN_SPARK_LIFE;
 	constexpr float VERTICAL_REACH = TRAIN_SPARK_EXTENT_Y + TRAIN_SPARK_MAX_SIZE;
-	const VfxStream stream{ s_sparkTime, s_sparkTime };
+	const float time = s_particleTime * TRAIN_SPARK_SPEED;
+	const VfxStream stream{ time, time };
 	for (int i = 0; i < EMITTER_COUNT; ++i)
 	{
 		const TrainSparkEmitter& emitter = trainSparkEmitters[i];
@@ -261,6 +316,9 @@ void drawParallax(bool foreground)
 		if (towerFront.subtex)
 			drawTiledX(towerFront, -173.0f + s_towerFrontX - towerFront.subtex->width * 0.5f - gameview::camPixelX,
 			           1076.0f - 1046.0f - towerFront.subtex->height * 0.5f - gameview::camPixelY, 6000.0f, nullptr);
+
+		// FX/Sparks follows the foreground rail and towers in the Godot scene.
+		drawWheelSparks();
 	}
 }
 

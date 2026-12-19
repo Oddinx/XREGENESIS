@@ -1,6 +1,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "box_hit.h"
 #include "camera.h"
 #include "pickups.h"
 #include "props.h"
@@ -345,7 +346,7 @@ void stepBox(Box& box)
 void damageBox(Box& box, int damage)
 {
 	box.hp -= damage;
-	box.flash = FLASH_TICKS;
+	startBoxHitFlash(box.flash);
 	if (box.hp > 0)
 	{
 		audioPlaySfx(SFX_ENEMY_HIT);

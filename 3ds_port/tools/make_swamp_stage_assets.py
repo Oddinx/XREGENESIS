@@ -10,6 +10,7 @@ import subprocess
 from PIL import Image
 
 import audit_godot_stage as godot
+from box_assets import bake_box_frames, bake_box_hit
 import make_stage_assets as stage
 from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import Atlas, pack_animations, sections, table_rows
@@ -477,35 +478,6 @@ constexpr DialogLine swampIntroLines[] = {{
 ''')
 
 
-def lit_box_sprite(source, box_nodes, ambient):
-    with Image.open(RES / source) as texture:
-        image = texture.convert("RGBA")
-    with Image.open(RES / "assets/sprites/Gradients/roundGradient.png") as texture:
-        gradient = texture.convert("L")
-
-    lights = []
-    for name, adjustment in (("SelfLight", -0.2), ("GlowLight", 0.0)):
-        props = box_nodes[name].props
-        size = round(gradient.width * float(props["texture_scale"]))
-        patch = gradient.resize((size, size), Image.Resampling.BILINEAR)
-        lightmap = Image.new("L", image.size)
-        lightmap.paste(patch, ((image.width - size) // 2, (image.height - size) // 2))
-        color = props.get("color", "Color(1, 1, 1, 1)")
-        rgb = tuple(map(float, color[6:-1].split(", ")))[:3]
-        # box.gd adds the stage ambient level to both point lights.
-        energy = float(props["energy"]) + ambient + adjustment
-        lights.append((list(lightmap.getdata()), tuple(energy * c for c in rgb)))
-
-    pixels = []
-    for i, (*rgb, alpha) in enumerate(image.getdata()):
-        channels = tuple(min(255, round(value * (1.0 - ambient + sum(
-            mask[i] / 255.0 * gain[c] for mask, gain in lights))))
-            for c, value in enumerate(rgb))
-        pixels.append((*channels, alpha))
-    image.putdata(pixels)
-    return image
-
-
 def export_gimmicks(tex3ds, exts, nodes):
     scene_sizes = rect_sizes(SCENE)
     templates = {}
@@ -575,7 +547,11 @@ def export_gimmicks(tex3ds, exts, nodes):
     box_resources, box_nodes, _ = templates["box"]
     box_source = godot.res_path(box_nodes["Sprite2D"].props["texture"], box_resources)
     ambient = float(nodes["AmbientLight"].props["energy"])
-    box = atlas.add(lit_box_sprite(box_source, box_nodes, ambient))
+    with Image.open(RES / box_source) as image:
+        box_art, = bake_box_frames([image.convert("RGBA")], RES, box_nodes, "Sprite2D",
+                                   ambient_energy=ambient, ambient_level=0.25)  # stage_select.gd
+    box = atlas.add(box_art)
+    box_hit = atlas.add(bake_box_hit(box_art))
     pump_debris = [add(f"assets/sprites/Objects/SwampPump/pumpBrokenPart{i}.png") for i in range(1, 7)]
     box_debris = [add(f"assets/sprites/Objects/Box/brokenPart{i}.png") for i in range(1, 7)]
     width = 1 << (max(x + w for x, _, w, _ in atlas.rects) - 1).bit_length()
@@ -605,7 +581,7 @@ def export_gimmicks(tex3ds, exts, nodes):
                  "DRIP_SPRITE": ("drip", "AnimatedSprite2D"), "WATER_SPLASH_SPRITE": ("water", "splash"),
                  "WADING_SPRITE": ("water", "wading")}
     output = ['#include "../source/swamp_gimmicks_internal.h"\n\nnamespace swamp { namespace gimmicks {\n',
-              f"constexpr int PLATFORM_RECT = {platform}, BOX_RECT = {box};",
+              f"constexpr int PLATFORM_RECT = {platform}, BOX_RECT = {box}, BOX_HIT_RECT = {box_hit};",
               f"constexpr int pumpDebris[] = {row(map(str, pump_debris))};",
               f"constexpr int boxDebris[] = {row(map(str, box_debris))};",
               f"enum Clip {{ {', '.join(anim[0] for anim in anims)} }};",

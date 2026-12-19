@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "game_state.h"
 #include "game_view.h"
 #include "props.h"
 #include "tex_loader.h"
@@ -128,15 +129,21 @@ void draw(float ox, float oy)
 		if (!c.gone && !c.hidden)
 			drawCentered(CANNISTER_RECT, cannisterSpawns[i].x, cannisterSpawns[i].y, ox, oy, c.flash ? &flash : nullptr);
 	}
+	const bool lit = gameState.lightsEnabled;
+	const int smallRects[] = { lit ? BOX_LIT_RECT : BOX_RECT, lit ? BOX_LIT_HIT_RECT : BOX_HIT_RECT };
+	const int largeFrame = LARGE_SEQUENCE[(tick / 7) % 4];
+	const int largeRects[] = { (lit ? largeLitFrames : largeFrames)[largeFrame],
+	                           (lit ? largeLitHitFrames : largeHitFrames)[largeFrame] };
 	for (int i = 0; i < BODIES; ++i)
 	{
 		const Body& b = bodies[i];
 		if (b.gone)
 			continue;
 		const int kind = kindOf(i);
-		const int rect = kind == BOX ? BOX_RECT : kind == CAR ? CAR_RECT : largeFrames[LARGE_SEQUENCE[(tick / 7) % 4]];
+		const bool flashing = b.flash > 0;
+		const int rect = kind == BOX ? smallRects[flashing] : kind == LARGE ? largeRects[flashing] : CAR_RECT;
 		const float dy = kind == LARGE ? 0.25f : 0.0f;
-		drawCentered(rect, b.pos.x, b.pos.y + dy, ox, oy, b.flash || b.dying ? &flash : nullptr);
+		drawCentered(rect, b.pos.x, b.pos.y + dy, ox, oy, kind == CAR && (flashing || b.dying) ? &flash : nullptr);
 	}
 }
 

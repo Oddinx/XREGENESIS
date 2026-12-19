@@ -14,9 +14,6 @@ extern const ShotDef CARRIER_CARGO_DEF;
 extern const ShotDef CARRIER_MISSILE_DEF;
 extern const ShotDef CANNON_BALL_DEF;
 
-bool loadCopterBombArt();
-void exitCopterBombArt();
-
 inline bool advance(SpriteAnim& anim)
 {
 	return animAdvance(anim, clips, steps);

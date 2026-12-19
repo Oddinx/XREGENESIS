@@ -283,17 +283,15 @@ void drawGimmicksBack(float ox, float oy)
 // so an item behind a box stays hidden until the box is destroyed.
 void drawGimmicksFront(const C2D_Image* images, float ox, float oy)
 {
-	C2D_ImageTint flash;
-	C2D_PlainImageTint(&flash, C2D_Color32(255, 255, 255, 255), 1.0f);
 	for (int i = 0; i < BOX_COUNT; ++i)
 	{
-		if (!s_boxes[i].alive)
+		const Box& box = s_boxes[i];
+		if (!box.alive && !box.dying)
 			continue;
-		float x = s_boxes[i].x, y = s_boxes[i].y;
+		float x = box.x, y = box.y;
 		if (!inView(x - 30.0f, y - 30.0f, x + 30.0f, y + 30.0f, 0.0f))
 			continue;
-		drawLoop(FE_BOX, s_tick, x, y, ox, oy, false,
-		         s_boxes[i].flash && (s_boxes[i].flash / 2) % 2 == 0 ? &flash : nullptr);
+		drawLoop(box.flash ? FE_HIT_BOX : FE_BOX, s_tick, x, y, ox, oy);
 	}
 	for (int i = 0; i < PICKUP_COUNT; ++i)
 	{

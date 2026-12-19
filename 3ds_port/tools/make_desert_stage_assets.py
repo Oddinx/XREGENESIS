@@ -19,6 +19,7 @@ from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
 from make_snow_stage_assets import pow2, rect_sizes
 from make_swamp_stage_assets import blocked_spawn, centered_rect, cpp_float, float_row, modulation, row, rows, sub_id
+from sprite_lighting import light_profile
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/desert_level.tscn"
@@ -468,28 +469,6 @@ def pack_water_effects(atlas, exts, nodes):
     constants.append("constexpr float DESERT_BUBBLE_LIFE = " +
                      cpp_float(float(bubble_scene["freeTimer"].props["wait_time"])) + ";")
     return steps, clips, "\n".join(constants)
-
-
-def light_profile(light, texture, *, energy_offset=0.0, color=None):
-    """Sample a Godot light relative to its center in world pixels."""
-    assert light.props.get("blend_mode", "0") == "0"
-    with Image.open(texture) as image:
-        gradient = image.convert("RGBA")
-    sx, sy = godot.vec(light, "scale", (1, 1))
-    scale = float(light.props.get("texture_scale", 1))
-    energy = float(light.props["energy"]) + energy_offset
-    r, g, b, a = color or tuple(map(float, light.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(",")))
-    light_w, light_h = gradient.width * sx * scale, gradient.height * sy * scale
-    samples = gradient.resize((gradient.width * 8, gradient.height * 8), Image.Resampling.BILINEAR)
-
-    def sample(x, y):
-        u, v = x / light_w + 0.5, y / light_h + 0.5
-        if not (0 <= u < 1 and 0 <= v < 1):
-            return (0, 0, 0)
-        pixel = samples.getpixel((int(u * samples.width), int(v * samples.height)))
-        return tuple(round(v * color * a * energy * pixel[3] / 255) for v, color in zip(pixel[:3], (r, g, b)))
-
-    return light_w * 0.5, light_h * 0.5, sample
 
 
 def light_color(rgb):

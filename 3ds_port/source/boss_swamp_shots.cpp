@@ -6,6 +6,7 @@
 
 #include "audio.h"
 #include "camera.h"
+#include "copter_bomb.h"
 #include "props.h"
 #include "vfx.h"
 
@@ -17,11 +18,6 @@ constexpr float PARACHUTE_X = -1.0f;
 constexpr float PARACHUTE_Y = 8.0f;
 constexpr int PARACHUTE_LIFE = 420;
 constexpr int DEPLOY_TICKS = 90;
-constexpr float COPTER_RADIUS = 7.0f;
-constexpr float COPTER_SPEED = 200.0f;
-constexpr int COPTER_FUSE_TICKS = 120;
-constexpr float COPTER_PLAYER_RANGE = 400.0f; // GameManager.MAX_SHOT_DISTANCE_FROM_PLAYER.
-constexpr int COPTER_LIFE_TICKS = 5 * 60; // Covers the auto fuse and the full countdown animation.
 // lightFlashTimer starts at 0.20 s and shortens each interval by 0.02 s, down to 0.04 s.
 constexpr int COPTER_FLASH_TOGGLES[] = { 12, 23, 33, 42, 50, 56, 61, 65 };
 constexpr int COPTER_FLASH_FAST_TICKS = 3;
@@ -125,14 +121,12 @@ void touchHoming(Shot& s, Player* player)
 	}
 }
 
-void explodeCopterBomb(Shot& shot)
+void copterExplosion(float x, float y)
 {
-	shot.hit = true;
-	shot.vy = 0.0f;
-	shot.anim = { SB_COPTER_COUNTDOWN, 3, 0 };
-	audioPlaySfx(SFX_SMALL_BOMB);
-	spawnBombExplosion(shot.x, shot.y + 18.0f, false);
+	spawnBombExplosion(x, y, false);
 }
+
+constexpr copterBomb::Rules COPTER_RULES = { copterBomb::Ground::SolidBody, false, copterExplosion };
 
 void drawHoming(const Shot& s, const C2D_Image*, float ox, float oy)
 {
@@ -155,62 +149,14 @@ void drawHoming(const Shot& s, const C2D_Image*, float ox, float oy)
 	drawSprite(s.anim, s.x + ox, s.y + oy, false, nullptr, angle);
 }
 
-bool fallCopter(Shot& s, float dt)
-{
-	const float nextY = s.y + s.vy * dt;
-	if (!solid(s.x, nextY, COPTER_RADIUS))
-	{
-		s.y = nextY;
-		return false;
-	}
-
-	// Recover a bomb dropped partly inside the slope, then settle at first contact.
-	float clearY = s.y;
-	const float limit = s.y - 2.0f * COPTER_RADIUS;
-	while (clearY > limit && solid(s.x, clearY, COPTER_RADIUS))
-		clearY -= 1.0f;
-	if (clearY > limit)
-	{
-		float solidY = nextY;
-		for (int i = 0; i < 5; ++i)
-		{
-			const float midY = (clearY + solidY) * 0.5f;
-			if (solid(s.x, midY, COPTER_RADIUS))
-				solidY = midY;
-			else
-				clearY = midY;
-		}
-		s.y = clearY;
-	}
-	s.vy = 0.0f;
-	return true;
-}
-
 void moveCopter(Shot& s, float dt)
 {
-	const bool falling = s.anim.id == SB_COPTER;
-	if (falling)
-		s.vy += (COPTER_SPEED - s.vy) * 0.8f;
-	const bool landed = s.vy > 0.0f && fallCopter(s, dt);
-	if (falling && (landed || ++s.motionTicks >= COPTER_FUSE_TICKS))
-	{
-		animPlay(s.anim, SB_COPTER_COUNTDOWN);
-		s.motionTicks = 0;
-	}
-	else if (!falling && !s.hit)
-		++s.motionTicks;
-	advance(s.anim);
-	if (s.anim.id == SB_COPTER_COUNTDOWN && s.anim.frame == 3 && !s.hit)
-		explodeCopterBomb(s);
-	if (s.anim.id == SB_COPTER_COUNTDOWN && s.anim.frame >= 4)
-		s.active = false;
+	copterBomb::update(s, dt, COPTER_RULES);
 }
 
 void touchCopter(Shot& s, Player* player)
 {
-	const float radius = s.hit ? COPTER_RADIUS * 2.0f : COPTER_RADIUS;
-	if (enemyOverlapsPlayer({ s.x, s.y, radius, radius }, *player))
-		playerDamage(player, 3, bog.x);
+	copterBomb::touch(s, player, bog.x, COPTER_RULES);
 }
 
 void drawBomb(const Shot& s, const C2D_Image*, float ox, float oy)
@@ -221,7 +167,7 @@ void drawBomb(const Shot& s, const C2D_Image*, float ox, float oy)
 constexpr ShotDef BOSS_SHOTS[] = {
 	{ ARENA_MARGIN, moveParachute, touchParachute, drawBomb, explodeParachute },
 	{ INFINITY, moveHoming, touchHoming, drawHoming, nullptr },
-	{ ARENA_MARGIN, moveCopter, touchCopter, drawBomb, nullptr },
+	{ ARENA_MARGIN, moveCopter, touchCopter, copterBomb::draw, nullptr },
 };
 static_assert(SHOT_SWAMP_PARACHUTE + sizeof(BOSS_SHOTS) / sizeof(BOSS_SHOTS[0]) == SHOT_SNOW_BLAST);
 
@@ -262,18 +208,7 @@ void dropParachutes()
 
 void dropCopterBomb(float playerX, float playerY)
 {
-	const float dx = bog.x - playerX;
-	const float dy = bog.y - playerY;
-	if (dx * dx + dy * dy > COPTER_PLAYER_RANGE * COPTER_PLAYER_RANGE)
-		return;
-
-	Shot shot = {};
-	shot.kind = SHOT_SWAMP_COPTER_BOMB;
-	shot.x = bog.x;
-	shot.y = bog.y;
-	shot.life = COPTER_LIFE_TICKS;
-	shot.anim.id = SB_COPTER;
-	enemyShotSpawn(shot);
+	copterBomb::drop(SHOT_SWAMP_COPTER_BOMB, bog.x, bog.y, playerX, playerY);
 }
 
 float copterGlowEnergy(const Shot& shot)
@@ -281,7 +216,7 @@ float copterGlowEnergy(const Shot& shot)
 	if (shot.hit)
 		return 0.0f;
 	constexpr float IDLE_ENERGY = 0.10f + 0.25f; // GlowLight plus Swamp's ambient level.
-	if (shot.anim.id == SB_COPTER || shot.motionTicks < COPTER_FLASH_TOGGLES[0])
+	if (copterBomb::isFalling(shot) || shot.motionTicks < COPTER_FLASH_TOGGLES[0])
 		return IDLE_ENERGY;
 
 	int flips = 0;
@@ -309,7 +244,7 @@ void traceShots(BusterSweep& sweep)
 			continue;
 		const float x = shot.x + (parachute ? PARACHUTE_X : 0.0f);
 		const float y = shot.y + (parachute ? PARACHUTE_Y : 0.0f);
-		const float radius = parachute ? PARACHUTE_RADIUS : COPTER_RADIUS;
+		const float radius = parachute ? PARACHUTE_RADIUS : copterBomb::RADIUS;
 		sweep.test(x - radius, y - radius, x + radius, y + radius, BUSTER_SWAMP_BOSS, i + 1, false);
 	}
 }
@@ -320,7 +255,7 @@ void hitShot(int slot)
 	if (shot.kind == SHOT_SWAMP_PARACHUTE)
 		explodeParachute(shot);
 	else
-		explodeCopterBomb(shot);
+		copterBomb::detonate(shot, COPTER_RULES);
 }
 
 void fireHomingShot()

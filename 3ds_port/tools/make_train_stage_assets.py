@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export Train's tiles, navigation, parallax, collectibles, enemies and intro dialog."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 import json
 import math
@@ -12,12 +12,14 @@ from pathlib import Path
 from PIL import Image
 
 import audit_godot_stage as godot
+from box_assets import bake_box_frames, bake_box_hit
 import make_stage_assets as stage
 from make_desert_stage_assets import particle_ramp, particle_resource, particle_values, shape_rect
 from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
 from make_snow_stage_assets import pow2, rect_sizes
 from make_swamp_stage_assets import blocked_spawn, centered_rect, cpp_float, float_row, modulation, row, rows, sub_id
+from sprite_lighting import light_profile
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/train_level.tscn"
@@ -143,7 +145,66 @@ constexpr StageTileAnimation trainTileAnimations[] = {{
 ''')
     print(f"Train map: {report['width']}x{report['height']}, {len(pictures)} tiles, "
           f"{report['shapes']} collision shapes, {len(animations)} animation slots")
+    export_tile_lights(exts, nodes, cells, report)
     return data, report, spawn
+
+
+def export_tile_lights(exts, nodes, cells, report):
+    ambient = nodes["AmbientLight"]
+    assert ambient.type == "DirectionalLight2D" and ambient.props["blend_mode"] == "1"
+    base = round(255 * (1 - float(ambient.props["energy"])))
+    masks = {name: int(nodes[f"Tileset/{name}"].props["light_mask"]) for name in LAYERS}
+    vertices = {name: defaultdict(int) for name in LAYERS}
+    small_light = "scenes/FX/small_light.tscn"
+    template_exts, _, template = godot.parse(RES / small_light)
+    default_gradient = godot.res_path(template["."].props["texture"], template_exts)
+    size = stage.TILE_SIZE
+
+    for light in nodes.values():
+        if not light.path.startswith("FX/Lights/"):
+            continue
+        if light.type == "PointLight2D":
+            gradient = godot.res_path(light.props["texture"], exts)
+        elif godot.instance_path(light, exts) == f"res://{small_light}":
+            gradient = default_gradient
+        else:
+            continue
+        assert light.props.get("color", "Color(1, 1, 1, 1)") == "Color(1, 1, 1, 1)"
+        assert not godot.is_transformed(light, nodes)
+        mask = int(light.props["range_item_cull_mask"])
+        affected = [vertices[name] for name in LAYERS if mask & masks[name]]
+        half_w, half_h, sample = light_profile(light, RES / gradient)
+        x, y = godot.world_pos(light, nodes)
+        x += WORLD_DX
+        for ty in range(math.ceil((y - half_h) / size), math.floor((y + half_h) / size) + 1):
+            for tx in range(math.ceil((x - half_w) / size), math.floor((x + half_w) / size) + 1):
+                strength = sample(tx * size - x, ty * size - y)[0]
+                if strength:
+                    for layer in affected:
+                        layer[tx, ty] += strength
+
+    data = ['#include "intro_bridge_lights.h"', f"constexpr unsigned char TRAIN_TERRAIN_BRIGHTNESS = {base};"]
+    layers = []
+    total = 0
+    for name in LAYERS:
+        samples = vertices[name]
+        entries = []
+        for x, y, *_ in sorted(cells[name], key=lambda cell: (cell[1], cell[0])):
+            corners = [min(255, base + samples.get((x + dx, y + dy), 0))
+                       for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))]
+            if any(c != base for c in corners):
+                index = (y - report["min_y"]) * report["width"] + x - report["min_x"]
+                entries.append(row([str(index), row(map(str, corners))]))
+        if entries:
+            table = f"train{name}TileLights"
+            data.append(f"constexpr IntroBridgeTileLight {table}[] = {{\n{rows(entries)}\n}};")
+            layers.append(row([table, str(len(entries))]))
+            total += len(entries)
+        else:
+            layers.append(row(["nullptr", "0"]))
+    data.append(f"constexpr IntroBridgeLightLayer trainTileLightLayers[] = {{\n{rows(layers)}\n}};")
+    write_header("tile_lights", "\n\n".join(data) + "\n")
+    print(f"Train lights: {total} lit tiles, ambient brightness {base}/255")
 
 
 def doors(exts, nodes, sizes):
@@ -563,6 +624,56 @@ constexpr unsigned char trainSparkRamp[][4] = {{
     print(f"Train electric sparks: {len(emitters)} emitters, {count} particles per emitter")
 
 
+def export_wheel_sparks(nodes):
+    blocks = dict(sections(SCENE.read_text(encoding="utf-8")))
+    emitters = []
+    profiles = set()
+    for node in nodes.values():
+        if node.parent != "FX/Sparks" or node.type != "GPUParticles2D":
+            continue
+        props = node.props
+        assert props["z_index"] == "11" and "texture" not in props and not godot.is_transformed(node, nodes)
+        profiles.add((int(props.get("amount", 8)), float(props.get("lifetime", 1)),
+                      float(props["speed_scale"]), float(props["randomness"]), props["process_material"]))
+        x, y = godot.world_pos(node, nodes)
+        emitters.append((x + WORLD_DX, y))
+
+    assert len(emitters) == 31
+    (count, life, speed_scale, randomness, material_ref), = profiles
+    material = particle_resource(blocks, "ParticleProcessMaterial", material_ref)
+    assert material.get("emission_shape", "0") == "0"
+    dx, dy, dz = particle_values(material["direction"])
+    gx, gy, gz = particle_values(material["gravity"])
+    assert dz == gx == gz == 0
+    center = math.atan2(dy, dx)
+    spread = math.radians(float(material["spread"]))
+    count_directions = 32
+    angles = (center + spread * (2 * (i + 0.5) / count_directions - 1) for i in range(count_directions))
+    directions = [(math.cos(angle), math.sin(angle)) for angle in angles]
+    ramp = particle_ramp(blocks, material["color_ramp"], (1, 1, 1, 1))
+    write_header("wheel_sparks", f'''struct TrainWheelSparkVector {{ float x, y; }};
+constexpr TrainWheelSparkVector trainWheelSparkEmitters[] = {{
+{rows(map(float_row, emitters))}
+}};
+constexpr TrainWheelSparkVector trainWheelSparkDirections[] = {{
+{rows(map(float_row, directions))}
+}};
+constexpr int TRAIN_WHEEL_SPARK_COUNT = {count};
+constexpr float TRAIN_WHEEL_SPARK_LIFE = {cpp_float(life)};
+constexpr float TRAIN_WHEEL_SPARK_SPEED_SCALE = {cpp_float(speed_scale)};
+constexpr float TRAIN_WHEEL_SPARK_RANDOMNESS = {cpp_float(randomness)};
+constexpr float TRAIN_WHEEL_SPARK_MIN_SPEED = {cpp_float(float(material["initial_velocity_min"]))};
+constexpr float TRAIN_WHEEL_SPARK_MAX_SPEED = {cpp_float(float(material["initial_velocity_max"]))};
+constexpr float TRAIN_WHEEL_SPARK_GRAVITY = {cpp_float(gy)};
+constexpr float TRAIN_WHEEL_SPARK_MIN_SIZE = {cpp_float(float(material.get("scale_min", 1)))};
+constexpr float TRAIN_WHEEL_SPARK_MAX_SIZE = {cpp_float(float(material["scale_max"]))};
+constexpr unsigned char trainWheelSparkRamp[][4] = {{
+{rows(ramp)}
+}};
+''')
+    print(f"Train wheel sparks: {len(emitters)} emitters, {count} particles per emitter")
+
+
 def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Train_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
@@ -585,7 +696,7 @@ constexpr DialogLine trainIntroLines[] = {{
 
 def export_gimmicks(tex3ds, exts, nodes):
     sprites = RES / "assets/sprites"
-    art = FitAtlas(256, 256)
+    art = FitAtlas(256, 512)
 
     def load(rel):
         with Image.open(sprites / rel) as src:
@@ -615,6 +726,22 @@ def export_gimmicks(tex3ds, exts, nodes):
         "car": [art.add(load(f"Objects/Car/CarBrokenPart{i}.png")) for i in range(1, 6)],
         "platform": [art.add(load(f"Map/TrainLevel/junkPlatformBrokenPart{i}.png")) for i in range(1, 6)],
     }
+    ambient = nodes["AmbientLight"]
+    assert ambient.type == "DirectionalLight2D" and ambient.props["blend_mode"] == "1"
+    energy = float(ambient.props["energy"])
+    ambient_level = 0.3  # stage_select.gd
+    _, _, small_box = godot.parse(RES / "scenes/Objects/box.tscn")
+    _, _, large_box = godot.parse(RES / "scenes/Objects/large_box2.tscn")
+    box_lit, = map(art.add, bake_box_frames([art.images[ids["BOX"]]], RES, small_box, "Sprite2D",
+                                          ambient_energy=energy, ambient_level=ambient_level))
+    ids["BOX_LIT"] = box_lit
+    large_lit = list(map(art.add, bake_box_frames([art.images[i] for i in large], RES, large_box,
+                                                 "AnimatedSprite2D", ambient_energy=energy,
+                                                 ambient_level=ambient_level)))
+    ids["BOX_HIT"] = art.add(bake_box_hit(art.images[ids["BOX"]]))
+    ids["BOX_LIT_HIT"] = art.add(bake_box_hit(art.images[ids["BOX_LIT"]]))
+    large_hit = [art.add(bake_box_hit(art.images[i])) for i in large]
+    large_lit_hit = [art.add(bake_box_hit(art.images[i])) for i in large_lit]
     art.layout()
     crop_atlas(tex3ds, "gimmicks", art)
 
@@ -632,6 +759,9 @@ def export_gimmicks(tex3ds, exts, nodes):
 }};
 {chr(10).join(f"constexpr int {name}_RECT = {value};" for name, value in ids.items())}
 constexpr int largeFrames[] = {{ {ints(large)} }};
+constexpr int largeLitFrames[] = {{ {ints(large_lit)} }};
+constexpr int largeHitFrames[] = {{ {ints(large_hit)} }};
+constexpr int largeLitHitFrames[] = {{ {ints(large_lit_hit)} }};
 constexpr int lightFrames[] = {{ {ints(lights)} }};
 constexpr int fanFrames[] = {{ {ints(fan)} }};
 constexpr int boxDebris[] = {{ {ints(debris["box"])} }};
@@ -670,6 +800,7 @@ def main():
     export_art_and_parallax(tex3ds, exts, nodes)
     export_mountains(tex3ds, exts, nodes)
     export_electric_sparks(nodes)
+    export_wheel_sparks(nodes)
     export_gimmicks(tex3ds, exts, nodes)
     export_dialog()
 

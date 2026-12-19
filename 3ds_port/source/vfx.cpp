@@ -287,22 +287,43 @@ void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float
 		       initialColor, finalColor };
 }
 
-bool vfxSampleStream(const VfxStream& stream, float lifetime, int count, int index, u32 seed,
-                     VfxStreamParticle& particle)
+static u32 streamBits(u32 seed, int index, int cycle)
 {
-	const float elapsed = stream.time - index * (lifetime / count);
+	u32 bits = seed + (u32)index * 0x9E3779B9u + (u32)cycle * 0x85EBCA77u;
+	bits ^= bits >> 16;
+	bits *= 0x7FEB352Du;
+	return bits ^ (bits >> 15);
+}
+
+bool vfxSampleStream(const VfxStream& stream, float lifetime, int count, int index, u32 seed,
+                     VfxStreamParticle& particle, float randomness)
+{
+	const float interval = lifetime / count;
+	const float elapsed = stream.time - index * interval;
 	if (elapsed < 0.0f)
 		return false;
-	const int cycle = (int)(elapsed / lifetime);
-	const float age = elapsed - cycle * lifetime;
+	int cycle = (int)(elapsed / lifetime);
+	float age = elapsed - cycle * lifetime;
+	if (randomness > 0.0f)
+	{
+		const float maxDelay = randomness * interval / 65536.0f;
+		const u32 timingSeed = seed ^ 0xD1B54A35u;
+		float delay = (streamBits(timingSeed, index, cycle) >> 16) * maxDelay;
+		// Until the delayed birth, the previous particle may still be alive.
+		if (age < delay && cycle > 0)
+		{
+			age += lifetime;
+			delay = (streamBits(timingSeed, index, --cycle) >> 16) * maxDelay;
+		}
+		age -= delay;
+		if (age < 0.0f || age >= lifetime)
+			return false;
+	}
 	if (stream.time - age > stream.lastEmission)
 		return false;
 
 	// Keep the offsets stable until this particle is emitted again.
-	u32 bits = seed + (u32)index * 0x9E3779B9u + (u32)cycle * 0x85EBCA77u;
-	bits ^= bits >> 16;
-	bits *= 0x7FEB352Du;
-	bits ^= bits >> 15;
+	const u32 bits = streamBits(seed, index, cycle);
 	constexpr float TO_SIGNED_UNIT = 1.0f / 32768.0f;
 	particle = { age, (bits >> 16) * TO_SIGNED_UNIT - 1.0f, (bits & 0xFFFFu) * TO_SIGNED_UNIT - 1.0f };
 	return true;

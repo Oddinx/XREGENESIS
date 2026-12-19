@@ -24,6 +24,7 @@
 #include "desert_progression.h"
 #include "desert_stage.h"
 #include "train_progression.h"
+#include "train_tile_lights.h"
 #include "train_enemies.h"
 #include "train_stage.h"
 #include "dialog.h"
@@ -111,8 +112,8 @@ static void drawLetterbox(void)
 #define STAGE_BACK3_LAYER 0
 #define STAGE_BACK_LAYER 1
 
-static void setBridgeTileTint(C2D_ImageTint& tint, const IntroBridgeTileLight& light, const StageLayer& map,
-                              u8 brightness, u8 opacity)
+static void setTileLightTint(C2D_ImageTint& tint, const IntroBridgeTileLight& light, const StageLayer& map,
+                             u8 brightness, u8 opacity)
 {
 	constexpr C2D_Corner corners[] = { C2D_TopLeft, C2D_TopRight, C2D_BotLeft, C2D_BotRight };
 	for (int i = 0; i < 4; ++i)
@@ -154,10 +155,15 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 	firstY = floorDivInt(camPixelY, STAGE_TILE_SIZE);
 	lastY = floorDivInt(camPixelY + VIEW_HEIGHT - 1, STAGE_TILE_SIZE);
 
-	const bool intro = stageManagerCurrent() == STAGE_INTRO;
-	const bool bridgeLights = intro && gameState.lightsEnabled;
+	const StageId stageId = stageManagerCurrent();
+	const bool intro = stageId == STAGE_INTRO;
+	const bool trainLights = stageId == STAGE_TRAIN && gameState.lightsEnabled;
 	const bool spikeLights = isFire() && gameState.lightsEnabled;
-	const u8 layerBrightness = intro ? brightness * INTRO_TERRAIN_BRIGHTNESS / 255 : brightness;
+	const IntroBridgeLightLayer* tileLights = trainLights ? trainTileLightLayers :
+		(intro && gameState.lightsEnabled ? introBridgeLightLayers : nullptr);
+	const int lightLayerCount = trainLights ? TRAIN_FRONT_LAYER + 1 : STAGE_FRONT_LAYER + 1;
+	const u8 ambient = intro ? INTRO_TERRAIN_BRIGHTNESS : trainLights ? TRAIN_TERRAIN_BRIGHTNESS : 255;
+	const u8 layerBrightness = brightness * ambient / 255;
 	for (layer = firstLayer; layer <= lastLayer && layer < stage->layerCount;
 	     ++layer)
 	{
@@ -166,10 +172,10 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		const IntroBridgeTileLight* end = nullptr;
 		const FireSpikeGlowTile* spike = nullptr;
 		const FireSpikeGlowTile* lastSpike = nullptr;
-		if (bridgeLights && layer <= STAGE_FRONT_LAYER && introBridgeLightLayers[layer].count)
+		if (tileLights && layer < lightLayerCount && tileLights[layer].count)
 		{
-			light = introBridgeLightLayers[layer].tiles;
-			end = light + introBridgeLightLayers[layer].count;
+			light = tileLights[layer].tiles;
+			end = light + tileLights[layer].count;
 		}
 		if (spikeLights && layer == FIRE_SPIKE_GLOW_LAYER)
 		{
@@ -216,7 +222,7 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 					continue;
 
 				const unsigned cell = rowOffset + indexX;
-				const IntroBridgeTileLight* bridgeLight = light != end && light->cell == cell ? light++ : nullptr;
+				const IntroBridgeTileLight* tileLight = light != end && light->cell == cell ? light++ : nullptr;
 				number = map->grid[cell];
 				if (number == 0xFFFF)
 					continue;
@@ -233,11 +239,11 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 				params.angle = 0.0f;
 
 				const C2D_ImageTint* tileTint = layerTint;
-				C2D_ImageTint bridgeTint;
-				if (bridgeLight)
+				C2D_ImageTint lightTint;
+				if (tileLight)
 				{
-					setBridgeTileTint(bridgeTint, *bridgeLight, *map, brightness, opacity);
-					tileTint = &bridgeTint;
+					setTileLightTint(lightTint, *tileLight, *map, brightness, opacity);
+					tileTint = &lightTint;
 				}
 				if (spike != lastSpike && spike->cell == cell)
 				{

@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "box_hit.h"
 #include "enemy_system.h"
 #include "pickups.h"
 #include "props.h"
@@ -16,7 +17,7 @@ namespace {
 
 constexpr int PUMP_HP = 36, BOX_HP = 4;
 constexpr int PUMP_DYING_TICKS = 120, PUMP_EXPLOSION_TICKS = 12;
-constexpr int PUMP_FLASH_TICKS = 4, BOX_FLASH_TICKS = 6;
+constexpr int PUMP_FLASH_TICKS = 4;
 constexpr float JET_TRAVEL = 90.0f, JET_SPEED = 74.0f;
 constexpr float BOX_GRAVITY = 980.0f; // Godot's default 2D gravity.
 constexpr int PUMPS = sizeof(pumps) / sizeof(pumps[0]);
@@ -284,8 +285,10 @@ void hit(int index, int damage)
 	health.hp -= damage;
 	if (health.hp > 0)
 	{
-		if (!health.flash)
-			health.flash = pump ? PUMP_FLASH_TICKS : BOX_FLASH_TICKS;
+		if (!pump)
+			startBoxHitFlash(health.flash);
+		else if (!health.flash)
+			health.flash = PUMP_FLASH_TICKS;
 		audioPlaySfx(SFX_ENEMY_HIT);
 		return;
 	}
@@ -359,11 +362,9 @@ void drawBack(float ox, float oy)
 
 void drawBoxes(float ox, float oy)
 {
-	C2D_ImageTint flash;
-	C2D_PlainImageTint(&flash, C2D_Color32(120, 140, 255, 255), 0.6f);
 	for (const Box& box : s_boxes)
 		if (box.health.hp > 0)
-			drawFrame(BOX_RECT, box.pos.x, box.pos.y, ox, oy, box.health.flash ? &flash : nullptr);
+			drawFrame(box.health.flash ? BOX_HIT_RECT : BOX_RECT, box.pos.x, box.pos.y, ox, oy, nullptr);
 }
 
 } } // namespace swamp::gimmicks

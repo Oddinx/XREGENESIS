@@ -11,6 +11,7 @@ import subprocess
 from PIL import Image
 
 import audit_godot_stage as godot
+from box_assets import pack_box_hit_clip
 import make_stage_assets as stage
 from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import Atlas, pack_animations, sections, table_rows
@@ -501,6 +502,12 @@ def pack_gimmicks(tex3ds, exts, nodes):
     with Image.open(RES / "assets/sprites/Enemies/falling_spike/iceSpike.png") as source:
         spike = sprites.add(source.convert("RGBA"))
 
+    def image_at(index):
+        x, y, w, h = sprites.rects[index]
+        return sprites.image.crop((x, y, x + w, y + h))
+
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    pack_box_hit_clip(sprites, image_at, steps, anims, "BOX", "BOX_HIT", 1 - ambient)
     width = pow2(max(x + w for x, _, w, _ in sprites.rects))
     height = pow2(max(y + h for _, y, _, h in sprites.rects))
     export_texture(tex3ds, "gimmicks", sprites.image.crop((0, 0, width, height)))
