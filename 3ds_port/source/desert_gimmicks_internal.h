@@ -19,6 +19,14 @@ struct SandSprite
 	float progress;
 	bool behindTiles, stopsWhenCompleted;
 };
+struct SandGrainEmitter
+{
+	Point origin, extents;
+	int rect, count;
+	float lifetime, preprocess, gravity;
+	const u8 (*ramp)[4];
+	int rampCount;
+};
 
 #include "desert_gimmicks_data.h"
 
@@ -57,6 +65,7 @@ extern Crusher crushers[sizeof(movingWallSpawns) / sizeof(*movingWallSpawns)];
 extern Target targets[sizeof(targetSpawns) / sizeof(*targetSpawns)];
 extern Sand sand;
 extern VfxStream sandStream;
+extern VfxStream arenaSandStream;
 
 inline collision::Rect translated(const collision::Rect& box, Point pos, float dy = 0.0f)
 {

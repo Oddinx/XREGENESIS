@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "boss_vile.h"
+#include "boss_hit_fx.h"
 #include "boss_vile_data.h"
 #include "camera.h"
 #include "dialog.h"
@@ -95,16 +96,8 @@ void vileDraw(float offsetX, float offsetY)
 	{
 		C2D_ImageTint tint;
 		const C2D_ImageTint* use = nullptr;
-		if (s_v.flash > 0)
-		{
-			C2D_PlainImageTint(&tint, C2D_Color32(120, 140, 255, 255), 0.60f);
-			use = &tint;
-		}
-		else if (s_v.invuln > 0 && (s_v.invuln / 3) % 2 == 0)
-		{
-			C2D_AlphaImageTint(&tint, 0.55f);
-			use = &tint;
-		}
+		if (s_v.phase == Phase::Fight && s_v.hp > 0)
+			use = bossHitTint(tint, s_v.invuln, INVULN_TICKS, C2D_Color32(120, 140, 255, 255));
 		drawFrame(s_v.animId, s_v.anim.frame, s_v.x + (s_v.dir == 1 ? 12.0f : -12.0f) + offsetX,
 		          s_v.y + offsetY, s_v.dir == -1, use);
 	}

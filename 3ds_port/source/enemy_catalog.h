@@ -10,6 +10,9 @@ extern const EnemyDef SMASHER_DEF;
 extern const EnemyDef SPIKY_DEF;
 extern const EnemyDef BALL_DE_VOUX_DEF;
 extern const EnemyDef BIRDY_DEF;
+extern const EnemyDef TELLY_DEF;
+extern const EnemyDef PHUNTER_DEF;
+const ShotDef& hunterShotDef();
 void drawIntroAnimation(const C2D_Image* images, const SpriteAnim& anim, float x, float y,
                         bool flip, const C2D_ImageTint* tint);
 

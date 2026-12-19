@@ -6,6 +6,7 @@
 #include "camera.h"
 #include "desert_gimmicks_internal.h"
 #include "desert_progression.h"
+#include "enemy_system.h"
 #include "pickups.h"
 #include "props.h"
 #include "stage.h"
@@ -18,6 +19,7 @@ Crusher crushers[sizeof(movingWallSpawns) / sizeof(*movingWallSpawns)];
 Target targets[sizeof(targetSpawns) / sizeof(*targetSpawns)];
 Sand sand;
 VfxStream sandStream;
+VfxStream arenaSandStream;
 
 namespace {
 
@@ -31,6 +33,7 @@ constexpr float BLOCK_RETIRE_Y = 700.0f, BLOCK_RESET_DISTANCE = 450.0f;
 constexpr float CRUSHER_SPEED = 220.0f, CRUSHER_DOWN_EASE = 0.08f, CRUSHER_UP_EASE = 0.70f;
 constexpr float SAND_INITIAL_SPEED = 0.2f, SAND_PARTICLE_STOP_MARGIN = 300.0f;
 constexpr float SOLID_MARGIN = 64.0f;
+constexpr float SPINE_RACK_MARGIN = 24.0f; // Covers the 19 px wall probe plus one movement step.
 constexpr int WALL_HP = 4, RACK_HP = 6, STANDARD_SPACE_DAMAGE = 6;
 constexpr int SHAFT_SOLID_SLOT = 6; // Desert's four doors and two entrance/gallery walls occupy 0–5.
 constexpr int PLATFORM_COUNT = sizeof(platforms) / sizeof(*platforms);
@@ -245,15 +248,32 @@ collision::Rect targetBody(TargetKind kind)
 
 void bindTargets(const collision::Rect& vicinity)
 {
+	collision::Rect spineAreas[MAX_ENEMIES];
+	int spineCount = 0;
+	for (const Enemy& enemy : enemyPool)
+	{
+		if (enemy.active && enemy.type == ENEMY_SPINE)
+			spineAreas[spineCount++] = {
+				enemy.x - SPINE_RACK_MARGIN, enemy.y - SPINE_RACK_MARGIN,
+				enemy.x + SPINE_RACK_MARGIN, enemy.y + SPINE_RACK_MARGIN,
+			};
+	}
+
 	for (int i = 0; i < TARGET_COUNT; ++i)
 	{
 		Target& target = targets[i];
 		target.boundSolid = nullptr;
 		const TargetSpawn& spawn = targetSpawns[i];
-		if (target.hp <= 0 || spawn.pos.x + 16.0f <= vicinity.left || spawn.pos.x - 16.0f >= vicinity.right)
+		if (target.hp <= 0)
 			continue;
 		const collision::Rect box = translated(targetBody(spawn.kind), spawn.pos);
-		if (collision::overlap(box, vicinity))
+		bool nearby = collision::overlap(box, vicinity);
+		if (spawn.kind != Wall)
+		{
+			for (int spine = 0; !nearby && spine < spineCount; ++spine)
+				nearby = collision::overlap(box, spineAreas[spine]);
+		}
+		if (nearby)
 		{
 			target.boundSolid = &s_solids[s_solidCount++];
 			*target.boundSolid = pixelBounds(box);
@@ -353,7 +373,8 @@ void resetLogic(const Player& player, int checkpoint)
 		completeSand();
 	}
 	sandStream = sand.completed ? VfxStream{ 0.0f, -1.0f }
-	                           : VfxStream{ sandGrainPreprocess, sandGrainPreprocess };
+	                           : VfxStream{ shaftSand[0].preprocess, shaftSand[0].preprocess };
+	arenaSandStream = { arenaSand[0].preprocess, arenaSand[0].preprocess };
 	s_random = 1;
 	s_crushRequested = false;
 	updateSolids(player, false);
@@ -383,6 +404,8 @@ static void activateCrushers()
 
 void update(const Player& player, bool worldFrozen)
 {
+	arenaSandStream.time += STEP;
+	arenaSandStream.lastEmission = arenaSandStream.time;
 	if (worldFrozen)
 		return;
 	const collision::Rect body = collision::playerRect(player);

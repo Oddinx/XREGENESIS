@@ -63,10 +63,12 @@ typedef enum
 	SHOT_SWAMP,
 	SHOT_SWAMP_SHIELD,
 	SHOT_SNOW,
-	SHOT_SNOW_CHARGED
+	SHOT_SNOW_CHARGED,
+	SHOT_DESERT,
+	SHOT_DESERT_CHARGED
 } ShotKind;
 
-enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK };
+enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS };
 
 constexpr int DESERT_SHOT_HIT_WORDS = 3; // One bit per Desert wall or rack.
 
@@ -113,6 +115,7 @@ typedef struct
 	int lastIndex;
 	uint8_t swampHits;
 	uint32_t desertHits[DESERT_SHOT_HIT_WORDS];
+	uint32_t multipartEnemyHits; // A projectile can hit only one part of each enemy.
 } PlayerShot;
 
 struct MuzzleFlash
@@ -139,9 +142,11 @@ struct BusterSweep
 	uint8_t swampHits;
 	WeaponId weapon;
 	const uint32_t* desertHits;
+	uint32_t multipartEnemyHits;
+	int part; // 0 for targets with one pool of HP.
 
 	void test(float left, float top, float right, float bottom,
-	          BusterTarget kind, int slot, bool armor);
+	          BusterTarget kind, int slot, bool armor, int hitPart = 0);
 };
 
 /* Put every shot away and forget the charge. */
@@ -167,6 +172,7 @@ void weaponsDemoReset(WeaponDemoCollision solid = nullptr, WeaponDemoCollision t
 void weaponsDemoFireVolley(float x, float y, int direction, int shotType);
 void weaponsDemoSwampShot(float x, float y, int aim);
 void weaponsDemoSnowVolley(float x, float y);
+void weaponsDemoDesertShot(float x, float y);
 void weaponsDemoUpdate(float dt);
 
 /* The number of shots that are alive. */

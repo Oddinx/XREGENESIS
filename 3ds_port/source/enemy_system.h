@@ -53,13 +53,13 @@ int enemySystemActiveCount();
 // Buster hooks (BUSTER_ENEMY).  apply returns true when the stage solids must be rebuilt.
 void enemiesTraceBuster(BusterSweep& sweep);
 int enemiesBusterHp(int index);
-bool enemiesApplyBuster(int index, int damage, WeaponId weapon);
+bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon);
 void enemiesArmorHit(int index, BusterCharge charge);
 
 const EnemyDef& enemyDef(const Enemy& e);
 EnemyHurtBox enemyHurtBox(const Enemy& e);
 bool enemyCanBeHit(const Enemy& e);
 // Returns true when the stage solids must be rebuilt.
-bool enemyHit(Enemy& e, int damage);
+bool enemyHit(Enemy& e, int damage, int part = 0);
 void enemyKill(Enemy& e);
 void enemyRetire(Enemy& e);

@@ -99,7 +99,7 @@ def health_frame():
     return frame
 
 
-def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60):
+def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulative_timing=()):
     images = {}
     steps = []
     animations = []
@@ -129,6 +129,7 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60):
                         continue
                     found.add(key)
                     start = len(steps)
+                    elapsed_ticks = emitted_ticks = 0
                     for duration, texture in re.findall(
                         r'"duration": ([\d.]+),\s*"texture": (?:SubResource\("([^"]+)"\)|null)',
                         frames,
@@ -152,7 +153,14 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60):
                                     center_y2 = top + bottom - h
                                     frame = frame.crop(bounds)
                             index = atlas.add(frame)
-                        ticks = max(1, round(float(duration) * ticks_per_second / float(speed)))
+                        exact_ticks = float(duration) * ticks_per_second / float(speed)
+                        if path in cumulative_timing:
+                            # Round frame boundaries so long attacks do not accumulate drift.
+                            elapsed_ticks += exact_ticks
+                            ticks = max(1, round(elapsed_ticks) - emitted_ticks)
+                            emitted_ticks += ticks
+                        else:
+                            ticks = max(1, round(exact_ticks))
                         steps.append((index, ticks, center_x2, center_y2))
                     if len(steps) == start:
                         raise ValueError(f"Animation {anim} in {path} has no frames")

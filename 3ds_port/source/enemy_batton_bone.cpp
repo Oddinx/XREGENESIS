@@ -1,9 +1,9 @@
 #include <math.h>
 
+#include "desert_enemy_internal.h"
 #include "props.h"
 #include "swamp_enemy_internal.h"
 
-namespace swamp { namespace enemies {
 namespace {
 
 constexpr float CHASE_SPEED = 80.0f;
@@ -14,9 +14,17 @@ constexpr int REST_TICKS = 150;
 constexpr int GIVE_UP_TICKS = 180;
 constexpr int SMOKE_TICKS = 12;
 
-void init(Enemy& e, const Player&)
+struct BatOps
 {
-	animPlay(e.anim, BAT_FLY);
+	int idleClip, flyClip;
+	bool (*advance)(SpriteAnim&);
+	void (*smoke)(float x, float y, bool flip);
+	void (*move)(Enemy& e, float dt, float dx, float dy, float halfW, float halfH);
+};
+
+void initBat(Enemy& e, const BatOps& ops)
+{
+	animPlay(e.anim, ops.flyClip);
 	e.timer1 = SPAWN_REST_TICKS;
 }
 
@@ -25,7 +33,7 @@ bool atCeiling(const Enemy& e)
 	return worldBoxSolid(e.x - 2.0f, e.y - 15.0f, e.x + 2.0f, e.y - 12.0f);
 }
 
-void rest(Enemy& e, Clip anim)
+void rest(Enemy& e, int anim)
 {
 	e.vx = e.vy = 0.0f;
 	animPlay(e.anim, anim);
@@ -34,13 +42,13 @@ void rest(Enemy& e, Clip anim)
 	e.timer3 = 0;
 }
 
-void update(Enemy& e, const Player& player, float dt)
+void updateBat(Enemy& e, const Player& player, float dt, const BatOps& ops)
 {
 	if (e.timer1 > 0)
 	{
 		if (--e.timer1 == 0)
 			e.flag = false;
-		advance(e.anim);
+		ops.advance(e.anim);
 		return;
 	}
 	const float dx = player.x - PLAYER_GODOT_X_OFFSET + 13.0f - e.x;
@@ -49,13 +57,13 @@ void update(Enemy& e, const Player& player, float dt)
 	if (e.flag)
 	{
 		if (atCeiling(e))
-			rest(e, BAT_IDLE);
+			rest(e, ops.idleClip);
 		else
 			e.vy += (-RETURN_SPEED - e.vy) * 0.8f;
 	}
 	else if (distance2 < CHASE_RANGE * CHASE_RANGE)
 	{
-		animPlay(e.anim, BAT_FLY);
+		animPlay(e.anim, ops.flyClip);
 		if (++e.timer2 >= GIVE_UP_TICKS || (fabsf(dx) < 3.0f && fabsf(dy) < 3.0f))
 		{
 			e.flag = true;
@@ -69,22 +77,59 @@ void update(Enemy& e, const Player& player, float dt)
 		}
 	}
 	else
-		rest(e, BAT_FLY);
+		rest(e, ops.flyClip);
 
 	if (e.timer1 == 0 && ++e.timer3 >= SMOKE_TICKS)
 	{
-		smoke(e.x - 10.0f, e.y + 20.0f);
+		ops.smoke(e.x - 10.0f, e.y + 20.0f, false);
 		e.timer3 = 0;
 	}
-	moveFlying(e, dt, 1.0f, -3.0f, 10.0f, 10.0f);
-	advance(e.anim);
+	ops.move(e, dt, 1.0f, -3.0f, 10.0f, 10.0f);
+	ops.advance(e.anim);
 }
 
+EnemyHurtBox batHurtBox(const Enemy& e)
+{
+	return { e.x + 1.0f, e.y - 3.0f, 10.0f, 10.0f };
 }
+
+} // namespace
+
+namespace swamp { namespace enemies {
+namespace {
+
+constexpr BatOps SWAMP_OPS = {
+	BAT_IDLE, BAT_FLY, advance, smoke, moveFlying,
+};
+
+} // namespace
 
 const EnemyDef BAT_DEF = {
-	.hp = 1, .contactDamage = 1, .init = init, .update = update,
-	.hurtBox = [](const Enemy& e) { return EnemyHurtBox{ e.x + 1.0f, e.y - 3.0f, 10.0f, 10.0f }; },
+	.hp = 1, .contactDamage = 1,
+	.init = [](Enemy& e, const Player&) { initBat(e, SWAMP_OPS); },
+	.update = [](Enemy& e, const Player& player, float dt) { updateBat(e, player, dt, SWAMP_OPS); },
+	.hurtBox = batHurtBox,
+	.debris = [](const Enemy& e) { debris(e, batton_boneDebris); },
+	.draw = [](const Enemy& e, const EnemyDrawCtx& c) { drawClip(e.anim, c.x, c.y - 3.0f, false, c.tint); },
+	.drawMargin = 24.0f,
+};
+
+} }
+
+namespace desert { namespace enemies {
+namespace {
+
+constexpr BatOps DESERT_OPS = {
+	BAT_IDLE, BAT_FLY, advance, smoke, moveFlying,
+};
+
+} // namespace
+
+const EnemyDef BAT_DEF = {
+	.hp = 1, .contactDamage = 1,
+	.init = [](Enemy& e, const Player&) { initBat(e, DESERT_OPS); },
+	.update = [](Enemy& e, const Player& player, float dt) { updateBat(e, player, dt, DESERT_OPS); },
+	.hurtBox = batHurtBox,
 	.debris = [](const Enemy& e) { debris(e, batton_boneDebris); },
 	.draw = [](const Enemy& e, const EnemyDrawCtx& c) { drawClip(e.anim, c.x, c.y - 3.0f, false, c.tint); },
 	.drawMargin = 24.0f,

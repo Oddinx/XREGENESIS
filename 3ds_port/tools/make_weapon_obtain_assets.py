@@ -19,6 +19,7 @@ Nothing inside ``Regenesisresources/`` is written to, the scene and the sheets a
 from __future__ import annotations
 
 import base64
+import math
 import re
 import struct
 import subprocess
@@ -26,9 +27,12 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+import audit_godot_stage as godot
+from make_desert_stage_assets import particle_resource, particle_values, sub_id
 from make_fx_assets import parse_scene, resolve_texture
+from make_gameplay_assets import sections
 from make_stage_assets import find_devkitpro, find_tex3ds
 from make_x_assets import build_table
 
@@ -61,6 +65,9 @@ SWAMP_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip
 ))
 SNOW_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("5080e5", "6b9dff", "e1ecff", "00dae9", "aaf7ff", "ffffff", "181818")
+))
+DESERT_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("890012", "cd0029", "ff485b", "005f93", "0082c1", "7bb4ff", "181818")
 ))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
@@ -220,8 +227,8 @@ def pack(pieces, size):
     return shelf.image, rects
 
 
-def build_snow_labels():
-    """Render 'NEW SPECIAL WEAPON OBTAINED' and 'CRYO SHARD' with mega-man-x.otf."""
+def build_weapon_labels(title_text, top_band, bottom_band, outline_color):
+    """Render 'NEW SPECIAL WEAPON OBTAINED' and the weapon title with mega-man-x.otf."""
     font_path = str(SOURCE / "assets/fonts/mega-man-x.otf")
     font8 = ImageFont.truetype(font_path, 8)
     font16 = ImageFont.truetype(font_path, 16)
@@ -248,19 +255,19 @@ def build_snow_labels():
     obtained.alpha_composite(obtained_mask)
     obtained = obtained.crop(obtained.getbbox())
 
-    # 2. Weapon ("CRYO SHARD"): centered in 384 px at y=51, with ColorRect bands clipped inside glyphs.
+    # 2. Weapon title: centered in 384 px at y=51, with ColorRect bands clipped inside glyphs.
     title_mask = Image.new("RGBA", (384, 24), (0, 0, 0, 0))
     draw16 = ImageDraw.Draw(title_mask)
-    draw16.text((192, 10), "CRYO SHARD", font=font16, anchor="mm", fill=(230, 235, 236, 255))
+    draw16.text((192, 10), title_text, font=font16, anchor="mm", fill=(230, 235, 236, 255))
 
     # Clip ColorRect (y=0..5) and ColorRect2 (y=10..15) inside the glyph alpha.
     banded = title_mask.copy()
     px = banded.load()
     for y in range(banded.height):
         if 0 <= y < 5:
-            color = (139, 223, 255)
+            color = top_band
         elif 10 <= y < 15:
-            color = (110, 174, 253)
+            color = bottom_band
         else:
             continue
         for x in range(banded.width):
@@ -270,11 +277,86 @@ def build_snow_labels():
 
     title = Image.new("RGBA", (384, 24), (0, 0, 0, 0))
     draw_bg = ImageDraw.Draw(title)
-    draw_bg.text((192, 10), "CRYO SHARD", font=font16, anchor="mm",
-                 fill=(0, 32, 72, 180), stroke_width=1, stroke_fill=(0, 32, 72, 180))
+    draw_bg.text((192, 10), title_text, font=font16, anchor="mm",
+                 fill=outline_color, stroke_width=1, stroke_fill=outline_color)
     title.alpha_composite(banded)
     title = title.crop(title.getbbox())
     return obtained, title
+
+
+WEAPON_LABEL_STYLES = {
+    "snow": ("CRYO SHARD", (139, 223, 255), (110, 174, 253), (0, 32, 72, 180)),
+}
+
+
+def build_desert_labels(scene):
+    """Bake the label material and clipped colour bands onto the 3DS sprite atlas."""
+    _, _, nodes = godot.parse(scene)
+    resources = dict(sections(scene.read_text(encoding="utf-8")))
+    labels = []
+    for name, text in (("WeaponObtained", "NEW SPECIAL WEAPON OBTAINED"),
+                       ("Weapon", nodes["CanvasLayer/Weapon"].props["text"].strip('"'))):
+        path = f"CanvasLayer/{name}"
+        props = nodes[path].props
+        material_id = sub_id(props["material"])
+        body = resources[f'sub_resource type="ShaderMaterial" id="{material_id}"']
+        material = dict(re.findall(r"^shader_parameter/(\w+) = (.+)$", body, re.M))
+        front = particle_resource(resources, "GradientTexture2D", material["front_tex"])
+        gradient = particle_resource(resources, "Gradient", front["gradient"])
+        stops = particle_values(gradient["offsets"])
+        colors = particle_values(gradient["colors"])
+        font_size = int(props["theme_override_font_sizes/font_size"])
+        font = ImageFont.truetype(str(SOURCE / "assets/fonts/mega-man-x.otf"), font_size)
+        width = int(float(props["offset_right"]))
+        pad = 3  # Room for the projected sides and the one-pixel shadow.
+        mask = Image.new("L", (width, font_size + 2 * pad))
+        draw = ImageDraw.Draw(mask)
+        draw.fontmode = "1"
+        draw.text((width // 2, pad), text, font=font, anchor="mt", fill=255)
+
+        x0, y0, x1, y1 = mask.getbbox()
+        face = particle_values(props["theme_override_colors/font_color"])
+        shadow = particle_values(props["theme_override_colors/font_shadow_color"])
+        sx = int(props["theme_override_constants/shadow_offset_x"])
+        sy = int(props["theme_override_constants/shadow_offset_y"])
+        angle = float(material["angle"])
+        thickness = float(material["thickness"])
+        depth = round(-math.sin(angle) * thickness)
+
+        result = Image.new("RGBA", mask.size)
+        result.paste(tuple(round(v * 255) for v in shadow), (0, 0, width, mask.height),
+                     ImageChops.offset(mask, sx, sy))
+        outline = mask.filter(ImageFilter.MaxFilter(3))
+        result.paste((14, 14, 25, 255), (0, 0, width, mask.height), outline)
+        for x in range(depth, 0, -1):
+            result.paste((23, 24, 34, 255), (0, 0, width, mask.height), ImageChops.offset(mask, x, 0))
+
+        ink = Image.new("RGBA", mask.size)
+        ink_draw = ImageDraw.Draw(ink)
+        for y in range(y0, y1):
+            t = 1.0 - (y - y0 + 0.5) / (y1 - y0)
+            band = max(i for i, stop in enumerate(stops) if t >= stop)
+            color = tuple(round(v * c * 255) for v, c in zip(face, colors[4 * band:4 * band + 4]))
+            ink_draw.line((x0, y, x1 - 1, y), fill=color)
+        result.paste(ink, mask=mask)
+
+        # Godot clips these children to the label. Use the label origin for
+        # their offsets so the gold and rose each cover the intended rows.
+        for child in ("ColorRect", "ColorRect2"):
+            band_node = nodes.get(f"{path}/{child}")
+            if not band_node:
+                continue
+            band = band_node.props
+            x, y, right, bottom = (int(float(band[f"offset_{edge}"]))
+                                   for edge in ("left", "top", "right", "bottom"))
+            box = (x, y + pad, right, bottom + pad)
+            result.paste(tuple(round(v * 255) for v in particle_values(band["color"])), box, mask.crop(box))
+
+        crop = result.getbbox()
+        labels.append((result.crop(crop), (crop[0], int(float(props["offset_top"])) + crop[1] - pad)))
+    return labels
+
+
 def build_obtain(weapon, palette, tex3ds):
     scene = SOURCE / f"scenes/Weapon_Obtains/weapon_obtain_{weapon}.tscn"
     atlas_name = "weapon_obtain" if weapon == "fire" else f"weapon_obtain_{weapon}"
@@ -287,12 +369,16 @@ def build_obtain(weapon, palette, tex3ds):
     pieces = [star, strip, shadow]
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
-    has_demo = weapon in ("swamp", "snow")
+    has_demo = weapon in ("swamp", "snow", "desert")
+    has_labels = weapon == "desert" or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
         pieces.extend(demo)
-    if weapon == "snow":
-        obtained_img, title_img = build_snow_labels()
+    if weapon == "desert":
+        desert_labels = build_desert_labels(scene)
+        pieces.extend(image for image, _ in desert_labels)
+    elif has_labels:
+        obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])
         pieces.extend((obtained_img, title_img))
 
     for size in ATLAS_SIZES:
@@ -371,7 +457,7 @@ def build_obtain(weapon, palette, tex3ds):
     lines.append("")
     GENERATED.mkdir(parents=True, exist_ok=True)
     if has_demo:
-        bat_end = len(rects) - (2 if weapon == "snow" else 0)
+        bat_end = len(rects) - (2 if has_labels else 0)
         lines.extend([
             "static const WeaponObtainRect woPlatformRect = { %d, %d, %d, %d };" % rects[cursor],
             "static const WeaponObtainRect woBatRects[] = {",
@@ -380,9 +466,12 @@ def build_obtain(weapon, palette, tex3ds):
             "struct BatStep { int ticks; };",
             "constexpr BatStep WO_BAT_STEPS[] = { " + ", ".join(f"{{ {n} }}" for n in bat_ticks) + " };",
         ])
-        if weapon == "snow":
+        if has_labels:
             lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
             lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
+        if weapon == "desert":
+            for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), desert_labels):
+                lines.extend([f"constexpr int WO_{label}_X = {x};", f"constexpr int WO_{label}_Y = {y};"])
         lines.extend([
             f"}} // namespace {weapon}obtain",
             "",
@@ -402,6 +491,7 @@ def main() -> int:
     build_obtain("fire", FIRE_PALETTE, tex3ds)
     build_obtain("swamp", SWAMP_PALETTE, tex3ds)
     build_obtain("snow", SNOW_PALETTE, tex3ds)
+    build_obtain("desert", DESERT_PALETTE, tex3ds)
     return 0
 
 

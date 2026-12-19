@@ -83,4 +83,9 @@ PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted
 void snowShoot(Player* p, const PlayerInput* input, int charge);
 bool snowUpdateShot(PlayerShot& shot, const Player*, float dt);
 
+void desertWeaponReset();
+PlayerShot* desertSpawnShot(float x, float y, int direction, float vx, float vy);
+void desertShoot(Player* p, const PlayerInput* input, int charge);
+bool desertUpdateShot(PlayerShot& shot, const Player*, float dt);
+
 } // namespace weapons

@@ -1,7 +1,7 @@
 /* Effects of the movement of X: dash smoke, wall smoke and wall sparks. */
-#include "desert_stage.h"
 #include "player_internal.h"
 #include "vfx.h"
+#include "water.h"
 
 /* The pictures of the smoke of the dash, of the smoke of the wall and of
  * the sparks of the wall.  They live in the small texture of the effects. */
@@ -42,7 +42,7 @@ void spawnAirJumpSpark(const Player* p)
 
 void spawnDashSmoke(const Player* p)
 {
-	if (desert::waterSuppressesSmoke())
+	if (water::suppressesSmoke())
 		return;
 	playerEffectsInit();
 	vfxSpawn(s_dashSmokeAnim,
@@ -53,7 +53,7 @@ void spawnDashSmoke(const Player* p)
 /* The smoke that runs down the wall. */
 void spawnWallSmoke(Player* p)
 {
-	if (desert::waterSuppressesSmoke())
+	if (water::suppressesSmoke())
 		return;
 	/* wall_smoke.tscn holds its picture 18 pixels right of and above the
 	 * origin of the puff (5 more to the right when X looks right).  The

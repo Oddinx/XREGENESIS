@@ -25,7 +25,6 @@ constexpr int ticks(float seconds) { return (int)(seconds * 60.0f + 0.5f); }
 constexpr int WARNING_TICKS = 232;
 constexpr int APPEAR_TICKS = 160;
 constexpr int INVULN_TICKS = 60;
-constexpr int FLASH_TICKS = 12;
 constexpr int MAX_HP = (int)FB_HP;
 constexpr int MAX_SHOTS = 28;
 constexpr int MAX_BLASTS = 2;
@@ -53,7 +52,7 @@ struct Boss
 {
 	Phase phase;
 	Action action, previous;
-	int phaseTicks, hp, invuln, flash;
+	int phaseTicks, hp, invuln;
 	bool flip, visible, protect, firstDone, onGround, dialogStarted, talking, tankSpawned;
 	float x, y, vx, vy;
 	FireBossAnim anim;

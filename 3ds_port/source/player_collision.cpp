@@ -3,13 +3,13 @@
 
 #include "audio.h"
 #include "boss_beeblader.h"
-#include "desert_stage.h"
 #include "ladder.h"
 #include "player_internal.h"
 #include "props.h"
 #include "stage.h"
 #include "swamp_gimmicks.h"
 #include "vfx.h"
+#include "water.h"
 
 static void playerColumns(float x, int* first, int* last)
 {
@@ -231,7 +231,7 @@ int standsOnGround(const Player* p)
 void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY)
 {
 	swamp::gimmicks::adjustFall(*p, dt, wasOnGround);
-	desert::adjustWaterFall(*p, dt, wasOnGround);
+	water::adjustFall(*p, dt, wasOnGround);
 	/* to the side */
 	int blockedSide = moveSideways(p, dt);
 

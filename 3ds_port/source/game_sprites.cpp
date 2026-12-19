@@ -12,9 +12,11 @@
 #include "boss_beeblader.h"
 #include "boss_fire.h"
 #include "boss_intro.h"
+#include "boss_desert.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
+#include "desert_cone_data.h"
 #include "enemies.h"
 #include "fire_entities.h"
 #include "fire_progression.h"
@@ -32,6 +34,7 @@
 #include "snow_enemies.h"
 #include "boss_snow.h"
 #include "snow_gimmicks.h"
+#include "desert_enemies.h"
 #include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_enemies.h"
@@ -58,6 +61,8 @@ static C3D_Tex s_swampFxTexture;
 static bool s_swampFxLoaded;
 static C3D_Tex s_snowFxTexture;
 static bool s_snowFxLoaded;
+static C3D_Tex s_desertFxTexture;
+static bool s_desertFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -240,9 +245,10 @@ static C2D_Image fxFrameImage(int index)
 {
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
-	const bool snow = index >= FX_SNOW_FIRST_FRAME;
-	const bool swamp = !snow && index >= FX_SWAMP_FIRST_FRAME;
-	const float width = snow ? FX_SNOW_ATLAS_SIZE : swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_WIDTH;
+	const bool desert = index >= FX_DESERT_FIRST_FRAME;
+	const bool snow = !desert && index >= FX_SNOW_FIRST_FRAME;
+	const bool swamp = !desert && !snow && index >= FX_SWAMP_FIRST_FRAME;
+	const float width = desert ? FX_DESERT_ATLAS_SIZE : snow ? FX_SNOW_ATLAS_SIZE : swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_WIDTH;
 	const float height = width;
 
 	sub->width  = frame->w;
@@ -255,7 +261,7 @@ static C2D_Image fxFrameImage(int index)
 	sub->bottom = 1.0f - (float)(frame->y + frame->h) / height;
 
 	C2D_Image image;
-	image.tex = snow ? &s_snowFxTexture : swamp ? &s_swampFxTexture : &s_fxTexture;
+	image.tex = desert ? &s_desertFxTexture : snow ? &s_snowFxTexture : swamp ? &s_swampFxTexture : &s_fxTexture;
 	image.subtex = sub;
 	return image;
 }
@@ -298,6 +304,103 @@ static void drawEffect(int animIndex, int frameIndex, int flip, float px,
 	C2D_DrawImage(fxFrameImage(anim->frameStart + frameIndex), &params, &tint);
 }
 
+static void drawDesertConeFlash(float x, float y, float age, bool left)
+{
+	// Godot starts the flash animation with a transparent frame.
+	const int frame = (int)(age * DESERT_FLASH_FPS) - 1;
+	constexpr int frames = sizeof(desertConeFlashFrames) / sizeof(*desertConeFlashFrames);
+	const bool flash = frame >= 0 && frame < frames;
+	const bool glow = gameState.lightsEnabled && radialLight.subtex && age < 2.0f * DESERT_SPRAY_TIME;
+	if (!flash && !glow)
+		return;
+
+	C2D_Flush();
+	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+	if (glow)
+	{
+		// Multiply the light by the world colour so the sky stays dark.
+		constexpr float radius = DESERT_SHOT_LIGHT_RADIUS;
+		const float strength = 1.0f - age / (2.0f * DESERT_SPRAY_TIME);
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32((u8)(210 * strength), (u8)(209 * strength),
+		                                    (u8)(191 * strength), 255), 1.0f);
+		C2D_SetTintMode(C2D_TintMult);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
+		C2D_DrawImageAt(radialLight, x - radius, y - radius, 0.0f, &tint,
+		                2.0f * radius / radialLight.subtex->width, 2.0f * radius / radialLight.subtex->height);
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintSolid);
+	}
+	if (flash)
+	{
+		const DesertConeFlashFrame& step = desertConeFlashFrames[frame];
+		const float angle = left ? DESERT_FLASH_LEFT : DESERT_FLASH_RIGHT;
+		const float c = cosf(angle), s = sinf(angle);
+		const float cx = roundf(x + DESERT_FLASH_X + c * step.cx - s * step.cy);
+		const float cy = roundf(y + DESERT_FLASH_Y + s * step.cx + c * step.cy);
+		const C2D_Image image = fxFrameImage(step.image);
+		const float w = image.subtex->width, h = image.subtex->height;
+		const C2D_DrawParams params = { { cx, cy, w, h }, { w * 0.5f, h * 0.5f }, 0.0f, angle };
+		C3D_BlendingColor(C2D_Color32(224, 224, 224, 255));
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
+		               GPU_ZERO, GPU_ONE);
+		C2D_DrawImage(image, &params, nullptr);
+		C2D_Flush();
+	}
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+}
+
+static void drawDesertCone(const PlayerShot& shot)
+{
+	const float x = VIEW_X + shot.x - camPixelX;
+	const float y = VIEW_Y + shot.y - camPixelY;
+	const float age = shot.landTimer;
+	const bool left = shot.direction < 0;
+	drawDesertConeFlash(x, y, age, left);
+
+	constexpr int emitters = sizeof(desertConeEmitters) / sizeof(*desertConeEmitters);
+	constexpr int headings = sizeof(desertConeHeadings) / sizeof(*desertConeHeadings);
+	C2D_SetTintMode(C2D_TintMult);
+	for (int layer = 0; layer < emitters; ++layer)
+	{
+		const DesertConeEmitter& emitter = desertConeEmitters[layer];
+		const VfxStream stream = { emitter.preprocess + age * emitter.speedScale,
+		                           emitter.preprocess + fminf(age, DESERT_SPRAY_TIME) * emitter.speedScale };
+		if (stream.time - stream.lastEmission >= emitter.lifetime)
+			continue;
+		const C2D_Image image = fxFrameImage(emitter.image);
+		const u32 seed = (u32)shot.bornFrame * 73856093u + emitter.image;
+		for (int i = 0; i < emitter.count; ++i)
+		{
+			VfxStreamParticle grain;
+			if (!vfxSampleStream(stream, emitter.lifetime, emitter.count, i, seed, grain))
+				continue;
+			const u8* rgba = desertConeRamps[layer][left][(int)(grain.age * (63.0f / emitter.lifetime) + 0.5f)];
+			if (!rgba[3])
+				continue;
+			const auto& direction = desertConeHeadings[(int)((grain.offsetX + 1.0f) * (headings * 0.5f))];
+			const float variation = (grain.offsetY + 1.0f) * 0.5f;
+			const float distance = grain.age * (emitter.minSpeed + (emitter.maxSpeed - emitter.minSpeed) * variation);
+			const float elapsed = fminf(age, grain.age / emitter.speedScale);
+			const float px = x + shot.direction * direction.x * distance - shot.vx * elapsed;
+			const float py = y + direction.y * distance - shot.vy * elapsed;
+			const float scale = emitter.minScale + (emitter.maxScale - emitter.minScale) * variation;
+			// Approximate the shot's SelfLight on the grains as they leave its radius.
+			const float falloff = fmaxf(0.0f, 1.0f - distance / DESERT_SHOT_LIGHT_RADIUS);
+			const float brightness = gameState.lightsEnabled ? 1.0f + 1.4f * falloff * falloff : 1.0f;
+			C2D_ImageTint tint;
+			C2D_PlainImageTint(&tint, C2D_Color32((u8)fminf(255, rgba[0] * brightness),
+			                                    (u8)fminf(255, rgba[1] * brightness),
+			                                    (u8)fminf(255, rgba[2] * brightness), rgba[3]), 1.0f);
+			C2D_DrawImageAt(image, roundf(px - 0.5f * image.subtex->width * scale),
+			                roundf(py - 0.5f * image.subtex->height * scale), 0.0f, &tint, scale, scale);
+		}
+	}
+	C2D_SetTintMode(C2D_TintSolid);
+}
+
 /* Draw the shots of the buster and of the special weapons. */
 void drawShots(void)
 {
@@ -310,8 +413,19 @@ void drawShots(void)
 			continue;
 		float angle = shot->deflected ?
 		              atan2f(shot->flip ? -shot->vy : shot->vy, fabsf(shot->vx)) : shot->angle;
+		if (shot->kind == SHOT_DESERT && shot->flying)
+		{
+			drawDesertCone(*shot);
+			continue;
+		}
 		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
 		           1.0f, angle);
+		if (shot->kind == SHOT_DESERT_CHARGED && shot->hit)
+		{
+			for (int k = 0; k < 4; ++k)
+				drawEffect(shot->fallAnim, shot->frame, false, shot->x, shot->y,
+				           0.34f, (float)k * 1.5707963f);
+		}
 		if (shot->kind == SHOT_SWAMP_SHIELD && shot->flying && !shot->hit)
 			drawEffect(shot->fallAnim, shot->frame, shot->flip, shot->x, shot->y,
 			           1.0f, shot->angle * (8.0f / 6.0f));
@@ -380,8 +494,10 @@ void drawEffects(void)
 			case DEBRIS_SWAMP_ENEMIES: image = swamp::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_GIMMICKS: image = snow::gimmicks::image(chunk->rect); break;
 			case DEBRIS_DESERT_GIMMICKS: image = desert::gimmicks::image(chunk->rect); break;
+			case DEBRIS_DESERT_ENEMIES: image = desert::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_ENEMIES: image = snow::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_BOSS: image = snow::boss::image(chunk->rect); break;
+			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;
 		}
 		if (!image.tex || !image.subtex)
@@ -594,6 +710,9 @@ bool spritesLoad()
 	s_snowFxLoaded = texLoad("romfs:/snow_weapon_fx.t3x", s_snowFxTexture, TextureMemory::Ram);
 	if (!s_snowFxLoaded)
 		return false;
+	s_desertFxLoaded = texLoad("romfs:/desert_weapon_fx.t3x", s_desertFxTexture, TextureMemory::Ram);
+	if (!s_desertFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -607,6 +726,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_desertFxLoaded)
+		C3D_TexDelete(&s_desertFxTexture);
+	s_desertFxLoaded = false;
 	if (s_snowFxLoaded)
 		C3D_TexDelete(&s_snowFxTexture);
 	s_snowFxLoaded = false;

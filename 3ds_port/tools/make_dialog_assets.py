@@ -62,6 +62,9 @@ def main():
     with Image.open(SOURCE / "tundrionMugshot.png") as src:
         tundrion = src.convert("RGBA")
     mugs += [("TUNDRION_IDLE", tundrion.crop((32, 0, 64, 32))), ("TUNDRION_TALK", tundrion.crop((0, 0, 32, 32)))]
+    with Image.open(SOURCE / "subterraScorpionMugshot.png") as src:
+        subterra = src.convert("RGBA")
+    mugs += [("SUBTERRA_IDLE", subterra.crop((32, 0, 64, 32))), ("SUBTERRA_TALK", subterra.crop((0, 0, 32, 32)))]
     for i, (name, image) in enumerate(mugs):
         put(name, image, (i % 8) * 32, 112 + (i // 8) * 32)
 

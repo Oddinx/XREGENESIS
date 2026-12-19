@@ -10,6 +10,8 @@
 #include "enemy_types.h"
 #include "player.h"
 
+struct BusterSweep;
+
 // Scratch state of the enemies that need more than the generic fields.  Only the active
 // type's member is valid; a freshly spawned enemy is zeroed.
 struct StormerState
@@ -28,15 +30,25 @@ struct HoganState
 	float flameX, flameY, emitX, emitY, emitDeg;
 };
 
+constexpr int ASPIS_SEGMENT_COUNT = 4;
+struct AspisState
+{
+	u8 segmentHp[ASPIS_SEGMENT_COUNT];
+	s8 headX, headY;
+	bool playerInTurnArea, turnQueued, actionTriggered;
+};
+
 union EnemyScratch
 {
 	StormerState stormer;
 	CannonState cannon;
 	HoganState hogan;
+	AspisState aspis;
 	struct { float x, y; } origin;
 };
 
-static_assert(sizeof(StormerState) >= sizeof(HoganState) && sizeof(StormerState) >= sizeof(CannonState),
+static_assert(sizeof(StormerState) >= sizeof(HoganState) && sizeof(StormerState) >= sizeof(CannonState) &&
+              sizeof(StormerState) >= sizeof(AspisState),
               "the first union member must be the largest so a zeroed enemy zeroes all of it");
 
 struct Enemy
@@ -111,4 +123,7 @@ struct EnemyDef
 	bool noDrop;
 	bool dropAtSpawn;
 	bool weakToFire;           // WEAPON_FIRE deals double damage
+	bool ignoresDashShotBonus;
+	void (*traceShotParts)(const Enemy& e, BusterSweep& sweep, int index);
+	void (*damageShotPart)(Enemy& e, int part, int damage); // updates HP and leaves death handling to the system
 };

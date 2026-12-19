@@ -248,7 +248,7 @@ void enemyKill(Enemy& e)
 	enemyRetire(e);
 }
 
-bool enemyHit(Enemy& e, int damage)
+bool enemyHit(Enemy& e, int damage, int part)
 {
 	const EnemyDef& def = enemyDef(e);
 	if (def.updateLaunched)
@@ -261,9 +261,18 @@ bool enemyHit(Enemy& e, int damage)
 		return false;
 	}
 
-	if (s_set->hitSfxOnKill || e.hp - damage > 0)
-		hitFeedback(e);
-	e.hp -= damage;
+	if (part && def.damageShotPart)
+	{
+		def.damageShotPart(e, part, damage);
+		if (s_set->hitSfxOnKill || e.hp > 0)
+			hitFeedback(e);
+	}
+	else
+	{
+		if (s_set->hitSfxOnKill || e.hp - damage > 0)
+			hitFeedback(e);
+		e.hp -= damage;
+	}
 	if (def.onHit && def.onHit(e))
 		return false;
 	if (e.hp > 0)
@@ -316,12 +325,20 @@ void enemiesTraceBuster(BusterSweep& sweep)
 		if (!enemyCanBeHit(e))
 			continue;
 
+		const EnemyDef& def = enemyDef(e);
+		if (def.traceShotParts)
+		{
+			static_assert(MAX_ENEMIES <= 32, "multipart enemy indices exceed the shot hit mask");
+			if (!(sweep.multipartEnemyHits & (1u << i)))
+				def.traceShotParts(e, sweep, i);
+			continue;
+		}
+
 		auto test = [&](const EnemyHurtBox& box, bool armored)
 		{
 			sweep.test(box.x - box.halfW, box.y - box.halfH, box.x + box.halfW,
 			           box.y + box.halfH, BUSTER_ENEMY, i, armored);
 		};
-		const EnemyDef& def = enemyDef(e);
 		EnemyHurtBox armor;
 		bool hasArmor = def.armorBox && def.armorBox(e, armor);
 		if (s_set->armorFirst && hasArmor)
@@ -339,8 +356,9 @@ int enemiesBusterHp(int index)
 	return enemyPool[index].hp;
 }
 
-bool enemiesApplyBuster(int index, int damage, WeaponId weapon)
+bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 {
+	const int index = sweep.index;
 	if (index < 0 || index >= MAX_ENEMIES || !enemyCanBeHit(enemyPool[index]))
 		return false;
 	// The shot carries the damage of its firing mode.
@@ -349,11 +367,12 @@ bool enemiesApplyBuster(int index, int damage, WeaponId weapon)
 		case WEAPON_FIRE:
 			if (enemyDef(enemyPool[index]).weakToFire)
 				damage *= 2;
-			return enemyHit(enemyPool[index], damage);
+			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_BUSTER:
 		case WEAPON_SWAMP:
 		case WEAPON_SNOW:
-			return enemyHit(enemyPool[index], damage);
+		case WEAPON_DESERT:
+			return enemyHit(enemyPool[index], damage, sweep.part);
 		default:
 			return false;
 	}

@@ -21,6 +21,7 @@
 #include "boss_fire.h"
 #include "boss_swamp.h"
 #include "boss_snow.h"
+#include "boss_desert.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -96,7 +97,7 @@ const WeaponOps WEAPON_OPS[WEAPON_COUNT] = {
 	/* WEAPON_TRAIN  */ {},
 	/* WEAPON_WATER  */ {},
 	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr },
-	/* WEAPON_DESERT */ {},
+	/* WEAPON_DESERT */ { desertWeaponReset, desertShoot, desertUpdateShot, nullptr },
 	/* WEAPON_SPACE  */ {},
 	/* WEAPON_SWAMP  */ { swampWeaponReset, swampShoot, swampUpdateShot, swampCanCharge },
 };
@@ -356,7 +357,7 @@ float weaponsChargeProgress(void)
 }
 
 void BusterSweep::test(float left, float top, float right, float bottom,
-                       BusterTarget kind, int slot, bool armor)
+                       BusterTarget kind, int slot, bool armor, int hitPart)
 {
 	left -= halfW;
 	right += halfW;
@@ -376,6 +377,7 @@ void BusterSweep::test(float left, float top, float right, float bottom,
 	target = kind;
 	index = slot;
 	armored = armor;
+	part = hitPart;
 }
 
 namespace weapons {
@@ -402,27 +404,36 @@ struct BusterTargetOps
 {
 	void (*trace)(BusterSweep& sweep);
 	int (*hp)(int index);
-	bool (*apply)(int index, int damage, WeaponId weapon);
+	bool (*apply)(const BusterSweep& sweep, int damage, WeaponId weapon);
 	void (*armor)(int index, BusterCharge charge);
 	int (*damage)(int index, const PlayerShot& shot);
 };
 
 static int beeBladerHpAt(int) { return beeBladerBusterHp(); }
-static bool beeBladerApplyAt(int, int damage, WeaponId weapon) { beeBladerApplyBuster(damage, weapon); return false; }
+static bool beeBladerApplyAt(const BusterSweep&, int damage, WeaponId weapon) { beeBladerApplyBuster(damage, weapon); return false; }
 static int vileHpAt(int) { return vileBusterHp(); }
-static bool vileApplyAt(int, int damage, WeaponId weapon) { vileApplyBuster(damage, weapon); return false; }
-static bool introBossApplyAt(int index, int damage, WeaponId weapon) { introBossApplyBuster(index, damage, weapon); return false; }
-static bool propsApplyAt(int index, int damage, WeaponId weapon) { propsApplyBuster(index, damage, weapon); return false; }
-static bool feApplyAt(int index, int damage, WeaponId weapon) { feApplyBuster(index, damage, weapon); return false; }
-static bool fireBossApplyAt(int index, int damage, WeaponId weapon) { fireBossApplyBuster(index, damage, weapon); return false; }
-static bool swampApplyAt(int index, int damage, WeaponId) { swamp::gimmicks::hit(index, damage); return false; }
-static bool snowApplyAt(int index, int damage, WeaponId weapon) { snow::gimmicks::hit(index, damage, weapon); return false; }
-static bool swampBossApplyAt(int index, int damage, WeaponId weapon) { swamp::boss::hit(index, damage, weapon); return false; }
-static bool snowBossApplyAt(int index, int damage, WeaponId weapon) { snow::boss::hit(index, damage, weapon); return false; }
+static bool vileApplyAt(const BusterSweep&, int damage, WeaponId weapon) { vileApplyBuster(damage, weapon); return false; }
+static bool introBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { introBossApplyBuster(s.index, damage, weapon); return false; }
+static bool propsApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { propsApplyBuster(s.index, damage, weapon); return false; }
+static bool feApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { feApplyBuster(s.index, damage, weapon); return false; }
+static bool fireBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { fireBossApplyBuster(s.index, damage, weapon); return false; }
+static bool swampApplyAt(const BusterSweep& s, int damage, WeaponId) { swamp::gimmicks::hit(s.index, damage); return false; }
+static bool snowApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { snow::gimmicks::hit(s.index, damage, weapon); return false; }
+static bool swampBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { swamp::boss::hit(s.index, damage, weapon); return false; }
+static bool snowBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { snow::boss::hit(s.index, damage, weapon); return false; }
+static bool desertApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return desert::gimmicks::hit(s.index, damage, weapon); }
+static bool desertBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { desert::boss::hit(s.index, damage, weapon); return false; }
+
+static int enemyShotDamageAt(int index, const PlayerShot& shot)
+{
+	if (shot.kind == SHOT_LEMON && enemyDef(enemyPool[index]).ignoresDashShotBonus)
+		return LEMON_DAMAGE;
+	return shot.damage;
+}
 
 static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_NO_TARGET   */ { nullptr, nullptr, nullptr, nullptr, nullptr },
-	/* BUSTER_ENEMY       */ { enemiesTraceBuster, enemiesBusterHp, enemiesApplyBuster, enemiesArmorHit, nullptr },
+	/* BUSTER_ENEMY       */ { enemiesTraceBuster, enemiesBusterHp, enemiesApplyBuster, enemiesArmorHit, enemyShotDamageAt },
 	/* BUSTER_PROP        */ { propsTraceBuster, propsBusterHp, propsApplyAt, nullptr, nullptr },
 	/* BUSTER_BEE_BLADER  */ { beeBladerTraceBuster, beeBladerHpAt, beeBladerApplyAt, nullptr, nullptr },
 	/* BUSTER_VILE        */ { vileTraceBuster, vileHpAt, vileApplyAt, nullptr, nullptr },
@@ -433,7 +444,8 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_SWAMP_BOSS  */ { swamp::boss::trace, swamp::boss::hp, swampBossApplyAt, nullptr, swamp::boss::shotDamage },
 	/* BUSTER_SNOW_GIMMICK */ { snow::gimmicks::trace, snow::gimmicks::hp, snowApplyAt, nullptr, nullptr },
 	/* BUSTER_SNOW_BOSS   */ { snow::boss::trace, snow::boss::hp, snowBossApplyAt, nullptr, snow::boss::shotDamage },
-	/* BUSTER_DESERT_GIMMICK */ { desert::gimmicks::trace, desert::gimmicks::hp, desert::gimmicks::hit, nullptr, desert::gimmicks::shotDamage },
+	/* BUSTER_DESERT_GIMMICK */ { desert::gimmicks::trace, desert::gimmicks::hp, desertApplyAt, nullptr, desert::gimmicks::shotDamage },
+	/* BUSTER_DESERT_BOSS */ { desert::boss::trace, desert::boss::hp, desertBossApplyAt, nullptr, desert::boss::shotDamage },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -441,6 +453,21 @@ static void traceTargets(BusterSweep& sweep)
 	for (const BusterTargetOps& ops : BUSTER_TARGETS)
 		if (ops.trace)
 			ops.trace(sweep);
+}
+
+static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, PlayerShot& shot)
+{
+	const int damage = hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
+	if (hit.apply(sweep, damage, shot.weapon))
+		feRefreshSolids();
+	if (sweep.target == BUSTER_SWAMP_GIMMICK)
+		shot.swampHits |= (uint8_t)(1u << sweep.index);
+	if (sweep.target == BUSTER_DESERT_GIMMICK)
+		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
+	// ShieldContacts already tracks overlap and lets the shield hit again on reentry.
+	if (sweep.part && shot.kind != SHOT_SWAMP_SHIELD)
+		shot.multipartEnemyHits |= 1u << sweep.index;
+	return damage;
 }
 
 /* The seconds a fireball shows the flash of its hit (shotHit of standard_fire_shot.tscn). */
@@ -473,7 +500,8 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 	{
 		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
 		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
-		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits };
+		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits,
+		                      shot.multipartEnemyHits, 0 };
 		for (int i = 0; i < skipCount; ++i)
 		{
 			sweep.skipTarget[i] = skipTarget[i];
@@ -521,13 +549,7 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 		}
 
 		const int hp = hit.hp(sweep.index);
-		const int damage = hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
-		if (hit.apply(sweep.index, damage, shot.weapon))
-			feRefreshSolids();
-		if (sweep.target == BUSTER_SWAMP_GIMMICK)
-			shot.swampHits |= (uint8_t)(1u << sweep.index);
-		if (sweep.target == BUSTER_DESERT_GIMMICK)
-			shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
+		const int damage = applyTargetHit(hit, sweep, shot);
 
 		if (shot.pierces)
 		{
@@ -566,7 +588,7 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 {
 	const float x = shot.x + 1.0f; // Rotated Area2D and child offset in charged_swamp_shot.tscn.
 	BusterSweep sweep = { x, x, shot.y, shot.hitW * 0.5f, shot.hitH * 0.5f,
-	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits };
+	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits, 0, 0 };
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
 		sweep.target = BUSTER_NO_TARGET;
@@ -583,13 +605,7 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 			if (sweep.armored)
 				audioPlaySfx(SFX_DEFLECT);
 			else
-			{
-				const int damage = hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
-				if (hit.apply(sweep.index, damage, shot.weapon))
-					feRefreshSolids();
-				if (sweep.target == BUSTER_DESERT_GIMMICK)
-					shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
-			}
+				applyTargetHit(hit, sweep, shot);
 		}
 		sweep.skipTarget[sweep.skipCount] = sweep.target;
 		sweep.skipIndex[sweep.skipCount++] = sweep.index;
@@ -902,6 +918,11 @@ void weaponsDemoSnowVolley(float x, float y)
 	snowSpawnShot(x, y, 1, 0, false);
 	snowSpawnShot(x, y, 1, 1, false);
 	audioPlaySfx(SFX_ICE_BREAK2);
+}
+
+void weaponsDemoDesertShot(float x, float y)
+{
+	desertSpawnShot(x, y, 1, 0.0f, 0.0f);
 }
 
 void weaponsDemoUpdate(float dt)

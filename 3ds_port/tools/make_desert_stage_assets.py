@@ -8,6 +8,7 @@ import re
 import subprocess
 from bisect import bisect_left
 from collections import defaultdict
+from pathlib import Path
 
 from PIL import Image
 
@@ -213,8 +214,17 @@ def export_navigation(exts, nodes, data, report, spawn):
     sizes = rect_sizes(SCENE)
     shutters = doors(exts, nodes, sizes)
     door_ids = {door[0]: i for i, door in enumerate(shutters)}
-    zones = [row(float_row(godot.rect_world(n, key, nodes)) for key in ("activation_rect", "limit_rect"))
-             for n in nodes.values() if n.parent == "CameraZones"]
+    zones = []
+    for n in nodes.values():
+        if n.parent != "CameraZones":
+            continue
+        activation = godot.rect_world(n, "activation_rect", nodes)
+        limits = godot.rect_world(n, "limit_rect", nodes)
+        if n.name == "CameraZoneNode10":
+            # The fixed arena is one viewport tall. Round both edges before cameraLimits.
+            limits = tuple(round(edge) for edge in limits)
+            assert limits[2] - limits[0] == 384 and limits[3] - limits[1] == 216
+        zones.append(row(map(float_row, (activation, limits))))
     assert len(zones) == 10
     # The lower route runs from the entrance shaft to the rising-sand shaft.
     shaft_in, gallery, shaft_out, surface = (
@@ -258,6 +268,11 @@ def export_navigation(exts, nodes, data, report, spawn):
                for scene, kind in ((LIFE, "PICKUP_EXTRA_LIFE"), (HEALTH, "PICKUP_HEALTH_LARGE"))
                for pickup in instances(exts, nodes, scene)]
     assert len(pickups) == 4
+    script = (RES / "scripts/Levels/desert_level.gd").read_text(encoding="utf-8")
+    first_chip, end_chip = map(int, re.search(r"_spawn_chips\((\d+), (\d+)\)", script).groups())
+    chips = [(i, godot.world_pos(nodes[f"ChipsPoints/{i}"], nodes)) for i in range(first_chip, end_chip)]
+    assert (first_chip, end_chip) == (140, 160) and len(chips) == 20
+    print(f"Desert chips: {len(chips)} ({first_chip}..{end_chip - 1})")
     door_rows = [row([row([str(i), cpp_float(x), float_row(trigger), str(sound).lower()]),
                       cpp_float(y), float_row(solid), str(mid).lower()])
                  for i, (_, x, y, solid, trigger, sound, mid) in enumerate(shutters)]
@@ -312,6 +327,10 @@ struct DesertPickup {{ PickupKind kind; float x, y; }};
 constexpr DesertPickup desertPickups[] = {{
 {rows(pickups)}
 }};
+struct DesertChip {{ int id; float x, y; }};
+constexpr DesertChip desertChips[] = {{
+{rows(row([str(id_), *map(cpp_float, pos)]) for id_, pos in chips)}
+}};
 ''')
     export_warps(data, report, spawn, shutters, kills)
 
@@ -323,6 +342,8 @@ def export_warps(data, report, spawn, shutters, kills):
                 for i, (_, x, y, _) in enumerate(CHECKPOINTS, 1)]
     # Approach side of Door2, one tile beyond the left edge of its trigger.
     targets.append(("BOSS ENTRY", len(CHECKPOINTS), int(last[4][0]) - stage.TILE_SIZE, int(last[3][3])))
+    # Approach side of the UpgradePod at (3384, 1488), just outside its approach trigger.
+    targets.append(("U - UPGRADE POD", 1, 3264, 1488))
     warps = []
     obstacles = kills + [door[3] for door in shutters]
     for label, cp, x, y in targets:
@@ -449,15 +470,15 @@ def pack_water_effects(atlas, exts, nodes):
     return steps, clips, "\n".join(constants)
 
 
-def light_profile(light, texture):
+def light_profile(light, texture, *, energy_offset=0.0, color=None):
     """Sample a Godot light relative to its center in world pixels."""
     assert light.props.get("blend_mode", "0") == "0"
     with Image.open(texture) as image:
         gradient = image.convert("RGBA")
     sx, sy = godot.vec(light, "scale", (1, 1))
     scale = float(light.props.get("texture_scale", 1))
-    energy = float(light.props["energy"])
-    r, g, b, a = map(float, light.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(","))
+    energy = float(light.props["energy"]) + energy_offset
+    r, g, b, a = color or tuple(map(float, light.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(",")))
     light_w, light_h = gradient.width * sx * scale, gradient.height * sy * scale
     samples = gradient.resize((gradient.width * 8, gradient.height * 8), Image.Resampling.BILINEAR)
 
@@ -576,18 +597,13 @@ constexpr DesertLampCone desertLampCones[] = {{
 
 
 def pack_sand_streams(atlas, exts, nodes, sand):
-    outlets = [nodes[f"{sand}/{name}"] for name in ("FallingSand", "FallingSand2")]
-    first, second = outlets
-    for key in ("amount", "lifetime", "preprocess", "process_material", "texture"):
-        assert first.props[key] == second.props[key]
     blocks = dict(sections(SCENE.read_text(encoding="utf-8")))
-    material = particle_resource(blocks, "ParticleProcessMaterial", first.props["process_material"])
-    assert material["emission_shape"] == "3" and "initial_velocity_max" not in material
-    extents = tuple(a * b for a, b in zip(particle_values(material["emission_box_extents"]),
-                                          particle_values(material["emission_shape_scale"])))
-    gx, gravity, gz = particle_values(material["gravity"])
-    assert gx == gz == 0
-    with Image.open(RES / godot.res_path(first.props["texture"], exts)) as source:
+    shaft = [nodes[f"{sand}/{name}"] for name in ("FallingSand", "FallingSand2")]
+    arena = nodes["TileMap/Back2/FallingSand3"]
+    texture = RES / godot.res_path(shaft[0].props["texture"], exts)
+    import_path = particle_resource(blocks, "CompressedTexture2D", arena.props["texture"])["load_path"]
+    assert Path(import_path.strip('"')).name.startswith(texture.name + "-")
+    with Image.open(texture) as source:
         sprite = source.convert("RGBA")
     alpha = sprite.getchannel("A")
     histogram = alpha.histogram()[1:]
@@ -595,20 +611,26 @@ def pack_sand_streams(atlas, exts, nodes, sand):
     # Keep the fine grains in RGBA5551 and apply their mean opacity through the tint.
     sprite.putalpha(alpha.point([0] + [255] * 255))
     rect = atlas.add(sprite)
-    ramp = particle_ramp(blocks, material["color_ramp"], (1, 1, 1, mean_opacity))
-    origins = rows(float_row(godot.world_pos(n, nodes)) for n in outlets)
-    return f'''constexpr Point sandGrainOrigins[] = {{
-{origins}
-}};
-constexpr Point sandGrainExtents = {float_row(extents[:2])};
-constexpr int sandGrainArt = {rect};
-constexpr int sandGrainCount = {int(first.props["amount"])};
-constexpr float sandGrainLifetime = {cpp_float(float(first.props["lifetime"]))};
-constexpr float sandGrainPreprocess = {cpp_float(float(first.props["preprocess"]))};
-constexpr float sandGrainGravity = {cpp_float(gravity)};
-constexpr unsigned char sandGrainRamp[][4] = {{
-{rows(ramp)}
-}};'''
+    def emitters(name, outlets):
+        props = outlets[0].props
+        for node in outlets[1:]:
+            for key in ("amount", "lifetime", "preprocess", "process_material", "texture"):
+                assert node.props[key] == props[key]
+        material = particle_resource(blocks, "ParticleProcessMaterial", props["process_material"])
+        assert material["emission_shape"] == "3" and "initial_velocity_max" not in material
+        extents = tuple(a * b for a, b in zip(particle_values(material["emission_box_extents"]),
+                                              particle_values(material["emission_shape_scale"])))
+        gx, gravity, gz = particle_values(material["gravity"])
+        assert gx == gz == 0
+        ramp = particle_ramp(blocks, material["color_ramp"], (1, 1, 1, mean_opacity))
+        fields = [float_row(extents[:2]), str(rect), props["amount"],
+                  *map(cpp_float, (float(props["lifetime"]), float(props["preprocess"]), gravity)),
+                  name + "Ramp", str(len(ramp))]
+        values = rows(row([float_row(godot.world_pos(node, nodes)), *fields]) for node in outlets)
+        return (f"constexpr unsigned char {name}Ramp[][4] = {{\n{rows(ramp)}\n}};\n"
+                f"constexpr SandGrainEmitter {name}[] = {{\n{values}\n}};")
+
+    return emitters("shaftSand", shaft) + "\n\n" + emitters("arenaSand", [arena])
 
 
 def pack_art(tex3ds, exts, nodes):
@@ -837,6 +859,10 @@ def export_gimmicks(tex3ds, exts, nodes):
     sprite = base["Wall"]
     wall = image(resources, sprite)
     wall_x, wall_y = center(sprite, base)
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    glow = base["GlowLight"]
+    gradient = RES / godot.res_path(glow.props["texture"], resources)
+    px, py = godot.world_pos(glow, base)
     for active in (False, True):
         composite = wall.copy()
         for light in ("light1", "light2", "light3"):
@@ -848,7 +874,32 @@ def export_gimmicks(tex3ds, exts, nodes):
             x, y = center(node, base)
             composite.alpha_composite(overlay, (round(x - wall_x + (wall.width - overlay.width) / 2),
                                                 round(y - wall_y + (wall.height - overlay.height) / 2)))
-        picture("movingWallActiveArt" if active else "movingWallIdleArt", sprite, base, atlas.add(composite))
+        prefix = "movingWallActive" if active else "movingWallIdle"
+        picture(prefix + "Art", sprite, base, atlas.add(composite))
+        _, _, sample = light_profile(glow, gradient, energy_offset=ambient,
+                                     color=(1.0, 0.0, 0.3, 1.0) if active else None)
+        lit = composite.copy()
+        pixels = lit.load()
+        for y in range(lit.height):
+            for x in range(lit.width):
+                r, g, b, a = pixels[x, y]
+                if a:
+                    rgb = sample(wall_x + x + 0.5 - lit.width / 2 - px,
+                                 wall_y + y + 0.5 - lit.height / 2 - py)
+                    pixels[x, y] = tuple(min(255, round(c * (1 - ambient + add / 255)))
+                                          for c, add in zip((r, g, b), rgb)) + (a,)
+        picture(prefix + "LitArt", sprite, base, atlas.add(lit))
+    glow = base["WorldLight"]
+    gradient = RES / godot.res_path(glow.props["texture"], resources)
+    rx, ry, _ = light_profile(glow, gradient)
+    constant("Point", "movingWallLightCenter", float_row(godot.world_pos(glow, base)))
+    constant("Point", "movingWallLightRadius", float_row((rx, ry)))
+    energy = float(glow.props["energy"]) + ambient
+    idle_color = tuple(map(float, glow.props["color"][6:-1].split(",")))[:3]
+    array("unsigned", "movingWallLightColors", (
+        light_color([min(255, round(channel * energy * 255)) for channel in color])
+        for color in (idle_color, (1.0, 0.0, 0.3))
+    ))
     array("Point", "movingWallSpawns", map(float_row, placements["moving_wall_down"]))
     body("movingWallBase", base, shape_sizes)
     body("movingWallShaft", base, shape_sizes, "Area2D/CollisionShape2D")
@@ -972,6 +1023,225 @@ constexpr DialogLine desertIntroLines[] = {{
 ''')
 
 
+DESERT_ENEMY_TYPES = {
+    "hoppersr": "HOPPER_SR",
+    "battonbone": "BATTON_BONE",
+    "sandstormer": "SAND_STORMER",
+    "turncannon": "TURN_CANNON",
+    "telly": "TELLY",
+    "spiky": "SPIKY",
+    "phunter": "PHUNTER",
+    "spikeroller": "SPIKE_ROLLER",
+    "spine": "SPINE",
+    "aspis": "ASPIS",
+}
+
+DESERT_ENEMY_CLIPS = {
+    "turn_cannon": {
+        "idle": "TURN_CANNON_IDLE",
+        "turnToAngled": "TURN_CANNON_ANGLED",
+        "turnToStraight": "TURN_CANNON_STRAIGHT",
+    },
+    "spike_roller": {
+        "walking": "SPIKE_ROLLER_WALK",
+        "turning": "SPIKE_ROLLER_TURN",
+        "bounce": "SPIKE_ROLLER_BOUNCE",
+    },
+    "spine": {
+        "extend": "SPINE_EXTEND",
+        "retract": "SPINE_RETRACT",
+        "slowing": "SPINE_SLOWING",
+        "spinning": "SPINE_SPINNING",
+    },
+    "aspis": {
+        "default": "ASPIS_IDLE",
+        "attack": "ASPIS_ATTACK",
+        "turn": "ASPIS_TURN",
+    },
+    "sand_stormer": {
+        ("SpriteFrames_wc4da", "idle"): "STORMER_IDLE",
+        ("SpriteFrames_wc4da", "straightLowShot"): "STORMER_LOW_SHOT",
+        ("SpriteFrames_wc4da", "straightHighShot"): "STORMER_HIGH_SHOT",
+        ("SpriteFrames_wc4da", "upShot"): "STORMER_UP_SHOT",
+        ("SpriteFrames_fs2ep", "default"): "STORMER_JET",
+        ("SpriteFrames_3ij6c", "default"): "STORMER_TORNADO",
+        ("SpriteFrames_p5j6e", "default"): "STORMER_SPARKS",
+    },
+    "hopper_sr": {
+        "idle": "HOPPER_IDLE",
+        "shoot": "HOPPER_SHOOT",
+        "startDash": "HOPPER_WINDUP",
+        "dash": "HOPPER_DASH",
+    },
+    "batton_bone": {
+        "idle": "BAT_IDLE",
+        "flying": "BAT_FLY",
+    },
+}
+
+
+def export_enemy_spawns(nodes):
+    script = (RES / "scripts/Levels/desert_level.gd").read_text(encoding="utf-8")
+    spawner = script.split("func _spawner(", 1)[1].split("\nfunc ", 1)[0]
+    points = {int(node.name[len("SpawnPoint"):]): node for node in nodes.values()
+              if node.parent == "SpawnPoints" and node.type == "Marker2D"
+              and node.name.startswith("SpawnPoint")}
+    entries = {}
+    heart_pos = None
+    for ids, branch in re.findall(r"^\t\t(\d+(?:, \d+)*):\n((?:\t{3,}[^\n]*\n)+)", spawner, re.M):
+        if 'difficulty == "hard"' in branch:
+            continue
+        if "_spawn_heartpowerup_desert" in branch:
+            index = int(ids)
+            node = points[index]
+            assert not godot.is_transformed(node, nodes)
+            heart_pos = godot.world_pos(node, nodes)
+            continue
+        call = re.search(r'Enemies\.spawn_enemy\(spawnPointPos, enemy_name, (-?\d+), "([^"]+)", self\)', branch)
+        if not call:
+            continue
+        direction, kind = call.groups()
+        for index in map(int, ids.split(", ")):
+            node = points[index]
+            if godot.is_transformed(node, nodes):
+                raise ValueError(f"Unexpected Desert marker transform at SpawnPoint{index}")
+            x, y = godot.world_pos(node, nodes)
+            entries[index] = row([f"ENEMY_{DESERT_ENEMY_TYPES[kind]}", cpp_float(x), cpp_float(y),
+                                  direction, "false", "false"])
+
+    if len(entries) != 66 or heart_pos is None:
+        raise ValueError(f"Unexpected Desert spawn counts: {len(entries)} enemies, heart={heart_pos}")
+    spawn_rows = "\n".join(f"    {entries[i]}, // SpawnPoint{i}" for i in sorted(entries))
+    write_header("enemy_spawns", f'''#include "../source/enemy_types.h"
+
+constexpr EnemySpawn desertEnemySpawns[] = {{
+{spawn_rows}
+}};
+
+constexpr float DESERT_HEART_X = {cpp_float(heart_pos[0])};
+constexpr float DESERT_HEART_Y = {cpp_float(heart_pos[1])};
+''')
+    print(f"Desert enemies: {len(entries)} markers, heart at ({heart_pos[0]:.1f}, {heart_pos[1]:.1f})")
+
+
+def pack_aspis_lighting(atlas, steps, clips, ambient):
+    exts, _, nodes = godot.parse(RES / "scenes/Enemies/aspis.tscn")
+    light = nodes["SelfLight"]
+    sprite = nodes["Cover/AnimatedSprite2D"]
+    cover = nodes["Cover"].props
+    template = godot.instance_path(light, exts).removeprefix("res://")
+    template_exts, _, template_nodes = godot.parse(RES / template)
+    texture = godot.res_path(template_nodes["."].props["texture"], template_exts)
+    assert int(light.props["range_item_cull_mask"]) & int(sprite.props["light_mask"])
+
+    # stage_select.gd sets ambient_level to 0.5 for Desert. EnemyBase adds it to SelfLight.
+    _, _, sample = light_profile(light, RES / texture, energy_offset=ambient)
+    sprite_x, sprite_y = godot.vec(sprite, "position")
+    light_x, light_y = godot.vec(light, "position")
+    sprite_x += float(cover["offset_left"]) - light_x
+    sprite_y += float(cover["offset_top"]) - light_y
+    ambient_rgb = 255 * (1.0 - ambient)
+
+    lit_rects = {}
+    for name, start, count, _ in clips:
+        if name not in DESERT_ENEMY_CLIPS["aspis"].values():
+            continue
+        for rect, _, center_x2, center_y2 in steps[start:start + count]:
+            if rect < 0 or rect in lit_rects:
+                continue
+            frame = atlas.images[rect].copy()
+            left = sprite_x + (center_x2 - frame.width + 1) * 0.5
+            top = sprite_y + (center_y2 - frame.height + 1) * 0.5
+            pixels = frame.load()
+            for y in range(frame.height):
+                for x in range(frame.width):
+                    *rgb, alpha = pixels[x, y]
+                    if alpha:
+                        light_rgb = sample(left + x, top + y)
+                        pixels[x, y] = tuple(min(255, round(channel * (ambient_rgb + light_channel) / 255))
+                                             for channel, light_channel in zip(rgb, light_rgb)) + (alpha,)
+            lit_rects[rect] = atlas.add(frame)
+
+    first_rect = min(lit_rects)
+    assert sorted(lit_rects) == list(range(first_rect, first_rect + len(lit_rects)))
+    return first_rect, [lit_rects[rect] for rect in sorted(lit_rects)]
+
+
+def export_enemy_atlas(tex3ds, nodes):
+    atlas = FitAtlas(511, 1023)
+    scenes = {f"scenes/Enemies/{enemy}.tscn": clips for enemy, clips in DESERT_ENEMY_CLIPS.items()}
+    scenes.update({
+        "scenes/FX/hopper_shot.tscn": {"default": "HOPPER_BOLT", "hit": "HOPPER_BOLT_HIT"},
+        "scenes/FX/aspis_shot.tscn": {"default": "ASPIS_BOLT", "hit": "ASPIS_BOLT_HIT"},
+    })
+    steps, clips = pack_animations(atlas, scenes, trim=True, cumulative_timing={
+        "scenes/Enemies/aspis.tscn", "scenes/FX/aspis_shot.tscn",
+    })
+
+    def sprite(path):
+        with Image.open(RES / path) as src:
+            return atlas.add(src.convert("RGBA"))
+
+    turn_cannon_shot = sprite("assets/sprites/Enemies/turn_cannon/turnCannonShot.png")
+    stormer_missile = sprite("assets/sprites/Enemies/ganseki_carrier/missle.png")
+    aspis_sand_front = sprite("assets/sprites/Enemies/aspis/frontSand.png")
+    aspis_sand_back = sprite("assets/sprites/Enemies/aspis/backSand.png")
+
+    data = []
+    for enemy in DESERT_ENEMY_CLIPS:
+        script = (RES / f"scripts/Enemies/{enemy}.gd").read_text(encoding="utf-8")
+        parts = re.findall(r'broken_part\d+ = "res://([^"]+)"', script)
+        if not parts and enemy == "aspis":
+            parts = [
+                "assets/sprites/Enemies/aspis/aspisHeadBrokenPart1.png",
+                "assets/sprites/Enemies/aspis/aspisBrokenPart1.png",
+                "assets/sprites/Enemies/aspis/aspisBrokenPart2.png",
+            ]
+        data.append((enemy, [(sprite(path), 0, -10, 1 if i % 2 == 0 else -1)
+                             for i, path in enumerate(parts)]))
+
+    first_aspis_rect, aspis_lit_rects = pack_aspis_lighting(
+        atlas, steps, clips, float(nodes["AmbientLight"].props["energy"]))
+    atlas.layout()
+    width = max(64, 1 << max(x + w for x, _, w, _ in atlas.rects).bit_length())
+    height = max(64, 1 << max(y + h for _, y, _, h in atlas.rects).bit_length())
+    if width > 1024 or height > 1024:
+        raise ValueError(f"Desert enemy atlas exceeds 1024x1024: {width}x{height}")
+    assert all(0 <= x < x + w < width and 0 <= y < y + h < height for x, y, w, h in atlas.rects)
+    export_texture(tex3ds, "enemies", atlas.image.crop((0, 0, width, height)))
+    debris = "\n".join(f"constexpr DesertEnemyPart {enemy}Debris[] = {{\n{table_rows(parts)}\n}};"
+                       for enemy, parts in data if parts)
+    write_header("enemies_art", f'''namespace desert {{ namespace enemies {{
+
+enum Clip {{
+{rows(name for name, *_ in clips)}
+}};
+struct DesertEnemyRect {{ int x, y, w, h; }};
+struct DesertEnemyStep {{ int rect, ticks, centerX2, centerY2; }};
+struct DesertEnemyClip {{ int start, count; bool loop; }};
+struct DesertEnemyPart {{ int rect, offsetX, offsetY, direction; }};
+
+constexpr DesertEnemyRect rects[] = {{
+{table_rows(atlas.rects)}
+}};
+constexpr DesertEnemyStep steps[] = {{
+{table_rows(steps)}
+}};
+constexpr DesertEnemyClip clips[] = {{
+{table_rows([entry[1:] for entry in clips])}
+}};
+constexpr int TURN_CANNON_SHOT_RECT = {turn_cannon_shot};
+constexpr int STORMER_MISSILE_RECT = {stormer_missile};
+constexpr int ASPIS_SAND_FRONT_RECT = {aspis_sand_front};
+constexpr int ASPIS_SAND_BACK_RECT = {aspis_sand_back};
+constexpr int ASPIS_FIRST_BODY_RECT = {first_aspis_rect};
+constexpr int aspisLitRects[] = {row(map(str, aspis_lit_rects))};
+{debris}
+
+}} }} // namespace desert::enemies
+''')
+
+
 def main():
     tex3ds = stage.find_tex3ds(stage.find_devkitpro())
     for folder in (stage.BUILD_DIR, stage.ROMFS_DIR, GENERATED):
@@ -981,6 +1251,8 @@ def main():
     pack_art(tex3ds, exts, nodes)
     export_gimmicks(tex3ds, exts, nodes)
     export_dialog()
+    export_enemy_spawns(nodes)
+    export_enemy_atlas(tex3ds, nodes)
 
 
 if __name__ == "__main__":

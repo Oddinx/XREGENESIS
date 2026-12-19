@@ -4,6 +4,7 @@
 
 #include "desert_gimmicks_internal.h"
 #include "desert_stage.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "props.h"
 #include "tex_loader.h"
@@ -56,37 +57,32 @@ void drawAnim(const SpriteAnim& anim, Point pos, float ox, float oy,
 	                          pos.y + frame.centerY2 * 0.5f * scale.y }, ox, oy, scale, tint);
 }
 
-void drawSandStreams(float ox, float oy, u8 brightness)
+void drawSandStream(const SandGrainEmitter& emitter, const VfxStream& stream, u32 seed,
+                    float ox, float oy, u8 brightness)
 {
-	if (sandStream.lastEmission < 0.0f || sandStream.time - sandStream.lastEmission >= sandGrainLifetime)
+	if (stream.lastEmission < 0.0f || stream.time - stream.lastEmission >= emitter.lifetime)
 		return;
-	const C2D_Image sprite = image(sandGrainArt);
+	const C2D_Image sprite = image(emitter.rect);
 	const float halfWidth = sprite.subtex->width * 0.5f, halfHeight = sprite.subtex->height * 0.5f;
-	const float width = sandGrainExtents.x + halfWidth, height = sandGrainExtents.y + halfHeight;
-	constexpr float fall = 0.5f * sandGrainGravity * sandGrainLifetime * sandGrainLifetime;
-	constexpr int lastColor = sizeof(sandGrainRamp) / sizeof(*sandGrainRamp) - 1;
-	for (unsigned i = 0; i < sizeof(sandGrainOrigins) / sizeof(*sandGrainOrigins); ++i)
+	const float width = emitter.extents.x + halfWidth, height = emitter.extents.y + halfHeight;
+	const float fall = 0.5f * emitter.gravity * emitter.lifetime * emitter.lifetime;
+	const Point origin = emitter.origin;
+	if (origin.x + ox + width <= VIEW_X || origin.x + ox - width >= VIEW_RIGHT ||
+	    origin.y + oy + fall + height <= VIEW_Y || origin.y + oy - height >= VIEW_BOTTOM)
+		return;
+	const float rampSpeed = (emitter.rampCount - 1) / emitter.lifetime;
+	for (int i = 0; i < emitter.count; ++i)
 	{
-		const Point origin = sandGrainOrigins[i];
-		if (origin.x + ox + width <= VIEW_X || origin.x + ox - width >= VIEW_RIGHT ||
-		    origin.y + oy + fall + height <= VIEW_Y || origin.y + oy - height >= VIEW_BOTTOM)
+		VfxStreamParticle particle;
+		if (!vfxSampleStream(stream, emitter.lifetime, emitter.count, i, seed, particle))
 			continue;
-		for (int j = 0; j < sandGrainCount; ++j)
-		{
-			VfxStreamParticle particle;
-			if (!vfxSampleStream(sandStream, sandGrainLifetime, sandGrainCount, j, (i + 1) * 0xA511E9B3u, particle))
-				continue;
-			const float x = origin.x + particle.offsetX * sandGrainExtents.x;
-			const float y = origin.y + particle.offsetY * sandGrainExtents.y +
-			                0.5f * sandGrainGravity * particle.age * particle.age;
-			if (y + oy + halfHeight <= VIEW_Y || y + oy - halfHeight >= VIEW_BOTTOM)
-				continue;
-			const u8* rgba = sandGrainRamp[(int)(particle.age * (lastColor / sandGrainLifetime) + 0.5f)];
-			C2D_ImageTint tint;
-			C2D_PlainImageTint(&tint, C2D_Color32(rgba[0] * brightness / 255, rgba[1] * brightness / 255,
-			                                   rgba[2] * brightness / 255, rgba[3]), 1.0f);
-			drawImage(sprite, x - halfWidth, y - halfHeight, ox, oy, { 1, 1 }, &tint);
-		}
+		const float x = origin.x + particle.offsetX * emitter.extents.x;
+		const float y = origin.y + particle.offsetY * emitter.extents.y + 0.5f * emitter.gravity * particle.age * particle.age;
+		const u8* rgba = emitter.ramp[(int)(particle.age * rampSpeed + 0.5f)];
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32(rgba[0] * brightness / 255, rgba[1] * brightness / 255,
+		                                   rgba[2] * brightness / 255, rgba[3]), 1.0f);
+		drawImage(sprite, x - halfWidth, y - halfHeight, ox, oy, { 1, 1 }, &tint);
 	}
 }
 
@@ -197,12 +193,31 @@ void updateArt()
 	s_wasSandCompleted = sand.completed;
 }
 
+void drawArenaSand(float ox, float oy, u8 brightness)
+{
+	if (!loaded())
+		return;
+	const SandGrainEmitter& emitter = arenaSand[0];
+	const float x = emitter.origin.x + ox;
+	const float extent = emitter.extents.x + image(emitter.rect).subtex->width * 0.5f;
+	if (x + extent <= VIEW_X || x - extent >= VIEW_RIGHT)
+		return;
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+	C2D_SetTintMode(C2D_TintMult);
+	drawSandStream(emitter, arenaSandStream, 0xDA5948B1u, ox, oy, brightness);
+	C2D_Flush();
+	C2D_SetTintMode(C2D_TintSolid);
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+}
+
 void drawBack(float ox, float oy, u8 brightness)
 {
 	if (!loaded())
 		return;
 	C2D_SetTintMode(C2D_TintMult);
-	drawSandStreams(ox, oy, brightness);
+	for (unsigned i = 0; i < sizeof(shaftSand) / sizeof(*shaftSand); ++i)
+		drawSandStream(shaftSand[i], sandStream, (i + 1) * 0xA511E9B3u, ox, oy, brightness);
 	drawSand(true, ox, oy, brightness);
 	if (brightness == 255)
 		C2D_SetTintMode(C2D_TintSolid);
@@ -212,8 +227,10 @@ void drawBack(float ox, float oy, u8 brightness)
 	for (unsigned i = 0; i < sizeof(crushers) / sizeof(*crushers); ++i)
 	{
 		const Crusher& crusher = crushers[i];
-		drawPicture(crusher.phase == CrusherPhase::Idle ? movingWallIdleArt : movingWallActiveArt,
-		            movingWallSpawns[i], crusher.offset, ox, oy, tint);
+		const bool active = crusher.phase != CrusherPhase::Idle;
+		const Picture& art = gameState.lightsEnabled ? (active ? movingWallActiveLitArt : movingWallIdleLitArt)
+		                                             : (active ? movingWallActiveArt : movingWallIdleArt);
+		drawPicture(art, movingWallSpawns[i], crusher.offset, ox, oy);
 	}
 	for (unsigned i = 0; i < sizeof(blocks) / sizeof(*blocks); ++i)
 	{
@@ -225,6 +242,19 @@ void drawBack(float ox, float oy, u8 brightness)
 	}
 	if (brightness != 255)
 		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void drawCrusherLights(float ox, float oy)
+{
+	for (unsigned i = 0; i < sizeof(crushers) / sizeof(*crushers); ++i)
+	{
+		const Point spawn = movingWallSpawns[i];
+		const Crusher& crusher = crushers[i];
+		desert::drawBackWallGlow(spawn.x + movingWallLightCenter.x + ox,
+		                         spawn.y + movingWallLightCenter.y + crusher.offset + oy,
+		                         movingWallLightRadius.x, movingWallLightRadius.y,
+		                         movingWallLightColors[crusher.phase != CrusherPhase::Idle]);
+	}
 }
 
 void drawTerrain(float ox, float oy, u8 brightness)

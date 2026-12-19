@@ -81,8 +81,11 @@ void drawWarning(int ticks, float x, float y, float width, float height, Warning
 void drawBar(int shownHp, float viewX, float viewY, float viewWidth,
              C2D_Image bar, C2D_Image pip, C2D_Image pip2)
 {
-	const float x = viewX + viewWidth - bar.subtex->width - 3.0f;
-	const float y = viewY + 41.0f;
+	drawBarAt(shownHp, viewX + viewWidth - bar.subtex->width - 3.0f, viewY + 41.0f, bar, pip, pip2);
+}
+
+void drawBarAt(int shownHp, float x, float y, C2D_Image bar, C2D_Image pip, C2D_Image pip2)
+{
 	C2D_DrawImageAt(bar, x, y, 0.2f);
 	C2D_DrawRectSolid(x + 10.0f, y + 2.0f, 0.2f, 8.0f, 66.0f, C2D_Color32(24, 24, 24, 255));
 	for (int i = 0; i < shownHp && i < PIPS_PER_LAYER; ++i)

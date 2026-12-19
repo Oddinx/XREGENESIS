@@ -22,7 +22,6 @@ constexpr int STANDOFF_TICKS = 90;
 constexpr int OUTRO_TICKS = 300;
 constexpr int DOOR_OPEN_TICKS = 90;
 constexpr int INVULN_TICKS = 60;   // damageTimer default wait_time of 1.0 s.
-constexpr int FLASH_TICKS = 12;    // modTimer 0.2 s.
 constexpr int IDLE_TICKS = 30;     // idleTimer 0.5 s.
 constexpr int SHOT_GAP_TICKS = 18; // shot2Timer / shot3Timer 0.3 s.
 constexpr int SHOT_LIFE = 180;
@@ -64,7 +63,7 @@ struct Vile
 {
 	Phase phase;
 	Action action;
-	int phaseTicks, hp, invuln, flash;
+	int phaseTicks, hp, invuln;
 	int dir, idleTimer, shot2, shot3;
 	bool onGround, jumping, justShot, canDashSmoke, firstActionUsed, visible, loserIsX;
 	int dashSmokeTimer;

@@ -2,6 +2,7 @@
 #include <math.h>
 
 #include "boss_death.h"
+#include "boss_hit_fx.h"
 #include "boss_fire.h"
 #include "boss_fire_internal.h"
 #include "tex_loader.h"
@@ -132,18 +133,10 @@ void fireBossDraw(float ox, float oy)
 	{
 		C2D_ImageTint tint;
 		const C2D_ImageTint* use = nullptr;
-		if (s_b.phase == Phase::Dying && bossDeathSpriteTint(tint))
-			use = &tint;
-		else if (s_b.flash > 0)
-		{
-			C2D_PlainImageTint(&tint, C2D_Color32(205, 235, 255, 255), 0.62f);
-			use = &tint;
-		}
-		else if (s_b.invuln > 0 && (s_b.invuln / 3) % 2 == 0)
-		{
-			C2D_AlphaImageTint(&tint, 0.55f);
-			use = &tint;
-		}
+		if (s_b.phase == Phase::Dying)
+			use = bossDeathSpriteTint(tint) ? &tint : nullptr;
+		else if (s_b.phase == Phase::Fight && s_b.hp > 0)
+			use = bossHitTint(tint, s_b.invuln, INVULN_TICKS, C2D_Color32(205, 235, 255, 255), false, 0.62f);
 		drawFrame(s_b.anim, s_b.pb.frame, s_b.x + ox, s_b.y - 26.0f + oy, s_b.flip, use);
 		if (s_b.phase == Phase::Dialogue && s_b.talking)
 		{

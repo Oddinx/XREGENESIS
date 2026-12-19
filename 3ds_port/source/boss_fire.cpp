@@ -323,6 +323,5 @@ void fireBossApplyBuster(int index, int damage, WeaponId weapon)
 	if (s_b.hp < 0)
 		s_b.hp = 0;
 	s_b.invuln = INVULN_TICKS;
-	s_b.flash = FLASH_TICKS;
 	cameraShake(2.0f);
 }

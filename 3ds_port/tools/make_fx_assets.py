@@ -33,6 +33,7 @@ The frames are taken from these scenes of the original game:
 from __future__ import annotations
 
 import os
+import math
 import re
 import shutil
 import subprocess
@@ -195,6 +196,19 @@ SNOW_SOURCES = (
     {
         "scene": "scenes/FX/Shots/charged_snow_shot.tscn",
         "animations": (("default", "snowCharged"),),
+    },
+)
+
+DESERT_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_desert_shot.tscn",
+        "sprite_frames": "SpriteFrames_1trep",
+        "animations": (("initialShot", "desertStart"), ("shotHit", "desertHit")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_desert_shot.tscn",
+        "sprite_frames": "SpriteFrames_1trep",
+        "animations": (("default", "desertCharged"), ("shotHit", "desertChargedHit")),
     },
 )
 
@@ -517,6 +531,9 @@ def build_atlas(frames: list[dict], placed: dict[int, tuple[int, int]], size: in
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     cache: dict[Path, Image.Image] = {}
     for index, frame in enumerate(frames):
+        if "image" in frame:
+            canvas.paste(frame["image"], placed[index])
+            continue
         sheet = cache.get(frame["texture"])
         if sheet is None:
             sheet = Image.open(frame["texture"]).convert("RGBA")
@@ -565,6 +582,104 @@ def build_spotlight() -> Image.Image:
     with Image.open(path) as gradient:
         mask = gradient.convert("L").resize((96, 96), Image.Resampling.LANCZOS)
         return padded_light_mask(mask)
+
+
+def append_desert_cone(frames, first_frame):
+    """Export the normal Sand Spreader flash and emitters from its scene."""
+    import audit_godot_stage as godot
+    from make_desert_stage_assets import particle_ramp, particle_resource, particle_values, sub_id
+    from make_gameplay_assets import sections
+    from make_swamp_stage_assets import cpp_float, row, rows
+
+    scene = RESOURCES / DESERT_SOURCES[0]["scene"]
+    exts, _, nodes = godot.parse(scene)
+    blocks = dict(sections(scene.read_text(encoding="utf-8")))
+    flash = nodes["DesertBossShotFlash"]
+    parsed = parse_scene(scene, sub_id(flash.props["sprite_frames"]))
+    clip, = parsed["animations"]
+    sx, sy = godot.vec(flash, "scale")
+    ox, oy = godot.vec(flash, "offset")
+    fx, fy = godot.vec(flash, "position")
+    opacity = particle_values(flash.props["modulate"])[3]
+    assert not clip["loop"] and sx == sy
+    image = Image.open(resolve_texture(clip["texture"])).convert("RGBA")
+    pivots = []
+    for frame in clip["frames"]:
+        x, y, w, h = (frame[k] for k in ("x", "y", "w", "h"))
+        w2, h2 = round(w * sx), round(h * sy)
+        alpha = image.crop((x, y, x + w, y + h)).getchannel("A").resize((w2, h2), Image.Resampling.BOX)
+        mask = alpha.point(lambda a: round(a * opacity))
+        left, top, right, bottom = mask.getbbox()
+        mask = mask.crop((left, top, right, bottom))
+        # RGBA5551 stores the smooth opacity in RGB for the mask blend pass.
+        decal = Image.merge("RGBA", (mask, mask, mask, Image.new("L", mask.size, 255)))
+        index = first_frame + len(frames)
+        pivots.append(row([str(index), cpp_float(ox * sx + (left + right - w2) * 0.5),
+                          cpp_float(oy * sy + (top + bottom - h2) * 0.5)]))
+        frames.append({"image": decal, "w": decal.width, "h": decal.height, "duration": 1})
+
+    emitters = []
+    ramps = []
+    spread = None
+    for name, budget, texture_path in (("GPUParticles", 112, "Shots/desertParticles.png"),
+                                       ("Particles2", 36, "ChargedShots/chargedDesertParticle.png")):
+        right, left = (nodes[f"AnimatedSprite2D/{name}{side}"].props for side in ("Right", "Left"))
+        process = [particle_resource(blocks, "ParticleProcessMaterial", props["process_material"])
+                   for props in (right, left)]
+        material = process[0]
+        assert budget <= int(right["amount"]) and right["lifetime"] == left["lifetime"]
+        assert all(process[1][k] == v for k, v in material.items() if k not in ("direction", "color_ramp"))
+        assert particle_values(material["gravity"]) == (0, 0, 0)
+        texture = Image.open(RESOURCES / "assets/sprites/Player" / texture_path).convert("RGBA")
+        if name == "GPUParticles":
+            # The pale SelfLight whitens the fine grains near the muzzle.
+            alpha = texture.getchannel("A")
+            texture = Image.new("RGBA", texture.size, (255, 255, 255, 0))
+            texture.putalpha(alpha)
+        index = first_frame + len(frames)
+        frames.append({"image": texture, "w": texture.width, "h": texture.height, "duration": 1})
+        angle = math.radians(float(material.get("spread", 45)))
+        assert spread is None or angle == spread
+        spread = angle
+        values = [float(right["lifetime"]), float(right.get("preprocess", 0)), float(right.get("speed_scale", 1)),
+                  float(material["initial_velocity_min"]), float(material["initial_velocity_max"]),
+                  float(material["scale_min"]), float(material.get("scale_max", 1))]
+        emitters.append(row([str(index), str(budget), *map(cpp_float, values)]))
+        ramps.append(rows("{\n" + rows(particle_ramp(blocks, m["color_ramp"], (1, 1, 1, 1))) + "\n}" for m in process))
+
+    script = (RESOURCES / godot.res_path(nodes["."].props["script"], exts)).read_text(encoding="utf-8")
+    left_angle = float(re.search(r"desert_boss_shot_flash\.rotation_degrees = (-?[\d.]+)", script)[1])
+    light = nodes["SelfLight"]
+    radius = 32 * float(light.props["texture_scale"])
+    headings = [spread * (2 * (i + 0.5) / 32 - 1) for i in range(32)]
+    return f"""// Generated by make_fx_assets.py from standard_desert_shot.tscn.
+#pragma once
+
+constexpr float DESERT_FLASH_FPS = {cpp_float(clip['speed'])};
+constexpr float DESERT_FLASH_X = {cpp_float(fx)}, DESERT_FLASH_Y = {cpp_float(fy)};
+constexpr float DESERT_FLASH_RIGHT = {cpp_float(float(flash.props['rotation']))};
+constexpr float DESERT_FLASH_LEFT = {cpp_float(math.radians(left_angle % 360))};
+constexpr float DESERT_SPRAY_TIME = {cpp_float(float(nodes['particleTimer'].props['wait_time']))};
+constexpr float DESERT_SHOT_LIGHT_RADIUS = {cpp_float(radius)};
+struct DesertConeFlashFrame {{ int image; float cx, cy; }};
+constexpr DesertConeFlashFrame desertConeFlashFrames[] = {{
+{rows(pivots)}
+}};
+struct DesertConeEmitter {{
+    int image, count;
+    float lifetime, preprocess, speedScale, minSpeed, maxSpeed, minScale, maxScale;
+}};
+constexpr DesertConeEmitter desertConeEmitters[] = {{
+{rows(emitters)}
+}};
+struct DesertConeHeading {{ float x, y; }};
+constexpr DesertConeHeading desertConeHeadings[] = {{
+{rows(row(map(cpp_float, (math.cos(a), math.sin(a)))) for a in headings)}
+}};
+constexpr unsigned char desertConeRamps[][2][64][4] = {{
+{rows('{' + ramp + '}' for ramp in ramps)}
+}};
+"""
 
 
 # --------------------------------------------------------------------------
@@ -741,7 +856,52 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(snow_frames)
     animations.extend(snow_anims)
+
+    desert_frames, desert_anims = build_animation_list(DESERT_SOURCES)
+    with Image.open(RESOURCES / "assets/sprites/Enemies/desert_boss/desertBlastSprite.png") as blast_src:
+        blast_rgba = blast_src.convert("RGBA")
+        blast_start = len(desert_frames)
+        for i in range(5):
+            tile = blast_rgba.crop((i * 182, 0, (i + 1) * 182, 140))
+            scaled = tile.resize((91, 70), Image.Resampling.BILINEAR)
+            rotated = scaled.rotate(150.0, resample=Image.Resampling.BILINEAR, expand=True)
+            bbox = rotated.getbbox()
+            if bbox:
+                rotated = rotated.crop(bbox)
+            desert_frames.append({
+                "image": rotated,
+                "w": rotated.width,
+                "h": rotated.height,
+                "duration": max(1, int(round(1000.0 / 41.0))),
+            })
+        desert_anims.append({
+            "name": "desertBlast",
+            "start": blast_start,
+            "count": 5,
+            "loop": False,
+            "speed": 41.0,
+        })
+    unlit_start = len(desert_frames)
+    desert_cone = append_desert_cone(desert_frames, len(frames))
+    desert_size = 256
+    desert_rects = pack_frames(desert_frames, desert_size)
+    assert desert_rects is not None, "Desert FX must fit in the 256x256 atlas"
+    desert_png = BUILD_DIR / "desert_weapon_fx.png"
+    desert_atlas = bake_ambient(build_atlas(desert_frames[:unlit_start], desert_rects, desert_size))
+    for i in range(unlit_start, len(desert_frames)):
+        desert_atlas.paste(desert_frames[i]["image"], desert_rects[i])
+    desert_atlas.save(desert_png)
+    pack_texture(desert_png, tex3ds, ROMFS_DIR / "desert_weapon_fx.t3x", "rgba5551")
+    light_frames["FX_DESERT_FIRST_FRAME"] = len(frames)
+    light_frames["FX_DESERT_ATLAS_SIZE"] = desert_size
+    for index, frame in enumerate(desert_frames):
+        frame["x"], frame["y"] = desert_rects[index]
+    for anim in desert_anims:
+        anim["start"] += len(frames)
+    frames.extend(desert_frames)
+    animations.extend(desert_anims)
     write_header(frames, animations, size, light_frames)
+    (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
 
     print(f"atlas:     {ATLAS_T3X} ({ATLAS_T3X.stat().st_size} bytes, {size}x{size})")
     print(

@@ -1,5 +1,6 @@
 /* Stage flow: warps, checkpoints, the intro wake-up and the stage reset. */
 #include <array>
+#include <limits>
 
 #include "audio.h"
 #include "boss_beeblader.h"
@@ -9,6 +10,7 @@
 #include "boss_fire.h"
 #include "boss_swamp.h"
 #include "boss_snow.h"
+#include "boss_desert.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
@@ -29,11 +31,13 @@
 #include "swamp_stage.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_enemies.h"
 #include "desert_gimmicks.h"
 #include "snow_progression.h"
 #include "snow_stage.h"
 #include "upgrade_pod.h"
 #include "vfx.h"
+#include "water.h"
 #include "weapon_obtain.h"
 #include "weapons.h"
 
@@ -350,19 +354,38 @@ int startDesertStage()
 
 void resetDesertStage(Player& player, int checkpoint, int warp)
 {
+	desert::enemies::reset(checkpoint);
 	desert::reset(player, checkpoint);
+	upgradePodReset();
 	if (warp >= 0)
 		playerResetAt(&player, DESERT_WARP_TARGETS[warp].x, DESERT_WARP_TARGETS[warp].y);
-	desert::resetWater(player);
+	desert::resetWaterEffects(player);
 	desert::gimmicks::reset(player, checkpoint);
+	desert::boss::reset();
+}
+
+void updateDesertBoss(Player& player, int checkpoint, const StageFrame& frame)
+{
+	desert::boss::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
+}
+
+void damageFromDesert(Player* player)
+{
+	if (desert::boss::locksControls())
+		return;
+	desert::gimmicks::damagePlayer(player);
+	desert::enemies::damagePlayer(player);
+	desert::boss::damagePlayer(*player);
 }
 
 void updateDesertPrePlayer(Player& player, int, u32, const StageFrame& frame)
 {
 	desert::updatePrePlayer(player, frame.worldFrozen);
 	desert::gimmicks::update(player, frame.worldFrozen);
+	desert::boss::updateDialogue();
 	if (frame.freezePlayer)
 	{
+		vfxUpdateExplosions();
 		advanceStageVisuals();
 		desert::updateAmbient(player, STEP_TIME);
 	}
@@ -520,12 +543,35 @@ bool startSnowReward()
 	return true;
 }
 
+bool startDesertReward()
+{
+	if (!weaponobtain::load(WEAPON_DESERT))
+		return false;
+	weaponobtain::start();
+	return true;
+}
+
 const char* introOutroAnim()
 {
 	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
 	                                          "teleportOut", "teleportOut" };
 	return animations[vileOutroPose()];
 }
+
+struct StageWater
+{
+	const water::Zone* zones;
+	unsigned count;
+	void (*updateEffects)(const Player&, const water::Contact& previous, const water::Contact& current);
+};
+
+constexpr water::Zone DESERT_WATER_ZONES[] = {
+	// The solid floor bounds the pool. player.gd uses a fall divisor of 2.
+	{ DESERT_WATER_EDGE, std::numeric_limits<float>::infinity(), 0.5f },
+};
+constexpr StageWater DESERT_WATER = {
+	DESERT_WATER_ZONES, sizeof(DESERT_WATER_ZONES) / sizeof(*DESERT_WATER_ZONES), desert::updateWaterEffects,
+};
 
 struct StageHooks
 {
@@ -560,6 +606,7 @@ struct StageHooks
 	bool (*freezePlayer)();
 	void (*updatePostPlayer)(Player&);
 	bool (*freezeWorld)();
+	const StageWater* water;
 };
 
 const StageHooks STAGES[] = {
@@ -570,7 +617,7 @@ const StageHooks STAGES[] = {
 		vileOverrideInput, introLocksControls, propsDoorActive, updateIntroPrePlayer, constrainIntroPlayer,
 		updateIntroBosses, nullptr, [](const Player* p, float dt, int) { enemiesUpdate(p, dt); },
 		enemiesDamagePlayer, damageFromIntroBosses, propsUpdateAmbient,
-		confirmIntroClear, nullptr, introOutroAnim, nullptr, nullptr, nullptr,
+		confirmIntroClear, nullptr, introOutroAnim, nullptr, nullptr, nullptr, nullptr,
 	},
 	{ // STAGE_FIRE
 		MENU_EVENT_LAUNCH_FIRE, FIRE_WARP_TARGETS, FIRE_WARP_COUNT,
@@ -578,7 +625,7 @@ const StageHooks STAGES[] = {
 		startFireStage, resetFireStage, afterFireReset, reachedFireCheckpoint,
 		fireBossOverrideInput, fireBossLocksControls, feDoorActive, updateFirePrePlayer, feConstrainDoors,
 		updateFireBoss, unlockFireWeapon, nullptr, damageFromFireEntities, nullptr, nullptr,
-		nullptr, startFireReward, nullptr, nullptr, nullptr, nullptr,
+		nullptr, startFireReward, nullptr, nullptr, nullptr, nullptr, nullptr,
 	},
 	{ // STAGE_SWAMP
 		MENU_EVENT_LAUNCH_SWAMP, SWAMP_WARP_TARGETS, SWAMP_WARP_COUNT,
@@ -586,7 +633,7 @@ const StageHooks STAGES[] = {
 		startSwampStage, resetSwampStage, afterSwampReset, swamp::reachedCheckpoint,
 		swamp::boss::overrideInput, swamp::boss::locksControls, swamp::doorActive, updateSwampPrePlayer,
 		swamp::constrainPlayer, updateSwampBoss, nullptr, swamp::enemies::update, damageFromSwamp, nullptr, swamp::updateAmbient,
-		nullptr, startSwampReward, nullptr, freezeSwampPlayer, updateSwampPostPlayer, swamp::boss::freezesWorld,
+		nullptr, startSwampReward, nullptr, freezeSwampPlayer, updateSwampPostPlayer, swamp::boss::freezesWorld, nullptr,
 	},
 	{ // STAGE_SNOW
 		MENU_EVENT_LAUNCH_SNOW, SNOW_WARP_TARGETS, SNOW_WARP_COUNT,
@@ -594,15 +641,15 @@ const StageHooks STAGES[] = {
 		startSnowStage, resetSnowStage, afterSnowReset, snow::reachedCheckpoint,
 		snowOverrideInput, snow::boss::locksControls, snow::doorActive, updateSnowPrePlayer, constrainSnowPlayer,
 		updateSnowBoss, nullptr, updateSnowEnemies, damageFromSnow, nullptr, snow::updateAmbient,
-		nullptr, startSnowReward, nullptr, snow::freezePlayer, snow::updatePostPlayer, snow::boss::freezesWorld,
+		nullptr, startSnowReward, nullptr, snow::freezePlayer, snow::updatePostPlayer, snow::boss::freezesWorld, nullptr,
 	},
 	{ // STAGE_DESERT
 		MENU_EVENT_LAUNCH_DESERT, DESERT_WARP_TARGETS, DESERT_WARP_COUNT,
 		desertKillRects, (int)(sizeof(desertKillRects) / sizeof(desertKillRects[0])), nullptr,
 		startDesertStage, resetDesertStage, [](int checkpoint, int) { desert::afterReset(checkpoint); },
-		desert::reachedCheckpoint, nullptr, nullptr, desert::doorActive, updateDesertPrePlayer,
-		desert::constrainPlayer, nullptr, nullptr, nullptr, desert::gimmicks::damagePlayer, nullptr, desert::updateAmbient,
-		nullptr, nullptr, nullptr, desert::freezePlayer, desert::updateWater, nullptr,
+		desert::reachedCheckpoint, desert::boss::overrideInput, desert::boss::locksControls, desert::doorActive, updateDesertPrePlayer,
+		desert::constrainPlayer, updateDesertBoss, nullptr, desert::enemies::update, damageFromDesert, nullptr, desert::updateAmbient,
+		nullptr, startDesertReward, nullptr, desert::freezePlayer, desert::updatePostPlayer, desert::boss::freezesWorld, &DESERT_WATER,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -682,6 +729,8 @@ void resetStage(Player& player, int activeCheckpoint, int warp)
 	const StageHooks& stage = currentStage();
 	stageResetTileAnimations();
 	stage.reset(player, activeCheckpoint, warp);
+	if (stage.water)
+		water::reset(stage.water->zones, stage.water->count, player);
 	resetSharedSystems(player);
 	stage.afterReset(activeCheckpoint, warp);
 }
@@ -712,6 +761,8 @@ StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFram
 	const bool podCutscene = upgradePodUpdate(player, podCanTrigger, playerFrame);
 	if (podCutscene)
 		cameraUpdate(player.x, player.y, STEP_TIME);
+	if (stage.water)
+		water::beginFrame(player, worldFrozen || podCutscene);
 	return { controlsLocked || podCutscene, worldFrozen || podCutscene, podCutscene, freezePlayer };
 }
 
@@ -784,6 +835,13 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 		if (stage.damagePlayerRegardlessOfControlLock)
 			stage.damagePlayerRegardlessOfControlLock(player);
 		pickupsUpdate(&player, STEP_TIME);
+		if (stage.water)
+		{
+			const water::Contact previous = water::contact();
+			water::update(player);
+			if (stage.water->updateEffects)
+				stage.water->updateEffects(player, previous, water::contact());
+		}
 		if (stage.updatePostPlayer)
 			stage.updatePostPlayer(player);
 	}
@@ -802,7 +860,8 @@ StageFinish finishStage(u32 down)
 	const StageHooks& stage = currentStage();
 	if (bossDeathStageClear())
 	{
-		const bool rewardAllowed = stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain();
+		const bool rewardAllowed = (stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain()) &&
+		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain());
 		stageManagerUnload();
 		return rewardAllowed && stage.startReward && stage.startReward()
 		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;

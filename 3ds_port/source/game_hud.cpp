@@ -79,25 +79,26 @@ void buildSlices()
 	s_sliced = true;
 }
 
-void drawTallBar(const Player* player)
+void drawTallBar(const Player* player, float offsetY)
 {
 	if (!s_sliced)
 		buildSlices();
 	const float extra = (float)((player->maxHp - HUD_MAX_HP) * 2);
-	const float top = BAR_Y - extra;
+	const float top = BAR_Y - extra + offsetY;
 	C2D_DrawImageAt(s_slice[SLICE_TOP], BAR_X, top, HUD_DEPTH, NULL);
 	C2D_DrawImageAt(s_slice[SLICE_FILL], BAR_X, top + HUD_FILL_ROW, HUD_DEPTH, NULL, 1.0f, extra);
-	C2D_DrawImageAt(s_slice[SLICE_BOTTOM], BAR_X, BAR_Y + HUD_FILL_ROW, HUD_DEPTH, NULL);
+	C2D_DrawImageAt(s_slice[SLICE_BOTTOM], BAR_X, BAR_Y + HUD_FILL_ROW + offsetY, HUD_DEPTH, NULL);
 	const C2D_Image pip = gameplayImages[gameplayHudPips[s_pipFrame]];
 	for (int n = 0; n < player->hp; ++n)
-		C2D_DrawImageAt(pip, PIP_X, PIP_BOTTOM_Y - 2.0f * n, HUD_DEPTH, NULL);
+		C2D_DrawImageAt(pip, PIP_X, PIP_BOTTOM_Y + offsetY - 2.0f * n, HUD_DEPTH, NULL);
 }
 
-void drawLives()
+void drawLives(float offsetY)
 {
 	int lives = gameState.lives;
 	lives = lives < 0 ? 0 : lives > 9 ? 9 : lives; // the HUD has a single digit, like Godot
-	C2D_DrawImageAt(gameplayImages[gameplayLifeDigits[lives]], LIFE_DIGIT_X, LIFE_DIGIT_Y, HUD_DEPTH + 0.01f, NULL);
+	C2D_DrawImageAt(gameplayImages[gameplayLifeDigits[lives]], LIFE_DIGIT_X, LIFE_DIGIT_Y + offsetY,
+	                HUD_DEPTH + 0.01f, NULL);
 }
 
 } // namespace
@@ -112,15 +113,15 @@ void updateHealthHud(void)
 	}
 }
 
-void drawHealthHud(const Player* player)
+void drawHealthHud(const Player* player, float offsetY)
 {
 	C2D_SetTintMode(C2D_TintSolid);
 	if (player->maxHp <= HUD_MAX_HP)
-		C2D_DrawImageAt(gameplayImages[gameplayHealthFrames[s_pipFrame][player->hp]], BAR_X, BAR_Y,
+		C2D_DrawImageAt(gameplayImages[gameplayHealthFrames[s_pipFrame][player->hp]], BAR_X, BAR_Y + offsetY,
 		                HUD_DEPTH, NULL);
 	else
-		drawTallBar(player);
-	drawLives();
+		drawTallBar(player, offsetY);
+	drawLives(offsetY);
 }
 
 void updateWeaponHud(void)
@@ -156,14 +157,14 @@ void updateWeaponHud(void)
 	}
 }
 
-void drawWeaponHud(void)
+void drawWeaponHud(float offsetY)
 {
 	const WeaponId weapon = gameState.currentWeapon;
 	if (!gameStateWeaponUsesAmmo(weapon))
 		return;
 
 	C2D_SetTintMode(C2D_TintSolid);
-	C2D_DrawImageAt(gameplayImages[gameplayWeaponBarFrame], WEAPON_BAR_X, WEAPON_BAR_Y,
+	C2D_DrawImageAt(gameplayImages[gameplayWeaponBarFrame], WEAPON_BAR_X, WEAPON_BAR_Y + offsetY,
 	                HUD_DEPTH, NULL);
 	const int* frames = gameplayWeaponAmmoFrames[weapon];
 	const C2D_Image steady = gameplayImages[frames[WEAPON_PIP_STEADY_FRAME]];
@@ -171,10 +172,10 @@ void drawWeaponHud(void)
 	{
 		const C2D_Image& pip = n == s_weaponFlashPip ?
 		                       gameplayImages[frames[s_weaponFlashTicks / 2]] : steady;
-		C2D_DrawImageAt(pip, WEAPON_PIP_X, WEAPON_PIP_BOTTOM_Y - 2.0f * (float)n,
+		C2D_DrawImageAt(pip, WEAPON_PIP_X, WEAPON_PIP_BOTTOM_Y + offsetY - 2.0f * (float)n,
 		                HUD_DEPTH + 0.01f, NULL);
 	}
-	C2D_DrawImageAt(gameplayImages[gameplayWeaponIconFrames[weapon]], WEAPON_ICON_X, WEAPON_ICON_Y,
+	C2D_DrawImageAt(gameplayImages[gameplayWeaponIconFrames[weapon]], WEAPON_ICON_X, WEAPON_ICON_Y + offsetY,
 	                HUD_DEPTH + 0.01f, NULL);
 }
 

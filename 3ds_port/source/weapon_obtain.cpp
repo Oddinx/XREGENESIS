@@ -12,6 +12,7 @@
 #include "tex_loader.h"
 #include "weapon_obtain.h"
 #include "weapon_obtain_data.h"
+#include "weapon_obtain_desert_data.h"
 #include "weapon_obtain_snow_data.h"
 #include "weapon_obtain_swamp_data.h"
 #include "weapons.h"
@@ -111,6 +112,11 @@ constexpr DemoBat SNOW_BAT_SPAWNS[] = {
 	{ 372.0f, 115.0f, 0, 0, true, {} },
 	{ 232.0f, 125.0f, 0, 0, true, {} },
 };
+constexpr DemoBat DESERT_BAT_SPAWNS[] = {
+	{ 235.0f, 112.0f, 0, 0, true, {} },
+	{ 0.0f, 0.0f, 0, 0, false, {} },
+	{ 0.0f, 0.0f, 0, 0, false, {} },
+};
 DemoBat s_bats[3];
 
 C3D_Tex s_texture;
@@ -126,7 +132,7 @@ const WeaponObtainXFrame* s_xData;
 const WeaponObtainXAnim* s_animData;
 int s_atlasWidth, s_atlasHeight;
 WeaponId s_weapon = WEAPON_FIRE;
-bool hasDemo() { return s_weapon == WEAPON_SWAMP || s_weapon == WEAPON_SNOW; }
+bool hasDemo() { return s_weapon == WEAPON_SWAMP || s_weapon == WEAPON_SNOW || s_weapon == WEAPON_DESERT; }
 C2D_TextBuf s_textBuf;
 C2D_Text s_obtainedText, s_weaponText;
 bool s_loaded;
@@ -322,33 +328,35 @@ bool load(WeaponId weapon)
 		return true;
 
 	s_weapon = weapon;
+	const bool desert = weapon == WEAPON_DESERT;
 	const bool snow = weapon == WEAPON_SNOW;
 	const bool swamp = weapon == WEAPON_SWAMP;
-	const char* atlasPath = snow ? "romfs:/weapon_obtain_snow.t3x" :
+	const char* atlasPath = desert ? "romfs:/weapon_obtain_desert.t3x" :
+	                        snow ? "romfs:/weapon_obtain_snow.t3x" :
 	                        swamp ? "romfs:/weapon_obtain_swamp.t3x" :
 	                                "romfs:/weapon_obtain.t3x";
-	s_atlas = texLoadAtlas(atlasPath, s_texture, TextureMemory::Vram);
+	s_atlas = texLoadAtlas(atlasPath, s_texture, desert ? TextureMemory::Ram : TextureMemory::Vram);
 	if (!s_atlas)
 		return false;
 
-	s_atlasWidth = snow ? snowobtain::WO_ATLAS_WIDTH : swamp ? swampobtain::WO_ATLAS_WIDTH : WO_ATLAS_WIDTH;
-	s_atlasHeight = snow ? snowobtain::WO_ATLAS_HEIGHT : swamp ? swampobtain::WO_ATLAS_HEIGHT : WO_ATLAS_HEIGHT;
-	s_xData = snow ? snowobtain::woXFrames : swamp ? swampobtain::woXFrames : woXFrames;
-	s_animData = snow ? snowobtain::woXAnims : swamp ? swampobtain::woXAnims : woXAnims;
-	s_star = makeImage(s_starSub, snow ? snowobtain::woStarRect : swamp ? swampobtain::woStarRect : woStarRect);
-	s_strip = makeImage(s_stripSub, snow ? snowobtain::woStripRect : swamp ? swampobtain::woStripRect : woStripRect);
-	s_shadow = makeImage(s_shadowSub, snow ? snowobtain::woShadowRect : swamp ? swampobtain::woShadowRect : woShadowRect);
+	s_atlasWidth = desert ? desertobtain::WO_ATLAS_WIDTH : snow ? snowobtain::WO_ATLAS_WIDTH : swamp ? swampobtain::WO_ATLAS_WIDTH : WO_ATLAS_WIDTH;
+	s_atlasHeight = desert ? desertobtain::WO_ATLAS_HEIGHT : snow ? snowobtain::WO_ATLAS_HEIGHT : swamp ? swampobtain::WO_ATLAS_HEIGHT : WO_ATLAS_HEIGHT;
+	s_xData = desert ? desertobtain::woXFrames : snow ? snowobtain::woXFrames : swamp ? swampobtain::woXFrames : woXFrames;
+	s_animData = desert ? desertobtain::woXAnims : snow ? snowobtain::woXAnims : swamp ? swampobtain::woXAnims : woXAnims;
+	s_star = makeImage(s_starSub, desert ? desertobtain::woStarRect : snow ? snowobtain::woStarRect : swamp ? swampobtain::woStarRect : woStarRect);
+	s_strip = makeImage(s_stripSub, desert ? desertobtain::woStripRect : snow ? snowobtain::woStripRect : swamp ? swampobtain::woStripRect : woStripRect);
+	s_shadow = makeImage(s_shadowSub, desert ? desertobtain::woShadowRect : snow ? snowobtain::woShadowRect : swamp ? swampobtain::woShadowRect : woShadowRect);
 	for (int i = 0; i < X_FRAME_COUNT; ++i)
 		s_xFrames[i] = makeImage(s_xSubs[i], s_xData[i].x, s_xData[i].y, s_xData[i].w, s_xData[i].h);
-	if (snow || swamp)
+	if (desert || snow || swamp)
 	{
-		s_platform = makeImage(s_platformSub, snow ? snowobtain::woPlatformRect : swampobtain::woPlatformRect);
-		if (snow)
+		s_platform = makeImage(s_platformSub, desert ? desertobtain::woPlatformRect : snow ? snowobtain::woPlatformRect : swampobtain::woPlatformRect);
+		if (desert || snow)
 		{
-			s_obtainedBanner = makeImage(s_obtainedSub, snowobtain::woObtainedRect);
-			s_titleBanner = makeImage(s_titleSub, snowobtain::woTitleRect);
+			s_obtainedBanner = makeImage(s_obtainedSub, desert ? desertobtain::woObtainedRect : snowobtain::woObtainedRect);
+			s_titleBanner = makeImage(s_titleSub, desert ? desertobtain::woTitleRect : snowobtain::woTitleRect);
 		}
-		const WeaponObtainRect* batRects = snow ? snowobtain::woBatRects : swampobtain::woBatRects;
+		const WeaponObtainRect* batRects = desert ? desertobtain::woBatRects : snow ? snowobtain::woBatRects : swampobtain::woBatRects;
 		for (int i = 0; i < BAT_FRAME_COUNT; ++i)
 			s_batFrames[i] = makeImage(s_batSubs[i], batRects[i]);
 	}
@@ -361,7 +369,7 @@ bool load(WeaponId weapon)
 		return false;
 	}
 	C2D_TextParse(&s_obtainedText, s_textBuf, "NEW SPECIAL WEAPON OBTAINED");
-	C2D_TextParse(&s_weaponText, s_textBuf, snow ? "CRYO SHARD" : swamp ? "BOULDER BOUNCER" : "Flare Burst");
+	C2D_TextParse(&s_weaponText, s_textBuf, desert ? "SAND SPREADER" : snow ? "CRYO SHARD" : swamp ? "BOULDER BOUNCER" : "Flare Burst");
 
 	return true;
 }
@@ -397,7 +405,8 @@ void start()
 	camPixelY = 0;
 	if (hasDemo())
 	{
-		const DemoBat* spawns = s_weapon == WEAPON_SNOW ? SNOW_BAT_SPAWNS : BAT_SPAWNS;
+		const DemoBat* spawns = s_weapon == WEAPON_DESERT ? DESERT_BAT_SPAWNS :
+		                        s_weapon == WEAPON_SNOW ? SNOW_BAT_SPAWNS : BAT_SPAWNS;
 		for (int i = 0; i < 3; ++i)
 			s_bats[i] = spawns[i];
 		vfxReset();
@@ -443,6 +452,8 @@ void update(u32 down)
 			weaponsDemoSwampShot(SHOT_X, SHOT_Y, -SHOT_TYPES[s_shotsFired]);
 		else if (s_weapon == WEAPON_SNOW)
 			weaponsDemoSnowVolley(SHOT_X, SHOT_Y);
+		else if (s_weapon == WEAPON_DESERT)
+			weaponsDemoDesertShot(SHOT_X, SHOT_Y);
 		else
 		{
 			weaponsDemoFireVolley(SHOT_X, SHOT_Y, 1, SHOT_TYPES[s_shotsFired]);
@@ -514,6 +525,7 @@ void draw(C3D_RenderTarget* top)
 		if (demo)
 			drawSwampDemo();
 		drawShots();
+		drawEffects();
 
 		/* The two labels and the two bars under the name of the weapon. */
 		const int labelTick = s_ticks + (demo ? 2 : 0);
@@ -521,15 +533,18 @@ void draw(C3D_RenderTarget* top)
 		                            OBTAINED_OUT_START, OBTAINED_OUT_END);
 		const float weapon = fade(labelTick, WEAPON_IN_START, WEAPON_IN_END,
 		                          WEAPON_OUT_START, WEAPON_OUT_END);
-		if (s_weapon == WEAPON_SNOW)
+		if (s_weapon == WEAPON_SNOW || s_weapon == WEAPON_DESERT)
 		{
+			const bool desert = s_weapon == WEAPON_DESERT;
 			if (obtained > 0.0f)
 			{
 				C2D_ImageTint tint;
 				C2D_AlphaImageTint(&tint, obtained);
 				C2D_DrawImageAt(s_obtainedBanner,
-				                roundf(VIEW_CENTER_X - s_obtainedSub.width * 0.5f),
-				                roundf(VIEW_Y + 32.0f - s_obtainedSub.height * 0.5f),
+				                desert ? VIEW_X + desertobtain::WO_OBTAINED_X
+				                       : roundf(VIEW_CENTER_X - s_obtainedSub.width * 0.5f),
+				                desert ? VIEW_Y + desertobtain::WO_OBTAINED_Y
+				                       : roundf(VIEW_Y + 32.0f - s_obtainedSub.height * 0.5f),
 				                0.2f, &tint);
 			}
 			if (weapon > 0.0f)
@@ -537,8 +552,10 @@ void draw(C3D_RenderTarget* top)
 				C2D_ImageTint titleTint;
 				C2D_AlphaImageTint(&titleTint, weapon);
 				C2D_DrawImageAt(s_titleBanner,
-				                roundf(VIEW_CENTER_X - s_titleSub.width * 0.5f),
-				                roundf(VIEW_Y + 58.0f - s_titleSub.height * 0.5f),
+				                desert ? VIEW_X + desertobtain::WO_TITLE_X
+				                       : roundf(VIEW_CENTER_X - s_titleSub.width * 0.5f),
+				                desert ? VIEW_Y + desertobtain::WO_TITLE_Y
+				                       : roundf(VIEW_Y + 58.0f - s_titleSub.height * 0.5f),
 				                0.2f, &titleTint);
 			}
 		}

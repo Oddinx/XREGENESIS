@@ -9,6 +9,7 @@
 #include "collectibles.h"
 #include "desert_art.h"
 #include "desert_dialog.h"
+#include "desert_enemy_spawns.h"
 #include "desert_lights.h"
 #include "desert_progression.h"
 #include "enemy_system.h"
@@ -32,8 +33,10 @@ constexpr float DUST_BUILD_TARGET = 0.80f;
 constexpr float DUST_REST_TARGET = 0.15f;
 constexpr float DUST_BUILD_SECONDS = 2.0f;
 constexpr float DUST_REST_SECONDS = 3.0f;
-constexpr float DUST_BACKGROUND_SHADE = 0.60f;
-constexpr float DUST_VEIL_ALPHA_SCALE = 0.70f;
+constexpr float DUST_CLEAR_RATE = 0.10f; // desert_level.gd, opacity per second
+constexpr float DUST_PARTICLE_CLEAR_RATE = 0.20f;
+// The sky in the Godot clip approaches 70% of the source RGB as the veil clears.
+constexpr float SURFACE_AMBIENT_SCALE = 0.60f; // 0.30 shade at Desert's 0.50 ambient
 constexpr float DUST_FADE_DEPTH = 96.0f;
 constexpr float SECOND_DUST_END_X = 7240.0f;
 constexpr float SECOND_DUST_MAX_Y = 350.0f;
@@ -98,7 +101,7 @@ DustZone dustZone(float bodyX, float feetY)
 	const float x = bodyX - DESERT_PLAYER_ORIGIN_X;
 	if (x < DUST_BOUNDARY_X)
 		return DustZone::First;
-	if (x > DUST_BOUNDARY_X && x <= SECOND_DUST_END_X && feetY < SECOND_DUST_MAX_Y)
+	if (x > DUST_BOUNDARY_X && feetY < SECOND_DUST_MAX_Y)
 		return DustZone::Second;
 	return DustZone::Off;
 }
@@ -153,6 +156,29 @@ void updateSandGrains(float dt)
 	}
 }
 
+void updateDustDensity(bool stormActive, float dt)
+{
+	if (!stormActive)
+	{
+		s_dustIncreasing = false;
+		s_dustDensity = fmaxf(0.0f, s_dustDensity - DUST_CLEAR_RATE * dt);
+		s_dustAmount = fmaxf(0.0f, s_dustAmount - DUST_PARTICLE_CLEAR_RATE * dt);
+		return;
+	}
+
+	if (s_dustDensity > DUST_HIGH_DENSITY)
+		s_dustIncreasing = false;
+	else if (s_dustDensity <= DUST_LOW_DENSITY)
+		s_dustIncreasing = true;
+	const float target = s_dustIncreasing ? DUST_BUILD_TARGET : DUST_REST_TARGET;
+	const float seconds = s_dustIncreasing ? DUST_BUILD_SECONDS : DUST_REST_SECONDS;
+	s_dustDensity += (target - s_dustDensity) * (dt / seconds);
+	if (s_dustIncreasing)
+		s_dustAmount = fminf(1.0f, s_dustAmount + DUST_AMOUNT_RATE * dt);
+	else if (s_dustAmount > DUST_AMOUNT_REST)
+		s_dustAmount = fmaxf(DUST_AMOUNT_REST, s_dustAmount - DUST_AMOUNT_RATE * dt);
+}
+
 void beginLightPass(GPU_BLENDFACTOR sourceFactor = GPU_SRC_ALPHA)
 {
 	C2D_Flush();
@@ -174,6 +200,19 @@ bool visibleLightRegion(float x, float y, float extent)
 {
 	return x + extent > VIEW_X && x - extent < VIEW_RIGHT &&
 	       y + extent > VIEW_Y && y - extent < VIEW_BOTTOM;
+}
+
+void beginBackWallLightPass()
+{
+	beginLightPass(GPU_DST_COLOR);
+	C3D_DepthMap(true, 0.0f, BACK_WALL_LIGHT_DEPTH);
+	C3D_DepthTest(true, GPU_EQUAL, GPU_WRITE_COLOR);
+}
+
+void endBackWallLightPass()
+{
+	endLightPass();
+	C3D_DepthMap(true, -1.0f, 0.0f);
 }
 
 void drawMonitorLight(C2D_Image image, const DesertMonitor& monitor, float x, float y)
@@ -235,6 +274,10 @@ void reset(Player& player, int checkpoint)
 void afterReset(int checkpoint)
 {
 	collectiblesReset();
+	collectiblesSetStage(nullptr);
+	for (const DesertChip& chip : desertChips)
+		collectiblesSpawn(COLLECTIBLE_CHIP, chip.id, chip.x, chip.y);
+	collectiblesSpawn(COLLECTIBLE_HEART, MAV_DESERT, DESERT_HEART_X, DESERT_HEART_Y);
 	for (const DesertPickup& pickup : desertPickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
 	s_lifeAnim = { DESERT_LIFE_FLASHING, 0, 0 };
@@ -242,7 +285,7 @@ void afterReset(int checkpoint)
 	s_lampAngle = 0.0f;
 	// desert_level.gd clears DustStorm on checkpoint entry.
 	s_dustDensity = checkpoint == 0 ? DESERT_DUST_INITIAL_DENSITY : 0.0f;
-	s_dustAmount = DESERT_DUST_INITIAL_AMOUNT;
+	s_dustAmount = checkpoint == 0 ? DESERT_DUST_INITIAL_AMOUNT : 0.0f;
 	s_dustStrength = 0.0f;
 	s_dustIncreasing = true;
 	s_firstDustEnabled = checkpoint == 0;
@@ -258,6 +301,19 @@ void afterReset(int checkpoint)
 	}
 	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_DESERT) ? INTRO_DELAY_TICKS : 0;
 	audioSetBgm(DESERT_BGM_TRACK);
+}
+
+void onSandStormerDied()
+{
+	if (s_firstDustEnabled)
+		s_firstDustEnabled = false;
+	else
+		s_secondDustEnabled = false;
+}
+
+void updatePostPlayer(Player& player)
+{
+	collectiblesUpdate(&player);
 }
 
 bool reachedCheckpoint(const Player& player, int checkpoint)
@@ -281,7 +337,6 @@ void updatePrePlayer(Player& player, bool worldFrozen)
 		dialogStart(desertIntroLines, sizeof(desertIntroLines) / sizeof(desertIntroLines[0]));
 	if (worldFrozen)
 		return;
-	captureWaterVelocity(player);
 	animAdvance(s_monitorAnim, desertAnims, desertAnimSteps, DESERT_MONITOR_TICKS_PER_STEP);
 	s_lampAngle += DESERT_SPINNING_LAMP_SPEED * STEP_TIME;
 	if (s_lampAngle >= FULL_TURN)
@@ -330,31 +385,25 @@ void updateAmbient(const Player& player, float dt)
 		s_secondDustEnabled = false;
 	if (zone != s_suppressedDust)
 		s_suppressedDust = DustZone::Off;
-	const bool enabled = zone == DustZone::First ? s_firstDustEnabled
-	                   : zone == DustZone::Second && s_secondDustEnabled;
-	if (!enabled || zone == s_suppressedDust)
+	if (zone == DustZone::Off || zone == s_suppressedDust)
 	{
 		s_dustStrength = 0.0f;
 		return;
 	}
+	const bool stormActive = zone == DustZone::First ? s_firstDustEnabled : s_secondDustEnabled;
+	updateDustDensity(stormActive, dt);
+	if (s_dustDensity <= 0.0f && s_dustAmount <= 0.0f)
+	{
+		s_dustStrength = 0.0f;
+		return;
+	}
+
 	// Fade the entire view on the way down so the bottom edge of the scene's
 	// ColorRect can never bisect the shaft or the player.
 	const float base = zone == DustZone::First ? DESERT_DUST_BOUNDS.bottom : SECOND_DUST_MAX_Y;
 	s_dustStrength = 1.0f - shadeFade(base - DUST_FADE_DEPTH, base, player.y);
-	if (s_dustStrength == 0.0f)
-		return;
-	const float target = s_dustIncreasing ? DUST_BUILD_TARGET : DUST_REST_TARGET;
-	const float seconds = s_dustIncreasing ? DUST_BUILD_SECONDS : DUST_REST_SECONDS;
-	s_dustDensity += (target - s_dustDensity) * (dt / seconds);
-	if (s_dustIncreasing)
-		s_dustAmount = fminf(1.0f, s_dustAmount + DUST_AMOUNT_RATE * dt);
-	else if (s_dustAmount > DUST_AMOUNT_REST)
-		s_dustAmount = fmaxf(DUST_AMOUNT_REST, s_dustAmount - DUST_AMOUNT_RATE * dt);
-	if (s_dustDensity >= DUST_HIGH_DENSITY)
-		s_dustIncreasing = false;
-	else if (s_dustDensity <= DUST_LOW_DENSITY)
-		s_dustIncreasing = true;
-	updateSandGrains(dt);
+	if (s_dustStrength > 0.0f && s_dustAmount > 0.0f)
+		updateSandGrains(dt);
 }
 
 void drawMonitors(float offsetX, float offsetY, u8 brightness)
@@ -406,8 +455,7 @@ void drawSpinningLampBeams(float offsetX, float offsetY)
 				continue;
 			if (!lightPass)
 			{
-				// The cones brighten the back wall while the metal Mid layer covers them.
-				beginLightPass(GPU_DST_COLOR);
+				beginBackWallLightPass();
 				lightPass = true;
 			}
 			C2D_DrawImageAtRotated(mask, x, y, 0.0f, s_lampAngle + cone.angle, &tint,
@@ -415,7 +463,21 @@ void drawSpinningLampBeams(float offsetX, float offsetY)
 		}
 	}
 	if (lightPass)
-		endLightPass();
+		endBackWallLightPass();
+}
+
+void drawBackWallGlow(float x, float y, float radiusX, float radiusY, u32 color)
+{
+	const C2D_Image mask = gameview::radialLight;
+	if (!gameState.lightsEnabled || !mask.subtex || x + radiusX <= VIEW_X || x - radiusX >= VIEW_RIGHT ||
+	    y + radiusY <= VIEW_Y || y - radiusY >= VIEW_BOTTOM)
+		return;
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	beginBackWallLightPass();
+	C2D_DrawImageAt(mask, x - radiusX, y - radiusY, 0.0f, &tint,
+	                2.0f * radiusX / mask.subtex->width, 2.0f * radiusY / mask.subtex->height);
+	endBackWallLightPass();
 }
 
 void drawSpinningLamps(float offsetX, float offsetY, u8 brightness, bool overMid)
@@ -514,10 +576,16 @@ void drawDustStorm()
 {
 	if (s_dustStrength <= 0.0f)
 		return;
-	const float opacity = s_dustDensity * s_dustStrength * DUST_VEIL_ALPHA_SCALE;
-	const u32 color = C2D_Color32(DESERT_DUST_RGB[0], DESERT_DUST_RGB[1], DESERT_DUST_RGB[2],
-	                              (u8)(255.0f * opacity + 0.5f));
-	gameview::drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, color);
+	const u8 opacity = (u8)(255.0f * s_dustDensity * s_dustStrength + 0.5f);
+	if (opacity)
+	{
+		// Godot's AmbientLight also darkens the DustStorm ColorRect.
+		const int brightness = 255 - ambientShade();
+		const u32 color = C2D_Color32(DESERT_DUST_RGB[0] * brightness / 255,
+		                              DESERT_DUST_RGB[1] * brightness / 255,
+		                              DESERT_DUST_RGB[2] * brightness / 255, opacity);
+		gameview::drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, color);
+	}
 	// Keep the textured gusts legible through the storm.
 	drawDustParticles(DustLayer::Middle);
 	drawDustParticles(DustLayer::Near);
@@ -543,9 +611,8 @@ u8 caveShade(const Player& player)
 
 u8 backgroundShade(u8 caveShade)
 {
-	const float density = fminf(1.0f, s_dustDensity / DESERT_DUST_INITIAL_DENSITY);
-	const u8 dustShade = (u8)(255.0f * DUST_BACKGROUND_SHADE * s_dustStrength * density + 0.5f);
-	return caveShade > dustShade ? caveShade : dustShade;
+	const u8 surfaceShade = (u8)(ambientShade() * SURFACE_AMBIENT_SCALE + 0.5f);
+	return caveShade > surfaceShade ? caveShade : surfaceShade;
 }
 
 } // namespace desert

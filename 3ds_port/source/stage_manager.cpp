@@ -11,6 +11,7 @@
 #include "boss_fire.h"
 #include "boss_swamp.h"
 #include "boss_snow.h"
+#include "boss_desert.h"
 #include "desert_stage.h"
 #include "game_state.h"
 #include "game_view.h"
@@ -20,12 +21,14 @@
 #include "swamp_enemies.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_enemies.h"
 #include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_progression.h"
 #include "upgrade_pod.h"
 #include "upgrade_pod_dialog_data.h"
 #include "lighting.h"
+#include "water.h"
 
 namespace {
 
@@ -45,6 +48,11 @@ constexpr UpgradePodDef SNOW_POD = {
 	3417.0f, -576.0f, false, UPGRADE_CHEST, 15,
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SNOW_POD_LOCKED), upgradePodDialog(SNOW_POD_UNLOCKED),
 	-2.0f, "upgradingNormal", "upgradeChest", nullptr,
+};
+constexpr UpgradePodDef DESERT_POD = {
+	3384.0f, 1488.0f, false, UPGRADE_HELMET, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(DESERT_POD_LOCKED), upgradePodDialog(DESERT_POD_UNLOCKED),
+	-2.0f, "upgradingNormal", "upgradeHelmet", nullptr,
 };
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
@@ -120,7 +128,9 @@ static bool loadDesert()
 	if (!(s_bgLoaded = texLoad("romfs:/desert_bg.t3x", s_bgTexture, TextureMemory::Ram)))
 		return false;
 	s_bgAnimLoaded = texLoad("romfs:/desert_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram);
-	return s_bgAnimLoaded && desert::load() && desert::gimmicks::load();
+	return s_bgAnimLoaded && upgradePodLoad(DESERT_POD) &&
+	       upgradePodSolids(s_podSolids) && desert::load() && desert::gimmicks::load() &&
+	       desert::enemies::load() && desert::boss::load();
 }
 
 bool stageManagerLoad(StageId id)
@@ -147,13 +157,14 @@ bool stageManagerLoad(StageId id)
 		stageManagerUnload();
 		return false;
 	}
-	if (id == STAGE_SWAMP || id == STAGE_SNOW)
+	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT)
 		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }
 
 void stageManagerUnload()
 {
+	water::clear();
 	lightingExit();
 	// Each module's exit is null-safe, so a partial load can be unwound too.
 	introBossExit();
@@ -161,6 +172,7 @@ void stageManagerUnload()
 	fireBossExit();
 	swamp::boss::exit();
 	snow::boss::exit();
+	desert::boss::exit();
 	worldBindPodSolids(nullptr, 0);
 	upgradePodExit();
 	beeBladerExit();
@@ -170,6 +182,7 @@ void stageManagerUnload()
 	swamp::gimmicks::exit();
 	snow::gimmicks::exit();
 	snow::enemies::exit();
+	desert::enemies::exit();
 	desert::gimmicks::exit();
 	desert::exit();
 	if (s_extraLoaded)

@@ -413,8 +413,6 @@ void fightTick(const Player& player, float dt)
 {
 	if (s_b.invuln > 0)
 		--s_b.invuln;
-	if (s_b.flash > 0)
-		--s_b.flash;
 	if (s_b.hp <= 0)
 	{
 		enterDying();

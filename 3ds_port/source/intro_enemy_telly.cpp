@@ -40,7 +40,7 @@ bool tellyBoxSolid(float x, float y)
 
 void updateTelly(Enemy& enemy, const Player& player, float dt)
 {
-	const EnemySpawn& spawn = introEnemySpawns[enemy.spawnIndex];
+	const EnemySpawn& spawn = enemySystemSet()->spawns[enemy.spawnIndex];
 	float homeX = spawn.x - enemy.x;
 	float homeY = spawn.y - enemy.y;
 	float distanceHome = homeX * homeX + homeY * homeY;

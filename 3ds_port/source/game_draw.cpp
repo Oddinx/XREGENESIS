@@ -17,6 +17,7 @@
 #include "boss_fire.h"
 #include "boss_swamp.h"
 #include "boss_snow.h"
+#include "boss_desert.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
@@ -43,6 +44,7 @@
 #include "swamp_enemies.h"
 #include "snow_enemies.h"
 #include "snow_gimmicks.h"
+#include "desert_enemies.h"
 #include "desert_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "swamp_stage.h"
@@ -264,8 +266,36 @@ static void drawWaterBackground(int layer)
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
+static void drawDesertBackLayers(u8 brightness)
+{
+	const bool maskLampBeams = gameState.lightsEnabled && (spotlight.subtex || radialLight.subtex);
+	for (int layer = 0; layer < DESERT_WATER_BACKGROUND_LAYER; ++layer)
+	{
+		if (maskLampBeams)
+		{
+			// Godot's rotating lamps include Back2 and Back in their light mask.
+			// Write a distinct depth only where those tiles cover the parallax.
+			C2D_Flush();
+			C3D_AlphaTest(true, GPU_GREATER, 0);
+			C3D_DepthMap(true, 0.0f, desert::BACK_WALL_LIGHT_DEPTH);
+			C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_ALL);
+		}
+		drawStageLayers(layer, layer, 255, 0, brightness);
+		if (maskLampBeams)
+		{
+			C2D_Flush();
+			C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+			C3D_DepthMap(true, -1.0f, 0.0f);
+			C3D_AlphaTest(false, GPU_ALWAYS, 0);
+		}
+		desert::drawTileLights(layer);
+		if (layer == 0) // Back2/FallingSand3 draws behind the grilles on Back.
+			desert::gimmicks::drawArenaSand(VIEW_X - camPixelX, VIEW_Y - camPixelY, brightness);
+	}
+}
+
 /* Draw the layers of the stage that lie behind X. */
-static void drawStageBackground(u8 desertBrightness)
+static void drawStageBackground(u8 desertBrightness, u8 desertTerrainBrightness)
 {
 	if (stageManagerCurrent() == STAGE_SWAMP)
 	{
@@ -288,21 +318,19 @@ static void drawStageBackground(u8 desertBrightness)
 	if (stageManagerCurrent() == STAGE_DESERT)
 	{
 		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
-		for (int layer = 0; layer < DESERT_WATER_BACKGROUND_LAYER; ++layer)
-		{
-			drawStageLayers(layer, layer, 255, 0, desertBrightness);
-			desert::drawTileLights(layer);
-		}
+		drawDesertBackLayers(desertBrightness);
 		desert::drawSpinningLampBeams(ox, oy);
+		desert::gimmicks::drawCrusherLights(ox, oy);
+		desert::boss::drawShotLights(ox, oy);
 		desert::drawMonitors(ox, oy, desertBrightness);
 		desert::drawSpinningLamps(ox, oy, desertBrightness, false);
 		desert::gimmicks::drawBack(ox, oy, desertBrightness);
 		drawWaterBackground(DESERT_WATER_BACKGROUND_LAYER);
-		drawStageLayers(DESERT_MID_LAYER, DESERT_MID_LAYER, 255, 0, desertBrightness);
+		drawStageLayers(DESERT_MID_LAYER, DESERT_MID_LAYER, 255, 0, desertTerrainBrightness);
 		desert::drawTileLights(DESERT_MID_LAYER);
 		desert::drawSpinningLamps(ox, oy, desertBrightness, true);
 		desert::drawDoors(ox, oy, desertBrightness);
-		desert::gimmicks::drawTerrain(ox, oy, desertBrightness);
+		desert::gimmicks::drawTerrain(ox, oy, desertTerrainBrightness);
 		return;
 	}
 	if (isFire())
@@ -397,6 +425,8 @@ void renderFrame(const FrameInfo& info)
 	const bool desertStage = stageManagerCurrent() == STAGE_DESERT;
 	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
 	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
+	const bool desertArena = desertStage && desert::boss::usesArenaHud();
+	const u8 desertTerrainBrightness = 255 - (desertArena ? desert::ambientShade() : backgroundShade);
 	if (fireStage)
 	{
 		drawFireBackground(player);
@@ -419,7 +449,7 @@ void renderFrame(const FrameInfo& info)
 		if (backgroundShade)
 			drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(0, 0, 0, backgroundShade));
 	}
-	drawStageBackground(255 - backgroundShade);
+	drawStageBackground(255 - backgroundShade, desertTerrainBrightness);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
 	if (introStage)
@@ -450,7 +480,11 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDraw(offsetX, offsetY);
 	}
 	else if (desertStage)
+	{
+		collectiblesDraw(gameplayImages, offsetX, offsetY);
+		upgradePodDraw(offsetX, offsetY);
 		desert::gimmicks::drawRacks(offsetX, offsetY);
+	}
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
@@ -468,6 +502,8 @@ void renderFrame(const FrameInfo& info)
 		swamp::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (snowStage)
 		snow::enemies::draw(gameplayImages, offsetX, offsetY);
+	else if (desertStage)
+		desert::enemies::draw(gameplayImages, offsetX, offsetY, 255 - backgroundShade);
 	pickupsDraw(gameplayImages, offsetX, offsetY);
 	if (introStage)
 	{
@@ -481,6 +517,8 @@ void renderFrame(const FrameInfo& info)
 		swamp::boss::draw(offsetX, offsetY);
 	else if (snowStage)
 		snow::boss::draw(offsetX, offsetY);
+	else if (desertStage)
+		desert::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -491,11 +529,13 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage || snowStage)
+	if (swampStage || snowStage || desertStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
-	drawStageForeground(player, 255 - caveShade, 255 - backgroundShade);
+	drawStageForeground(player, 255 - caveShade, desertTerrainBrightness);
+	if (desertStage)
+		desert::boss::drawBlastEffects(offsetX, offsetY);
 	bossDeathDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	/* Lights affect the world only: composed before the HUD, dialogue and pause menu. */
 	lightingComposite();
@@ -517,14 +557,19 @@ void renderFrame(const FrameInfo& info)
 		snow::drawSnow(player);
 	// Desert's ColorRect covers the finished world. The HUD draws above it.
 	if (desertStage)
+	{
 		desert::drawDustStorm();
+		desert::boss::drawLowHealthPulse(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	}
 	if (wakeDark > 0.0f)
 		drawRect((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT,
 		         C2D_Color32(0, 0, 0, (u8)(wakeDark * 255.0f)), 0.1f);
 	if (!wakeState)
 	{
-		drawHealthHud(&player);
-		drawWeaponHud();
+		// health_bar.gd and weapon_bar.gd move their controls down by 115 px on entry.
+		const float hudOffsetY = desertArena ? 115.0f : 0.0f;
+		drawHealthHud(&player, hudOffsetY);
+		drawWeaponHud(hudOffsetY);
 		if (snowStage)
 			snow::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
 	}
@@ -544,6 +589,8 @@ void renderFrame(const FrameInfo& info)
 		swamp::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	else if (snowStage)
 		snow::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (desertStage)
+		desert::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

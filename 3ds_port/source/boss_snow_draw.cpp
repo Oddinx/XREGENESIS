@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "boss_death.h"
+#include "boss_hit_fx.h"
 #include "boss_hud.h"
 #include "tex_loader.h"
 
@@ -103,18 +104,10 @@ void draw(float ox, float oy)
 		return;
 	C2D_ImageTint tint;
 	const C2D_ImageTint* use = nullptr;
-	if (tundrion.phase == Phase::Dying && bossDeathSpriteTint(tint))
-		use = &tint;
-	else if (tundrion.invuln > 0 && (tundrion.weakness ? (tundrion.invuln / 5) % 2 == 0 : tundrion.invuln > 48))
-	{
-		C2D_PlainImageTint(&tint, C2D_Color32(163, 184, 255, 255), 0.60f);
-		use = &tint;
-	}
-	else if (tundrion.invuln > 0 && (tundrion.invuln / 3) % 2 == 0)
-	{
-		C2D_AlphaImageTint(&tint, 0.55f);
-		use = &tint;
-	}
+	if (tundrion.phase == Phase::Dying)
+		use = bossDeathSpriteTint(tint) ? &tint : nullptr;
+	else if (tundrion.phase == Phase::Fight && tundrion.hp > 0)
+		use = bossHitTint(tint, tundrion.invuln, INVULN_TICKS, C2D_Color32(163, 184, 255, 255), tundrion.weakness);
 	const float x = tundrion.x + ox, y = tundrion.y + oy - 58.0f;
 	if (!tundrion.hidden)
 		drawSprite(tundrion.body, x, y, tundrion.direction > 0, use);

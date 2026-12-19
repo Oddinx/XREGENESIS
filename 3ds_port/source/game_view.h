@@ -70,9 +70,9 @@ void drawEffects(void);
 void updateChargeAura(float dt);
 void drawChargeAura(const Player* player, const char* animName);
 void updateHealthHud(void);
-void drawHealthHud(const Player* player);
+void drawHealthHud(const Player* player, float offsetY = 0.0f);
 void updateWeaponHud(void);
-void drawWeaponHud(void);
+void drawWeaponHud(float offsetY = 0.0f);
 
 // game_background.cpp
 void setupIntroBackground(void);

@@ -5,6 +5,7 @@
 #include <initializer_list>
 
 #include "boss_death.h"
+#include "boss_hit_fx.h"
 #include "boss_hud.h"
 #include "game_view.h"
 #include "tex_loader.h"
@@ -190,18 +191,10 @@ void draw(float ox, float oy)
 	drawBeam(ox, oy);
 	C2D_ImageTint tint;
 	const C2D_ImageTint* use = nullptr;
-	if (bog.phase == Phase::Dying && bossDeathSpriteTint(tint))
-		use = &tint;
-	else if (bog.invuln > 0 && (bog.weakness ? (bog.invuln / 5) % 2 == 0 : bog.invuln > 48))
-	{
-		C2D_PlainImageTint(&tint, C2D_Color32(163, 184, 255, 255), 0.60f);
-		use = &tint;
-	}
-	else if (bog.invuln > 0 && (bog.invuln / 3) % 2 == 0)
-	{
-		C2D_AlphaImageTint(&tint, 0.55f);
-		use = &tint;
-	}
+	if (bog.phase == Phase::Dying)
+		use = bossDeathSpriteTint(tint) ? &tint : nullptr;
+	else if (bog.phase == Phase::Fight && bog.hp > 0)
+		use = bossHitTint(tint, bog.invuln, INVULN_TICKS, C2D_Color32(163, 184, 255, 255), bog.weakness);
 	const float x = bog.x + ox, y = bog.y + oy - 24.0f;
 	drawSprite(bog.body, x, y, bog.direction > 0, use);
 	drawGlows(ox, oy);

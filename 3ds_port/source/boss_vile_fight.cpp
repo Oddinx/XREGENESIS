@@ -288,7 +288,7 @@ void endFight(const Player& player, bool xLost)
 	s_v.action = Action::Idle;
 	s_v.jumping = false;
 	s_v.punchOffset = 0.0f;
-	s_v.invuln = s_v.flash = 0;
+	s_v.invuln = 0;
 	s_v.vx = 0.0f;
 	if (s_v.vy < 0.0f)
 		s_v.vy = 0.0f;
@@ -418,8 +418,6 @@ void fightTick(const Player& player)
 
 	if (s_v.invuln > 0)
 		--s_v.invuln;
-	if (s_v.flash > 0)
-		--s_v.flash;
 
 	if (s_v.hp <= 0)
 		endFight(player, false);
@@ -509,6 +507,5 @@ void vileApplyBuster(int damage, WeaponId weapon)
 	if (s_v.hp < 0)
 		s_v.hp = 0;
 	s_v.invuln = INVULN_TICKS;
-	s_v.flash = FLASH_TICKS;
 	cameraShake(2.0f);
 }

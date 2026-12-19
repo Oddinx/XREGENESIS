@@ -7,13 +7,12 @@
 #include "desert_progression.h"
 #include "enemy_common.h"
 #include "game_view.h"
-#include "stage_manager.h"
 #include "vfx.h"
+#include "water.h"
 
 namespace desert {
 namespace {
 
-constexpr float WATER_FALL_SCALE = 0.5f;
 constexpr float SURFACE_Y = (DESERT_WATER_EDGE.top + DESERT_WATER_EDGE.bottom) * 0.5f;
 // Bubble collision radius from bubbles.tscn, which pops the sprite on touching the line.
 constexpr float BUBBLE_POP_Y = DESERT_WATER_EDGE.bottom + 3.0f;
@@ -28,21 +27,15 @@ constexpr BubbleSpawn FOLLOWUP_BUBBLES[] = {
 	{ 9, -4, 110 }, { 15, 11, 100 }, { 24, 8, 120 }, { 20, 1, 95 }, { 19, -8, 125 }, { 23, 5, 132 },
 };
 
-struct Water
+struct WaterEffects
 {
 	SpriteAnim splash, wading;
-	float splashX, wadingX, sampledX, previousVy;
+	float splashX, wadingX, sampledX;
 	int wadingDelay, wadingBubbleDelay, sampleDelay, entryTicks, breathDelay;
-	bool splashing, atSurface, submerged;
+	bool splashing;
 };
 
-Water s_water;
-
-bool submerged(const collision::Rect& body, bool wasSubmerged)
-{
-	return body.right > DESERT_WATER_EDGE.left && body.left < DESERT_WATER_EDGE.right &&
-	       (wasSubmerged ? body.bottom > DESERT_WATER_EDGE.top : body.top >= DESERT_WATER_EDGE.bottom);
-}
+WaterEffects s_water;
 
 void bubble(float x, float y, float speed)
 {
@@ -57,15 +50,10 @@ void burst(const Player& player, const BubbleSpawn* begin, const BubbleSpawn* en
 		bubble(player.x - PLAYER_GODOT_X_OFFSET + b->x, player.y + b->y, b->speed);
 }
 
-void updateSubmerged(Player& player, const collision::Rect& body)
+void updateBubbles(const Player& player, bool enteredWater)
 {
-	const bool wasSubmerged = s_water.submerged;
-	s_water.submerged = submerged(body, wasSubmerged);
-	if (!s_water.submerged)
-		return;
-	if (!wasSubmerged)
+	if (enteredWater)
 	{
-		player.vy = fminf(player.vy, PLAYER_MAX_FALL_SPEED * WATER_FALL_SCALE);
 		s_water.entryTicks = 0;
 		s_water.breathDelay = DESERT_BREATH_INTERVAL_TICKS;
 		burst(player, ENTRY_BUBBLES, ENTRY_BUBBLES + sizeof(ENTRY_BUBBLES) / sizeof(*ENTRY_BUBBLES));
@@ -145,62 +133,31 @@ void drawWaterFrame(const SpriteAnim& anim, float x, float y, float ox, float oy
 
 } // namespace
 
-void resetWater(const Player& player)
+void resetWaterEffects(const Player& player)
 {
 	s_water = {};
-	const collision::Rect body = collision::playerRect(player);
-	s_water.submerged = submerged(body, false);
-	s_water.atSurface = collision::overlap(body, DESERT_WATER_EDGE);
 	s_water.wading = { DESERT_WATER_STILL, 0, 0 };
 	s_water.entryTicks = DESERT_ENTRY_BUBBLES_SECOND_TICKS;
 	s_water.breathDelay = DESERT_BREATH_INTERVAL_TICKS;
 	resetWading(player.x);
-	captureWaterVelocity(player);
 }
 
-void captureWaterVelocity(const Player& player)
-{
-	s_water.previousVy = player.vy;
-}
-
-void adjustWaterFall(Player& player, float dt, bool wasOnGround)
-{
-	if (!s_water.submerged || stageManagerCurrent() != STAGE_DESERT || player.ladder ||
-	    wasOnGround || player.dashing || player.wallJumpWait)
-		return;
-	if (player.wallSliding)
-		player.vy = fminf(player.vy, PLAYER_WALLDRAG_SPEED * WATER_FALL_SCALE);
-	else if (player.vy == fminf(s_water.previousVy + PLAYER_GRAVITY * dt, PLAYER_MAX_FALL_SPEED))
-	{
-		// Replace just the gravity step. A jump or jump release may have set a new velocity.
-		player.vy = fminf(s_water.previousVy + PLAYER_GRAVITY * dt * WATER_FALL_SCALE,
-		                  PLAYER_MAX_FALL_SPEED * WATER_FALL_SCALE);
-	}
-}
-
-void updateWater(Player& player)
+void updateWaterEffects(const Player& player, const water::Contact& previous, const water::Contact& current)
 {
 	if (s_water.splashing && animAdvance(s_water.splash, desertAnims, desertAnimSteps, DESERT_WATER_TICKS_PER_STEP))
 		s_water.splashing = false;
-	const collision::Rect body = collision::playerRect(player);
-	const bool atSurface = player.hp > 0 && collision::overlap(body, DESERT_WATER_EDGE);
-	if (atSurface != s_water.atSurface && player.hp > 0)
-	{
-		splash(player.x);
-		if (atSurface)
-			resetWading(player.x);
-	}
-	s_water.atSurface = atSurface;
 	if (player.hp <= 0)
 		return;
-	updateSubmerged(player, body);
-	if (atSurface)
+	if (current.surface != previous.surface)
+	{
+		splash(player.x);
+		if (current.surface)
+			resetWading(player.x);
+	}
+	if (current.submerged)
+		updateBubbles(player, current.submerged != previous.submerged);
+	if (current.surface)
 		updateWading(player);
-}
-
-bool waterSuppressesSmoke()
-{
-	return (s_water.submerged || s_water.atSurface) && stageManagerCurrent() == STAGE_DESERT;
 }
 
 void drawWaterBubbles(float ox, float oy)
@@ -224,7 +181,7 @@ void drawWaterSurface(float ox, float oy)
 	if (s_water.splashing)
 		drawWaterFrame(s_water.splash, s_water.splashX, SURFACE_Y + DESERT_WATER_SPLASH_Y,
 		               ox, oy, DESERT_WATER_SPLASH_ALPHA);
-	if (s_water.atSurface && s_water.wadingDelay == 0)
+	if (water::contact().surface && s_water.wadingDelay == 0)
 		drawWaterFrame(s_water.wading, s_water.wadingX, SURFACE_Y + DESERT_WATER_WADING_Y,
 		               ox, oy, DESERT_WATER_WADING_ALPHA);
 }
