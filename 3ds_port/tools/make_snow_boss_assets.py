@@ -35,7 +35,6 @@ ANIMATIONS = {
     BOSS + "snow_boss_shot2.tscn": {("SpriteFrames_8qb5s", "default"): "SHOT2"},
     BOSS + "snow_boss_ice_wall.tscn": {("SpriteFrames_qoxa4", "default"): "WALL_LIGHT"},
     "scenes/FX/boss_shot_flash.tscn": {"default": "FLASH"},
-    "scenes/Menu/warning_label.tscn": {"default": "WARNING"},
 }
 
 class TallAtlas(BossAtlas):

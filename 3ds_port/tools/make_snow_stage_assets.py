@@ -17,6 +17,7 @@ from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import Atlas, pack_animations, sections, table_rows
 from make_swamp_stage_assets import (blocked_spawn, centered_rect, cpp_float, float_row, modulation,
                                      row, rows, sub_id)
+from ride_armor_assets import RIDE_ARMOR_CLIPS, RIDE_ARMOR_SCENE
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/snow_level.tscn"
@@ -604,21 +605,7 @@ SNOW_ENEMY_SCENES = {
     "scenes/FX/frost_raven_shot.tscn": {"default": "RAVEN_SHOT"},
     "scenes/FX/wolf_ice_block.tscn": {("SpriteFrames_j0wvs", "default"): "ICE_BLOCK", "shine": "ICE_BLOCK_SHINE",
                                       ("SpriteFrames_u7jmc", "default"): "ICE_BLOCK_FX"},
-    "scenes/Player/ride_armor.tscn": {
-        ("SpriteFrames_v2tdq", "sittingEmpty"): "RIDE_ARMOR_PARKED",
-        ("SpriteFrames_v2tdq", "idle"): "RIDE_ARMOR_IDLE",
-        ("SpriteFrames_v2tdq", "walking"): "RIDE_ARMOR_WALK",
-        ("SpriteFrames_v2tdq", "dash"): "RIDE_ARMOR_DASH",
-        ("SpriteFrames_v2tdq", "endDash"): "RIDE_ARMOR_END_DASH",
-        ("SpriteFrames_v2tdq", "jump"): "RIDE_ARMOR_JUMP",
-        ("SpriteFrames_v2tdq", "landing"): "RIDE_ARMOR_LANDING",
-        ("SpriteFrames_v2tdq", "punch"): "RIDE_ARMOR_PUNCH",
-        ("SpriteFrames_v2tdq", "dashPunch"): "RIDE_ARMOR_DASH_PUNCH",
-        ("SpriteFrames_v2tdq", "jumpPunch"): "RIDE_ARMOR_JUMP_PUNCH",
-        ("SpriteFrames_v2tdq", "sitUp"): "RIDE_ARMOR_SIT_UP",
-        ("SpriteFrames_v2tdq", "sitDown"): "RIDE_ARMOR_SIT_DOWN",
-    },
-
+    RIDE_ARMOR_SCENE: RIDE_ARMOR_CLIPS,
 }
 SNOW_DEBRIS_SCRIPTS = (("ice_jumper", "ice_jumper"), ("wolf", "wolf"), ("stork", "stork"),
                        ("frost_raven", "frost_raven"), ("frost_hoganmer", "flame_hoganmer"))
@@ -626,6 +613,10 @@ SNOW_DEBRIS_SCRIPTS = (("ice_jumper", "ice_jumper"), ("wolf", "wolf"), ("stork",
 def export_enemy_atlas(tex3ds):
     atlas = FitAtlas(511, 1023)
     steps, clips = pack_animations(atlas, SNOW_ENEMY_SCENES, trim=True)
+    ride_steps = [(start, count) for name, start, count, _ in clips if name in RIDE_ARMOR_CLIPS.values()]
+    ride_step_start = ride_steps[0][0]
+    ride_step_end = ride_steps[-1][0] + ride_steps[-1][1]
+    assert ride_step_end - ride_step_start == sum(count for _, count in ride_steps)
 
     def sprite(path):
         with Image.open(RES / path) as src:
@@ -677,6 +668,7 @@ constexpr int frostParticles[] = {{ {", ".join(map(str, particles))} }};
 constexpr int FROST_PARTICLE_COUNT = {len(particles)};
 constexpr int rideBarRect = {ride_bar};
 constexpr int ridePipRect = {ride_pip};
+constexpr int rideArmorStepStart = {ride_step_start};
 {debris}
 
 }} }} // namespace snow::enemies

@@ -212,6 +212,33 @@ DESERT_SOURCES = (
     },
 )
 
+TRAIN_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_train_shot.tscn",
+        "animations": (("initialShot", "trainStart"), ("default", "train"), ("shotHit", "trainHit")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_train_shot.tscn",
+        "animations": (("initialShot", "trainChargedStart"), ("default", "trainCharged"),
+                       ("shotHit", "trainChargedHit")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charge_shot_lvl3.tscn",
+        "sprite_frames": "SpriteFrames_1hy0f",
+        "animations": (("startingShot", "chargeBeamStart"), ("default", "chargeBeam")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charge_shot_lvl3.tscn",
+        "sprite_frames": "SpriteFrames_c7e87",
+        "animations": (("default", "chargeBeamCore"), ("fade", "chargeBeamFade")),
+    },
+    {
+        "scene": "scenes/Player/player.tscn",
+        "sprite_frames": "SpriteFrames_oayte",
+        "animations": (("lvl3", "chargeAura3"),),
+    },
+)
+
 # The parsing of the Godot text resources.
 SECTION_RE = re.compile(r"^\[(?P<kind>[a-z_]+)\b.*\]\s*$")
 ID_RE = re.compile(r'\bid="([^"]+)"')
@@ -900,6 +927,22 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(desert_frames)
     animations.extend(desert_anims)
+
+    train_frames, train_anims = build_animation_list(TRAIN_SOURCES)
+    train_size = 256
+    train_rects = pack_frames(train_frames, train_size)
+    assert train_rects is not None, "Train FX must fit in the 256x256 atlas"
+    train_png = BUILD_DIR / "train_weapon_fx.png"
+    bake_ambient(build_atlas(train_frames, train_rects, train_size)).save(train_png)
+    pack_texture(train_png, tex3ds, ROMFS_DIR / "train_weapon_fx.t3x", "rgba5551")
+    light_frames["FX_TRAIN_FIRST_FRAME"] = len(frames)
+    light_frames["FX_TRAIN_ATLAS_SIZE"] = train_size
+    for index, frame in enumerate(train_frames):
+        frame["x"], frame["y"] = train_rects[index]
+    for anim in train_anims:
+        anim["start"] += len(frames)
+    frames.extend(train_frames)
+    animations.extend(train_anims)
     write_header(frames, animations, size, light_frames)
     (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
 

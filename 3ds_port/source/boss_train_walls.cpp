@@ -16,6 +16,8 @@ constexpr int FIRST_WALL_SOLID = 8; // Train doors, arena shutter and Barwaying 
 constexpr int LAST_WALL_STEP = sizeof(trainWallSteps) / sizeof(*trainWallSteps) - 2; // Exclude RESET.
 constexpr float WALL_Y = TRB_SPAWN_Y + 211.0f;
 constexpr float WALL_X[] = { TRB_SPAWN_X - 170.0f, TRB_SPAWN_X - 70.0f };
+constexpr float WALL_HALF_W = 10.0f;
+constexpr float WALL_HALF_H = 27.625f;
 
 struct Wall
 {
@@ -24,15 +26,16 @@ struct Wall
 };
 
 Wall walls[WALL_COUNT];
+uint32_t particleRng = 0xA57B39E1u;
 
-void syncSolid(int slot)
+void syncSolid(int slot, bool enabled = true)
 {
 	const Wall& wall = walls[slot];
 	const TrainWallStep& step = trainWallSteps[wall.step];
 	const float x = WALL_X[slot] + step.bodyX, y = WALL_Y + step.bodyY;
 	// CollisionShape2D in train_boss_wall.tscn is 20 x 55.25 px.
-	propsSetExtraSolid(FIRST_WALL_SOLID + slot, wall.active,
-	                   x - 10.0f, y - 27.625f, x + 10.0f, y + 27.625f);
+	propsSetExtraSolid(FIRST_WALL_SOLID + slot, enabled && wall.active,
+	                   x - WALL_HALF_W, y - WALL_HALF_H, x + WALL_HALF_W, y + WALL_HALF_H);
 }
 
 void burstWall(int slot, bool second)
@@ -95,13 +98,21 @@ bool wallsFull()
 
 void spawnWall()
 {
-	if (wallsFull() || (boss.direction > 0 && boss.x >= TRB_SPAWN_X) ||
-	    (boss.direction < 0 && boss.x <= TRB_SPAWN_X - 300.0f))
+	// train_boss.gd gates placement at the arena edges and takes the first free slot.
+	if ((boss.direction > 0 && boss.x >= TRB_SPAWN_X) ||
+	    (boss.direction < 0 && boss.x <= TRB_SPAWN_X - 300.0f) || wallsFull())
 		return;
 	const int slot = walls[0].active ? 1 : 0;
 	walls[slot] = { true, boss.direction > 0, WALL_HP, 0, 0, 0 };
 	syncSolid(slot);
 	audioPlaySfx(SFX_ENEMY_SOUND3);
+}
+
+void setWallSolids(bool enabled)
+{
+	for (int slot = 0; slot < WALL_COUNT; ++slot)
+		if (walls[slot].active)
+			syncSolid(slot, enabled);
 }
 
 void updateWalls()
@@ -124,19 +135,17 @@ void updateWalls()
 		const TrainWallStep& step = trainWallSteps[wall.step];
 		if (wall.active && step.particles && wall.step % 5 == 0)
 		{
-			const float vx = (randomUnit() - 0.5f) * 110.0f;
+			const float vx = (randomUnit(particleRng) - 0.5f) * 110.0f;
 			vfxSpawnParticle(WALL_X[i], WALL_Y + step.clipY, vx, -75.0f, 225.0f, 0.4f,
 			                 C2D_Color32(151, 109, 84, 255), C2D_Color32(86, 61, 55, 0));
 		}
 	}
 }
 
-void clearWalls(bool burst)
+void clearWalls()
 {
 	for (int i = 0; i < WALL_COUNT; ++i)
 	{
-		if (burst && walls[i].active)
-			burstWall(i, true);
 		walls[i] = {};
 		syncSolid(i);
 	}
@@ -174,8 +183,8 @@ void hitWall(int slot, int damage)
 		return;
 	Wall& wall = walls[slot];
 	wall.hp = wall.hp > damage ? wall.hp - damage : 0;
-	wall.flash = FLASH_TICKS;
-	audioPlaySfx(SFX_ENEMY_HIT);
+	if (!wall.flash)
+		wall.flash = FLASH_TICKS;
 	if (wall.hp == 0)
 	{
 		wall.breaking = BREAK_TICKS;

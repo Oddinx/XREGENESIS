@@ -112,11 +112,12 @@ def build_lighting_assets(devkitpro):
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
-def build_fx_assets():
-    """Turn the shots and the effects into their own small texture."""
+def build_fx_assets(devkitpro):
+    """Pack the shared effects and the special weapons, including Train and the Buster beam."""
     command = [sys.executable, str(ROOT / "tools" / "make_fx_assets.py")]
     print("+ " + " ".join(command))
-    subprocess.run(command, cwd=str(ROOT), check=True)
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
 
 def build_stage_assets():
@@ -231,8 +232,14 @@ def build_intro_boss_assets(devkitpro):
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
+def build_boss_warning_assets(devkitpro):
+    command = [sys.executable, str(ROOT / "tools" / "make_boss_warning_assets.py")]
+    print("+ " + " ".join(command))
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
 def build_weapon_obtain_assets(devkitpro):
-    """Pack the Fire and Swamp weapon obtain screens."""
+    """Pack the weapon obtain screens through Train."""
     command = [sys.executable, str(ROOT / "tools" / "make_weapon_obtain_assets.py")]
     print("+ " + " ".join(command))
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
@@ -328,7 +335,7 @@ def main():
     print(f"make:      {make}")
 
     build_assets()
-    build_fx_assets()
+    build_fx_assets(devkitpro)
     build_lighting_assets(devkitpro)
     build_stage_assets()
     build_bg_assets(devkitpro)
@@ -344,6 +351,7 @@ def main():
     build_vile_assets(devkitpro)
     build_fire_boss_assets(devkitpro)
     build_intro_boss_assets(devkitpro)
+    build_boss_warning_assets(devkitpro)
     build_dialog_assets(devkitpro)
     build_upgrade_pod_assets(devkitpro)
     build_weapon_obtain_assets(devkitpro)

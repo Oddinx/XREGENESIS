@@ -25,7 +25,7 @@ void frostParticlesDraw(float ox, float oy);
 
 bool advance(SpriteAnim& anim);
 void drawClip(const SpriteAnim& anim, float x, float y, bool flipX = false,
-              const C2D_ImageTint* tint = nullptr);
+              const C2D_ImageTint* tint = nullptr, C2D_Image litFrame = {});
 void smoke(float x, float y, bool flip = false);
 void moveFlying(Enemy& e, float dt, float dx, float dy, float halfW, float halfH);
 // A box nothing can touch, for enemies that exist but are not in play yet.

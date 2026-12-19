@@ -65,12 +65,18 @@ typedef enum
 	SHOT_SNOW,
 	SHOT_SNOW_CHARGED,
 	SHOT_DESERT,
-	SHOT_DESERT_CHARGED
+	SHOT_DESERT_CHARGED,
+	SHOT_TRAIN,
+	SHOT_TRAIN_CHARGED,
+	SHOT_CHARGE_BEAM
 } ShotKind;
 
 enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS, BUSTER_TRAIN_GIMMICK, BUSTER_TRAIN_BOSS };
 
 constexpr int DESERT_SHOT_HIT_WORDS = 3; // One bit per Desert wall or rack.
+
+/* The most targets one shot remembers touching. */
+constexpr int MAX_SHOT_HITS = 8;
 
 /* One shot. */
 typedef struct
@@ -111,8 +117,10 @@ typedef struct
 	float targetVx;   /* the speed the shot eases towards */
 	float targetVy;
 	float landTimer;  /* the seconds a shot has rested on the floor */
-	BusterTarget lastTarget; /* the target the shot hit last, so it hits it only once */
-	int lastIndex;
+	BusterTarget homingTarget;
+	int homingIndex;
+	uint32_t contacts[MAX_SHOT_HITS];
+	int contactCount;
 	uint8_t swampHits;
 	uint32_t desertHits[DESERT_SHOT_HIT_WORDS];
 	uint32_t multipartEnemyHits; // A projectile can hit only one part of each enemy.
@@ -126,8 +134,15 @@ struct MuzzleFlash
 	int ticks;
 };
 
-/* The most targets one shot remembers having hit. */
-#define MAX_SHOT_HITS 8
+struct BusterHoming
+{
+	float x, y;
+	BusterTarget previousTarget;
+	int previousIndex;
+	float bestDistance;
+	float targetX, targetY;
+	bool locked;
+};
 
 struct BusterSweep
 {
@@ -146,6 +161,7 @@ struct BusterSweep
 	uint32_t multipartEnemyHits;
 	int part; // 0 for targets with one pool of HP.
 	uint32_t trainBossHits;
+	BusterHoming* homing;
 
 	void test(float left, float top, float right, float bottom,
 	          BusterTarget kind, int slot, bool armor, int hitPart = 0);
@@ -159,6 +175,8 @@ void weaponsSetPlayerFrame(int frame);
 
 /* Fire the shots and move them one step. */
 void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLocked);
+/* Move existing projectiles without updating firing input or charge. */
+void weaponsAdvanceShots(const Player* player, float dt);
 
 /* Step over the unlocked weapons the way L and R do.  A change of weapon ends the charge. */
 void weaponsCycleWeapon(int direction);
@@ -170,12 +188,16 @@ void weaponsCancelCharge(void);
  * leave the picture.  These calls put a volley of the standard fire shot at a place of the
  * picture and move the shots of the pool. */
 using WeaponDemoCollision = bool (*)(float x, float y, float radius);
-void weaponsDemoReset(WeaponDemoCollision solid = nullptr, WeaponDemoCollision target = nullptr);
+using WeaponDemoSeek = bool (*)(float x, float y, float halfW, float halfH, float& targetX, float& targetY);
+void weaponsDemoReset(WeaponDemoCollision solid = nullptr, WeaponDemoCollision target = nullptr,
+                      WeaponDemoSeek seek = nullptr);
 void weaponsDemoFireVolley(float x, float y, int direction, int shotType);
 void weaponsDemoSwampShot(float x, float y, int aim);
 void weaponsDemoSnowVolley(float x, float y);
 void weaponsDemoDesertShot(float x, float y);
+void weaponsDemoTrainShot(float x, float y);
 void weaponsDemoUpdate(float dt);
+bool weaponsBusterPodDemo(Player& player, int ticks, const char*& pose);
 
 /* The number of shots that are alive. */
 int weaponsShotCount(void);
@@ -186,7 +208,7 @@ const PlayerShot* weaponsShotAt(int index);
 
 const MuzzleFlash* weaponsMuzzleFlash(void);
 
-/* The level of the charge: 0, 1 or 2. */
+/* The level of the charge: 0 through 3. */
 int weaponsChargeLevel(void);
 
 /* How much of the next level is charged, from 0 to 1. */

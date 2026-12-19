@@ -22,6 +22,9 @@ constexpr int FINAL_CHECKPOINT = 2;
 constexpr int IDLE_TICKS = 12;
 constexpr int JUMP_TIMER_TICKS = 9;
 constexpr int DIALOG_DELAY_TICKS = 90;
+constexpr int HEALTH_PIP_TICKS = 3; // SceneTreeTimer(0.04) expires on the third 60 Hz frame.
+constexpr int BAR_SETTLE_TICKS = 30; // HealthBarBoss/StartFightTimer (0.5 s).
+constexpr int FIGHT_START_TICKS = 66; // WarningLabel/startFightTimer (1.1 s).
 constexpr int CONTACT_DAMAGE = 4;
 constexpr float GRAVITY = 1200.0f;
 constexpr float MAX_FALL_SPEED = 500.0f;
@@ -51,14 +54,18 @@ void spawn()
 	enter(Phase::Appear);
 	train::closeArena();
 	train::gimmicks::dropPlatforms();
-	audioSetBgm(9); // PreBossBattleSong
+	if (!boss.dialogSeen)
+		audioSetBgm(9); // PreBossBattleSong
 }
 
 void move(float dt)
 {
 	float center = boss.x + TRB_BODY_X;
+	// In Godot the boss collides with World. Its scrap walls are on the Objects layer.
+	setWallSolids(false);
 	enemyMoveWalker(center, boss.y, boss.vy, boss.grounded, boss.direction, boss.vx, dt, BODY,
 	                false, false, GRAVITY, MAX_FALL_SPEED);
+	setWallSolids(true);
 	boss.x = center - TRB_BODY_X;
 }
 
@@ -72,6 +79,13 @@ void land(bool arrival)
 		audioPlaySfx(SFX_ENEMY_SOUND1);
 }
 
+void advanceArrivalPose()
+{
+	if (boss.body.id == TRB_LAND && boss.body.frame >= 4)
+		animPlay(boss.body, TRB_IDLE);
+	advance(boss.body);
+}
+
 void appear(float dt)
 {
 	if (!boss.grounded)
@@ -80,9 +94,7 @@ void appear(float dt)
 		if (boss.grounded)
 			land(true);
 	}
-	else if (boss.body.id == TRB_LAND && boss.body.frame >= 4)
-		animPlay(boss.body, TRB_IDLE);
-	advance(boss.body);
+	advanceArrivalPose();
 
 	if (boss.ticks < DIALOG_DELAY_TICKS || !boss.grounded)
 		return;
@@ -98,7 +110,8 @@ void appear(float dt)
 
 void facePlayer(const Player& player)
 {
-	const int direction = player.x - TRAIN_PLAYER_ORIGIN_X < boss.x ? -1 : 1;
+	const float playerX = player.x - TRAIN_PLAYER_ORIGIN_X;
+	const int direction = playerX < boss.x ? -1 : playerX > boss.x ? 1 : boss.direction;
 	if (direction == boss.direction)
 		return;
 	boss.direction = direction;
@@ -122,22 +135,39 @@ void chooseAction()
 	int skip = 0;
 	while (skip < count && options[skip] != boss.previousAction)
 		++skip;
-	const int choice = (int)(randomUnit() * (count - (skip < count)));
+	const int choice = (int)(randomUnit(rng) * (count - (skip < count)));
 	boss.action = boss.previousAction = options[choice + (choice >= skip)];
 }
 
 void idle(const Player& player)
 {
-	if (boss.body.id == TRB_INTRO && boss.body.frame < 20)
+	if (boss.body.id == TRB_INTRO)
+	{
+		if (boss.body.frame == 20)
+			animPlay(boss.body, TRB_IDLE);
 		return;
+	}
 	if (boss.body.id != TRB_LAND || boss.body.frame >= 4)
 		animPlay(boss.body, TRB_IDLE);
 	facePlayer(player);
-	if (++boss.idleTicks >= IDLE_TICKS)
+	if (!boss.idleTicks)
+		boss.idleTicks = IDLE_TICKS;
+}
+
+void intro()
+{
+	advance(boss.body);
+	const int elapsed = boss.ticks - 1;
+	constexpr int musicTick = MAX_HP * HEALTH_PIP_TICKS + BAR_SETTLE_TICKS;
+	if (boss.bar < MAX_HP && elapsed % HEALTH_PIP_TICKS == 0)
 	{
-		boss.idleTicks = 0;
-		chooseAction();
+		++boss.bar;
+		audioPlaySfx(SFX_BAR_TICK);
 	}
+	if (elapsed == musicTick)
+		audioSetBgm(7); // BossBattleSong
+	if (elapsed == musicTick + FIGHT_START_TICKS)
+		enter(Phase::Fight);
 }
 
 void shoot(int clip, int finalFrame)
@@ -166,9 +196,11 @@ void jump(float dt)
 	if (!boss.jumpTicks && (boss.jumped || boss.body.frame == 6))
 	{
 		boss.jumped = true;
-		const float target = boss.x < TRB_SPAWN_X - 80.0f ? TRB_SPAWN_X : TRB_SPAWN_X + LEFT_LANDING_OFFSET;
+		const bool landOnRight = boss.x < TRB_SPAWN_X - 80.0f;
+		const float target = TRB_SPAWN_X + (landOnRight ? 0.0f : LEFT_LANDING_OFFSET);
 		boss.vx = (target - boss.x) / JUMP_FLIGHT_TIME;
-		boss.vy = JUMP_SPEED_Y + GRAVITY * dt; // The walker integrates gravity before moving.
+		// Godot sets takeoff speed after gravity. The walker adds gravity before moving.
+		boss.vy = JUMP_SPEED_Y - GRAVITY * dt;
 		boss.grounded = false;
 		animPlay(boss.body, TRB_IN_AIR);
 		boss.jumpTicks = JUMP_TIMER_TICKS;
@@ -179,18 +211,22 @@ void jump(float dt)
 
 void buildWall()
 {
-	if (boss.body.id != TRB_BUILD_WALL)
+	if (boss.body.id != TRB_BUILD_WALL && wallsFull())
 	{
-		if (wallsFull())
-		{
-			boss.action = Action::Idle;
-			return;
-		}
-		animPlay(boss.body, TRB_BUILD_WALL);
-		spawnWall();
-	}
-	if (boss.body.frame == 10)
 		boss.action = Action::Idle;
+		return;
+	}
+	animPlay(boss.body, TRB_BUILD_WALL);
+	if (boss.body.frame == 0 && !boss.wallCreated)
+	{
+		spawnWall();
+		boss.wallCreated = true;
+	}
+	else if (boss.body.frame == 10)
+	{
+		boss.wallCreated = false;
+		boss.action = Action::Idle;
+	}
 }
 
 void returnToSpawn()
@@ -230,10 +266,16 @@ void fight(const Player& player, float dt)
 	}
 	advance(boss.body);
 	move(dt);
+	// Godot's one-shot idleTimer keeps running through an interruption by Swamp.
+	if (boss.idleTicks && --boss.idleTicks == 0 && boss.action == Action::Idle)
+		chooseAction();
 }
 
-void updateDeath()
+void updateDeath(float dt)
 {
+	updateWalls();
+	if (boss.flashOn && advance(boss.flash))
+		boss.flashOn = false;
 	if (bossDeathFinished())
 	{
 		gameStateDefeatBoss(MAV_TRAIN, false); // Phase 4 grants the weapon.
@@ -244,7 +286,10 @@ void updateDeath()
 		return;
 	advance(boss.body);
 	if (boss.body.frame < 2)
+	{
+		move(dt);
 		return;
+	}
 
 	const bool right = boss.direction > 0;
 	vfxSpawnDebris(right ? TRB_ARM_LEFT_RECT : TRB_ARM_RIGHT_RECT,
@@ -262,16 +307,10 @@ float capsuleHalfWidth(float top, float bottom)
 
 } // namespace
 
-float randomUnit()
-{
-	rng = rng * 1664525u + 1013904223u;
-	return (rng >> 8) / 16777216.0f;
-}
-
 void reset()
 {
-	clearShots(false);
-	clearWalls(false);
+	clearShots();
+	clearWalls();
 	bindShots();
 	const bool seen = boss.dialogSeen;
 	boss = {};
@@ -299,8 +338,12 @@ bool locksControls()
 
 bool freezesWorld()
 {
-	return boss.phase == Phase::Warning || boss.phase == Phase::Dialogue ||
-	       (boss.phase == Phase::Dying && !bossDeathActive());
+	return warningActive() || boss.phase == Phase::Dialogue;
+}
+
+bool warningActive()
+{
+	return boss.phase == Phase::Warning;
 }
 
 bool newWeaponObtain()
@@ -310,18 +353,26 @@ bool newWeaponObtain()
 
 void updateDialogue()
 {
-	if (boss.phase == Phase::Dialogue && dialogSpeakerTalking(DLG_RAIL_RACCOON))
-		advance(boss.mouth);
-	else
-		boss.mouth = { TRB_MOUTH, 0, 0 };
+	if (boss.phase == Phase::Dialogue)
+	{
+		if (dialogSpeakerTalking(DLG_RAIL_RACCOON))
+		{
+			// boss_mouth.gd holds the first body frame while the boss speaks.
+			boss.body = { boss.body.id, 0, 0 };
+			advance(boss.mouth);
+			return;
+		}
+		advanceArrivalPose();
+	}
+	boss.mouth = { TRB_MOUTH, 0, 0 };
 }
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
 	if (player.hp <= 0)
 	{
-		clearShots(false);
-		clearWalls(false);
+		clearShots();
+		clearWalls();
 		boss.flashOn = false;
 		enter(Phase::Dormant);
 		return;
@@ -370,18 +421,13 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 				audioSetBgm(-1);
 			}
 			break;
-		case Phase::Intro:
-			if (advance(boss.body) || (boss.body.id == TRB_INTRO && boss.body.frame >= 20))
-				animPlay(boss.body, TRB_IDLE);
-			if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.bar))
-				enter(Phase::Fight);
-			break;
+		case Phase::Intro: intro(); break;
 		case Phase::Fight:
 			if (!worldFrozen)
 				fight(player, dt);
 			break;
-		case Phase::Dying: updateDeath(); break;
-		case Phase::Exit: break;
+		case Phase::Dying: updateDeath(dt); break;
+		case Phase::Exit: updateWalls(); break;
 	}
 }
 
@@ -399,16 +445,18 @@ void damagePlayer(Player& player)
 
 void trace(BusterSweep& sweep)
 {
-	if (boss.phase != Phase::Fight)
-		return;
-	const float halfW = capsuleHalfWidth(sweep.y - sweep.halfH, sweep.y + sweep.halfH);
-	if (!(sweep.trainBossHits & 1u) && halfW > 0.0f)
+	if (boss.phase == Phase::Fight && !(sweep.trainBossHits & 1u))
 	{
-		const float cy = boss.y + HURT_Y, halfH = HURT_STEM + HURT_RADIUS;
-		sweep.test(boss.x - halfW, cy - halfH, boss.x + halfW, cy + halfH,
-		           BUSTER_TRAIN_BOSS, BOSS_INDEX, boss.invuln > 0);
+		const float halfW = capsuleHalfWidth(sweep.y - sweep.halfH, sweep.y + sweep.halfH);
+		if (halfW > 0.0f)
+		{
+			const float cy = boss.y + HURT_Y, halfH = HURT_STEM + HURT_RADIUS;
+			sweep.test(boss.x - halfW, cy - halfH, boss.x + halfW, cy + halfH,
+			           BUSTER_TRAIN_BOSS, BOSS_INDEX, boss.invuln > 0);
+		}
 	}
-	traceWalls(sweep);
+	if (boss.phase >= Phase::Fight)
+		traceWalls(sweep);
 	traceShots(sweep);
 }
 
@@ -463,9 +511,7 @@ void hit(int index, int damage, WeaponId weapon)
 	{
 		enter(Phase::Dying);
 		animPlay(boss.body, TRB_DYING);
-		clearShots(true);
-		clearWalls(true);
-		boss.flashOn = false;
+		boss.vx = boss.vy = 0.0f;
 		audioStopLoops();
 		return;
 	}
@@ -473,6 +519,7 @@ void hit(int index, int damage, WeaponId weapon)
 	boss.weakness = weapon == WEAPON_SWAMP;
 	if (boss.weakness && boss.grounded && (boss.body.id == TRB_IDLE || boss.body.id == TRB_BUILD_WALL))
 	{
+		boss.wallCreated = false;
 		boss.action = Action::Hurt;
 		boss.vx = boss.vy = 0.0f;
 	}

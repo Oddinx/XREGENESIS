@@ -36,6 +36,17 @@ constexpr int LEMON_DAMAGE = 2;
 constexpr int MID_CHARGE_DAMAGE = 4;
 constexpr int FULL_CHARGE_DAMAGE = 8;
 
+constexpr unsigned BOSS_TARGETS =
+	(1u << BUSTER_BEE_BLADER) | (1u << BUSTER_VILE) | (1u << BUSTER_INTRO_BOSS) |
+	(1u << BUSTER_FIRE_BOSS) | (1u << BUSTER_SWAMP_BOSS) | (1u << BUSTER_SNOW_BOSS) |
+	(1u << BUSTER_DESERT_BOSS) | (1u << BUSTER_TRAIN_BOSS);
+
+static bool isBossTarget(BusterTarget kind, int slot)
+{
+	return (BOSS_TARGETS & (1u << kind)) &&
+	       (kind == BUSTER_BEE_BLADER || kind == BUSTER_VILE || slot == 0);
+}
+
 namespace weapons {
 
 PlayerShot s_shots[MAX_PLAYER_SHOTS];
@@ -51,6 +62,7 @@ constexpr int UPGRADED_SHOT_COOLDOWN = 3;     // 0.04 s
 constexpr int UPGRADED_SPECIAL_COOLDOWN = 9;  // 0.15 s
 constexpr int UPGRADED_CHARGE_LEVEL1 = 24;    // 0.4 s
 constexpr int UPGRADED_CHARGE_LEVEL2 = 60;    // 1.0 s after level 1
+int s_chargeTimer3;
 
 bool busterUpgraded()
 {
@@ -60,6 +72,12 @@ bool busterUpgraded()
 int chargeLevel2Frames()
 {
 	return busterUpgraded() ? UPGRADED_CHARGE_LEVEL2 : CHARGE_LEVEL2_FRAMES;
+}
+
+int chargeLevel3Frames()
+{
+	// The Fire upgrade also shortens shotChargeTimer3 (2 s -> 1.6 s).
+	return busterUpgraded() ? 96 : 120;
 }
 
 } // namespace
@@ -72,6 +90,7 @@ int s_specialCooldown;
 int s_frame;
 bool s_targetsEnabled = true;
 WeaponDemoCollision s_demoSolid, s_demoTarget;
+WeaponDemoSeek s_demoSeek;
 int s_wallSparkAnim = -1;
 MuzzleFlash s_muzzleFlash;
 
@@ -93,10 +112,10 @@ struct WeaponOps
 };
 
 const WeaponOps WEAPON_OPS[WEAPON_COUNT] = {
-	/* WEAPON_BUSTER */ { nullptr, busterShoot, busterUpdateShot, [] { return true; } },
+	/* WEAPON_BUSTER */ { chargeBeamReset, busterShoot, busterUpdateShot, [] { return true; } },
 	/* WEAPON_AIR    */ {},
 	/* WEAPON_FIRE   */ { fireReset, fireShoot, fireUpdateShot, fireCanCharge },
-	/* WEAPON_TRAIN  */ {},
+	/* WEAPON_TRAIN  */ { trainWeaponReset, trainShoot, trainUpdateShot, nullptr },
 	/* WEAPON_WATER  */ {},
 	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr },
 	/* WEAPON_DESERT */ { desertWeaponReset, desertShoot, desertUpdateShot, nullptr },
@@ -255,7 +274,6 @@ PlayerShot* allocateShot()
 			memset(&s_shots[i], 0, sizeof(s_shots[i]));
 			s_shots[i].active = 1;
 			s_shots[i].bornFrame = s_frame;
-			s_shots[i].lastTarget = BUSTER_NO_TARGET;
 			return &s_shots[i];
 		}
 	}
@@ -283,7 +301,7 @@ void armShot(Player* p, PlayerShot* s)
 void cancelCharge()
 {
 	audioSetChargeLoop(false);
-	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = 0;
+	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = s_chargeTimer3 = 0;
 }
 
 } // namespace weapons
@@ -297,6 +315,7 @@ void weaponsReset(void)
 	s_chargeLevel = 0;
 	s_chargeTimer = 0;
 	s_chargeTimer2 = 0;
+	s_chargeTimer3 = 0;
 	s_cooldown = 0;
 	s_specialCooldown = 0;
 	s_muzzleFlash = {};
@@ -306,6 +325,7 @@ void weaponsReset(void)
 	s_wallSparkAnim = vfxFindAnim("wallSpark");
 	s_targetsEnabled = true;
 	s_demoSolid = s_demoTarget = nullptr;
+	s_demoSeek = nullptr;
 	for (const WeaponOps& ops : WEAPON_OPS)
 		if (ops.reset)
 			ops.reset();
@@ -361,6 +381,27 @@ float weaponsChargeProgress(void)
 void BusterSweep::test(float left, float top, float right, float bottom,
                        BusterTarget kind, int slot, bool armor, int hitPart)
 {
+	if (homing)
+	{
+		const bool locked = kind == homing->previousTarget && slot == homing->previousIndex;
+		if (homing->locked || (kind != BUSTER_ENEMY && !isBossTarget(kind, slot)))
+			return;
+		if (!locked && (right <= fromX || left >= toX || bottom <= y - halfH || top >= y + halfH))
+			return;
+		const float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
+		const float dx = cx - homing->x, dy = cy - homing->y;
+		const float distance = dx * dx + dy * dy;
+		if (locked || distance < homing->bestDistance)
+		{
+			homing->locked = locked;
+			homing->bestDistance = distance;
+			homing->targetX = cx;
+			homing->targetY = cy;
+			target = kind;
+			index = slot;
+		}
+		return;
+	}
 	left -= halfW;
 	right += halfW;
 	if (y + halfH <= top || y - halfH >= bottom ||
@@ -456,9 +497,12 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 
 static void traceTargets(BusterSweep& sweep)
 {
-	for (const BusterTargetOps& ops : BUSTER_TARGETS)
-		if (ops.trace)
-			ops.trace(sweep);
+	for (unsigned i = BUSTER_ENEMY; i < sizeof(BUSTER_TARGETS) / sizeof(*BUSTER_TARGETS); ++i)
+	{
+		if (sweep.homing && i != BUSTER_ENEMY && !(BOSS_TARGETS & (1u << i)))
+			continue;
+		BUSTER_TARGETS[i].trace(sweep);
+	}
 }
 
 static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, PlayerShot& shot)
@@ -484,12 +528,32 @@ constexpr float SWAMP_HIT_LIFE = 5.0f / 15.0f;
 
 namespace weapons {
 
+void traceWeaponTargets(BusterSweep& sweep)
+{
+	traceTargets(sweep);
+}
+
+void hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage)
+{
+	if (sweep.armored)
+	{
+		audioPlaySfx(SFX_DEFLECT);
+		return;
+	}
+	const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
+	const int damage = isBossTarget(sweep.target, sweep.index) ? bossDamage :
+	                   hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
+	if (hit.apply(sweep, damage, shot.weapon))
+		feRefreshSolids();
+}
+
 static BusterCharge busterCharge(ShotKind kind)
 {
 	switch (kind)
 	{
 		case SHOT_CHARGE1: return BusterCharge::Partial;
 		case SHOT_CHARGE2: return BusterCharge::Full;
+		case SHOT_CHARGE_BEAM: return BusterCharge::Full;
 		default: return BusterCharge::None;
 	}
 }
@@ -630,6 +694,11 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 
 static void busterShoot(Player* p, const PlayerInput*, int charge)
 {
+	if (charge == 3)
+	{
+		chargeBeamShoot(p);
+		return;
+	}
 	const ShotKind kind = charge == 0 ? SHOT_LEMON : charge == 2 ? SHOT_CHARGE2 : SHOT_CHARGE1;
 	int dir;
 	int travel;
@@ -723,6 +792,8 @@ static void busterShoot(Player* p, const PlayerInput*, int charge)
 
 static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 {
+	if (shot.kind == SHOT_CHARGE_BEAM)
+		return chargeBeamUpdate(shot, dt);
 	shot.life -= dt;
 
 	if (!shot.hit)
@@ -784,6 +855,12 @@ static void updateShots(float dt, const Player* player = nullptr)
 	}
 }
 
+void weaponsAdvanceShots(const Player* player, float dt)
+{
+	++s_frame;
+	updateShots(dt, player);
+}
+
 static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 {
 	const WeaponId weapon = gameState.currentWeapon;
@@ -829,6 +906,11 @@ static void holdShot(void)
 			audioSetChargeLoop(true);
 		}
 	}
+	else if (s_chargeLevel == 2 && gameState.currentWeapon == WEAPON_BUSTER &&
+	         (gameState.upgradesUnlocked & UPGRADE_BUSTER2) && ++s_chargeTimer3 >= chargeLevel3Frames())
+	{
+		s_chargeLevel = 3;
+	}
 }
 
 void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLocked)
@@ -872,7 +954,7 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 
 		s_chargeLevel = 0;
 		s_chargeTimer = 0;
-		s_chargeTimer2 = 0;
+		s_chargeTimer2 = s_chargeTimer3 = 0;
 	}
 	else if (input->shotPressed && s_cooldown == 0 && !traversingLadderTop)
 	{
@@ -903,15 +985,16 @@ void weaponsCancelCharge(void)
 	cancelCharge();
 }
 
-void weaponsDemoReset(WeaponDemoCollision solid, WeaponDemoCollision target)
+void weaponsDemoReset(WeaponDemoCollision solid, WeaponDemoCollision target, WeaponDemoSeek seek)
 {
 	memset(s_shots, 0, sizeof(s_shots));
-	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = 0;
+	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = s_chargeTimer3 = 0;
 	s_cooldown = s_specialCooldown = 0;
 	s_muzzleFlash = {};
 	s_targetsEnabled = false;
 	s_demoSolid = solid;
 	s_demoTarget = target;
+	s_demoSeek = seek;
 	audioSetChargeLoop(false);
 }
 
@@ -935,6 +1018,5 @@ void weaponsDemoDesertShot(float x, float y)
 
 void weaponsDemoUpdate(float dt)
 {
-	++s_frame;
-	updateShots(dt);
+	weaponsAdvanceShots(nullptr, dt);
 }

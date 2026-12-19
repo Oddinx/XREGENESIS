@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "boss_vile.h"
+#include "boss_hud.h"
 #include "boss_hit_fx.h"
 #include "boss_vile_data.h"
 #include "camera.h"
@@ -143,21 +144,7 @@ void vileDrawOverlay(float viewX, float viewY, float viewWidth, float viewHeight
 	const u32 baseline = C2D_WithColor | C2D_AtBaseline | C2D_AlignCenter;
 	if (s_warn < WARNING_TICKS)
 	{
-		static const float keys[][2] = { { 0.0f, 0.86f }, { 0.2f, 0.86f }, { 0.9f, 0.20f },
-		                                 { 1.5667f, 0.86f }, { 2.3f, 0.20f }, { 3.0f, 0.86f }, { 3.8f, 0.0f } };
-		const float t = s_warn / 60.0f;
-		float alpha = 0.0f;
-		for (int i = 0; i < 6; ++i)
-			if (t >= keys[i][0] && t < keys[i + 1][0])
-				alpha = keys[i][1] + (keys[i + 1][1] - keys[i][1]) *
-				        (t - keys[i][0]) / (keys[i + 1][0] - keys[i][0]);
-		// Frame 0 of the clip is the blank frame, so the six letters runs 1..6.
-		int frame = s_warn * 13 / 60;
-		if (frame > 6)
-			frame = 6;
-		C2D_ImageTint tint;
-		C2D_AlphaImageTint(&tint, alpha);
-		drawFrame(VILE_WARNING, frame, viewX + viewWidth * 0.5f, viewY + viewHeight * 0.5f, false, &tint);
+		bossHud::drawWarning(s_warn, viewX, viewY, viewWidth, viewHeight);
 		return;
 	}
 	if (!vileStageClear())

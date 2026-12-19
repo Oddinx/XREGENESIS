@@ -20,13 +20,6 @@ const TrainBossStep& currentFrame(const SpriteAnim& anim)
 	return trainBossSteps[trainBossAnims[anim.id].start + anim.frame];
 }
 
-bossHud::WarningFrame warningFrame(int frame)
-{
-	const TrainBossStep& step = trainBossSteps[trainBossAnims[TRB_WARNING].start + frame];
-	return step.rect < 0 ? bossHud::WarningFrame{} :
-	                      bossHud::WarningFrame{ image(step.rect), step.centerX2, step.centerY2 };
-}
-
 } // namespace
 
 bool load()
@@ -44,8 +37,8 @@ bool load()
 
 void exit()
 {
-	clearShots(false);
-	clearWalls(false);
+	clearShots();
+	clearWalls();
 	boss = {};
 	if (texture.data)
 	{
@@ -93,9 +86,14 @@ void drawFrame(const SpriteAnim& anim, const TrainBossPose& pose, float x, float
 
 void draw(float ox, float oy)
 {
-	if (boss.phase < Phase::Appear || boss.phase == Phase::Exit || bossDeathSpriteHidden())
+	if (boss.phase < Phase::Appear)
 		return;
 	drawWalls(ox, oy);
+	if (boss.phase == Phase::Exit || bossDeathSpriteHidden())
+	{
+		drawShots(ox, oy);
+		return;
+	}
 
 	C2D_ImageTint tint;
 	const C2D_ImageTint* use = nullptr;
@@ -108,6 +106,7 @@ void draw(float ox, float oy)
 	bodyPose.x = boss.spriteX;
 	bodyPose.flip = boss.direction > 0;
 	drawFrame(boss.body, bodyPose, boss.x + ox, boss.y + oy, false, use);
+	drawShots(ox, oy);
 	if (boss.phase == Phase::Dialogue && dialogSpeakerTalking(DLG_RAIL_RACCOON))
 		drawFrame(boss.mouth, TRB_MOUTH_POSE, boss.x + bodyPose.x + ox, boss.y + bodyPose.y + oy, false);
 	if (boss.flashOn)
@@ -124,7 +123,7 @@ void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 	if (!texture.data)
 		return;
 	if (boss.phase == Phase::Warning)
-		bossHud::drawWarning(boss.ticks, viewX, viewY, viewWidth, viewHeight, warningFrame);
+		bossHud::drawWarning(boss.ticks, viewX, viewY, viewWidth, viewHeight);
 	if (boss.phase < Phase::Intro || boss.phase == Phase::Exit)
 		return;
 	const int shown = boss.phase == Phase::Intro ? boss.bar : boss.hp;

@@ -1,7 +1,9 @@
 """Pack the Intro Stage combat sprites and extract its enemy placements."""
 
+import math
 import re
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +12,7 @@ from PIL import Image
 import audit_godot_stage as godot
 from ambient_palette import bake_ambient
 from make_stage_assets import find_devkitpro, find_tex3ds
+from sprite_lighting import bake_sprite_frames, scene_light
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -521,12 +524,9 @@ def light_intro_ball_frame(frame, cx2, cy2, flipped, ambient, sprite_origin, lig
     return result
 
 
-def pack_intro_ball_appearance(extra, steps, animations):
-    """Add Intro's lit facings while preserving the shared slots and their original colors."""
+def append_intro_ball_appearance(extra, boxes, frames, steps, animations):
+    """Add Intro's lit facings using the original pixels."""
     ambient, sprite_origin, lights = intro_ball_lights()
-    baked = bake_ambient(extra.image)
-    boxes = [(x, y, x + w, y + h) for x, y, w, h in extra.rects]
-    frames = [baked.crop(box) for box in boxes]
     for name, start, count, loop in tuple(animations):
         if name not in ("BALL_DE_VOUX_WALK", "BALL_DE_VOUX_TURN"):
             continue
@@ -537,6 +537,61 @@ def pack_intro_ball_appearance(extra, steps, animations):
                 steps.append((len(frames), ticks, cx2, cy2))
                 frames.append(light_intro_ball_frame(frame, cx2, cy2, flip, ambient, sprite_origin, lights))
 
+
+def append_train_bomb_appearance(extra, boxes, frames, steps, animations):
+    exts, _, bomb = godot.parse(SOURCE / "scenes/FX/copter_shot.tscn")
+    _, _, train = godot.parse(SOURCE / "scenes/Levels/train_level.tscn")
+    ambient_light = train["AmbientLight"]
+    assert ambient_light.props["blend_mode"] == "1"
+    ambient_energy = float(ambient_light.props["energy"])
+    menu = (SOURCE / "scripts/Menu/stage_select.gd").read_text(encoding="utf-8")
+    ambient_level = float(re.search(r"GameManager\.ambient_level = ([\d.]+)\s+if GameManager\.train_level_complete:", menu)[1])
+    script = (SOURCE / "scripts/FX/copter_shot.gd").read_text(encoding="utf-8")
+    initial, off, flash = map(float, re.findall(r"glow_light\.energy = ([\d.]+)", script))
+    base_glow = float(bomb["GlowLight"].props.get("energy", 1))
+    white = scene_light(SOURCE, exts, bomb, "SelfLight", energy_offset=ambient_level)
+    for phase, strength in (("DIM", off), ("INITIAL", initial + ambient_level), ("FLASH", flash)):
+        red = scene_light(SOURCE, exts, bomb, "GlowLight", energy_offset=strength - base_glow)
+        append_train_bomb_frames(extra, boxes, frames, steps, animations, bomb, phase, (white, red), ambient_energy)
+    append_train_bomb_frames(extra, boxes, frames, steps, animations, bomb, "UNLIT", (), 0)
+
+    interval = Decimal(bomb["lightFlashTimer"].props["wait_time"])
+    threshold = Decimal(re.search(r"light_flash_timer\.wait_time > ([\d.]+)", script)[1])
+    decrement = Decimal(re.search(r"light_flash_timer\.wait_time -= ([\d.]+)", script)[1])
+    toggles = []
+    elapsed = 0
+    while interval > threshold:
+        elapsed += math.ceil(interval * 60)
+        toggles.append(elapsed)
+        interval -= decrement
+    return toggles, math.ceil(interval * 60)
+
+
+def append_train_bomb_frames(extra, boxes, frames, steps, animations, bomb, phase, lights, ambient):
+    for name, start, count, loop in tuple(animations):
+        if name not in ("COPTER_BOMB_IDLE", "COPTER_BOMB_COUNTDOWN"):
+            continue
+        if name == "COPTER_BOMB_IDLE" and phase in ("DIM", "FLASH"):
+            continue
+        animations.append((f"TRAIN_{name}_{phase}", len(steps), count, loop))
+        for rect, ticks, cx2, cy2 in steps[start:start + count]:
+            if rect < 0:
+                steps.append((rect, ticks, cx2, cy2))
+                continue
+            frame = extra.image.crop(boxes[rect])
+            lit = next(bake_sprite_frames([frame], bomb, "AnimatedSprite2D", lights,
+                                          ambient_energy=ambient, placement=(cx2 / 2, cy2 / 2)))
+            steps.append((len(frames), ticks, cx2, cy2))
+            frames.append(lit)
+
+
+def pack_extra_appearance(extra, steps, animations):
+    # Preserve the original logical indices and colors of the existing extra sprites.
+    baked = bake_ambient(extra.image)
+    boxes = [(x, y, x + w, y + h) for x, y, w, h in extra.rects]
+    frames = [baked.crop(box) for box in boxes]
+    append_intro_ball_appearance(extra, boxes, frames, steps, animations)
+    flash_ticks, fast_ticks = append_train_bomb_appearance(extra, boxes, frames, steps, animations)
     # Pack taller sprites first and keep the logical rectangle indices used by existing clips.
     packed = Atlas()
     packed_indices = [0] * len(frames)
@@ -544,6 +599,7 @@ def pack_intro_ball_appearance(extra, steps, animations):
         packed_indices[i] = packed.add(frames[i])
     extra.image = packed.image
     extra.rects = [packed.rects[i] for i in packed_indices]
+    return flash_ticks, fast_ticks
 
 
 def main():
@@ -569,7 +625,7 @@ def main():
     for part in (7, 8):
         with Image.open(SOURCE / f"assets/sprites/Enemies/smasher/BrokenPart{part}.png") as image:
             smasher_claws.append(extra.add(image.convert("RGBA")) + extra_rect_start)
-    pack_intro_ball_appearance(extra, extra_steps, extra_anims)
+    bomb_flash_ticks, bomb_fast_ticks = pack_extra_appearance(extra, extra_steps, extra_anims)
     anims.extend((name, start + len(steps), count, loop) for name, start, count, loop in extra_anims)
     steps.extend((i + extra_rect_start if i >= 0 else -1, ticks, x2, y2)
                  for i, ticks, x2, y2 in extra_steps)
@@ -621,6 +677,8 @@ constexpr int GAMEPLAY_RECT_COUNT = {len(atlas.rects) + len(extra.rects)};
 constexpr int ENEMIES_EXTRA_RECT_START = {extra_rect_start};
 constexpr int HUD_MAX_HP = {HUD_MAX_HP};
 constexpr int HUD_FILL_ROW = {HUD_FILL_ROW};
+constexpr int TRAIN_BOMB_FLASH_TICKS[] = {{ {", ".join(map(str, bomb_flash_ticks))} }};
+constexpr int TRAIN_BOMB_FAST_FLASH_TICKS = {bomb_fast_ticks};
 
 struct GameplayRect {{ int x, y, w, h; }};
 struct GameplayStep {{ int rect, ticks, centerX2, centerY2; }};

@@ -13,6 +13,7 @@ extern const ShotDef COPTER_BOMB_DEF;
 extern const ShotDef CARRIER_CARGO_DEF;
 extern const ShotDef CARRIER_MISSILE_DEF;
 extern const ShotDef CANNON_BALL_DEF;
+void punchCarrierCargo(float x, float y, int damage);
 
 inline bool advance(SpriteAnim& anim)
 {

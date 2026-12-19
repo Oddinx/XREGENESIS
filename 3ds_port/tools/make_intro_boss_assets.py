@@ -10,12 +10,11 @@ from PIL import Image
 from ambient_palette import bake_ambient
 from make_beeblader_assets import numbers, rect
 from make_gameplay_assets import (
-    ATLAS_SIZE, ROOT, SOURCE, Atlas, pack_animations, sections, table_rows,
+    ATLAS_SIZE, ROOT, SOURCE, Atlas, sections, table_rows,
 )
 from make_stage_assets import find_devkitpro, find_tex3ds
 
 SPRITES = SOURCE / "assets/sprites/Enemies/intro_boss"
-ANIMATIONS = {"scenes/Menu/warning_label.tscn": {"default": "IB_WARNING"}}
 
 
 def grab(text, pattern, what):
@@ -143,10 +142,6 @@ def main():
             frames.append((atlas.add(image), tick, cx, cy))
         animations.append((name, start, len(entries), int(loop)))
     debris = {key: atlas.add(image) for key, image in debris_images.items()}
-    warn_frames, warn_anims = pack_animations(atlas, ANIMATIONS, trim=True)
-    base = len(frames)
-    frames.extend(warn_frames)
-    animations.extend((n, st + base, c, lp) for n, st, c, lp in warn_anims)
 
     bars = SOURCE / "assets/sprites/Menus/HealthBars"
     with Image.open(bars / "emptyBossBar.png") as src:
@@ -167,11 +162,8 @@ def main():
         frames.append((len(atlas.rects) - 1, 600, 0, 0))
     animations.append(("IB_TRUCK", truck_start, 4, 0))
 
-    # The warning and the boss bar keep their full colour instead of the stage lighting.
+    # Keep the HUD colours independent of stage lighting.
     raw = {bar_rect, pip_rect}
-    for name, start, count, _ in animations:
-        if name == "IB_WARNING":
-            raw |= {frames[start + i][0] for i in range(count)}
 
     output = ROOT / "romfs/boss_intro.t3x"
     header = ROOT / "generated/boss_intro_data.h"

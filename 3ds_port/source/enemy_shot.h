@@ -60,7 +60,7 @@ struct ShotDef
 	float margin;                                          // despawn distance from the view
 	void (*update)(Shot& s, float dt);                     // movement; may deactivate the shot
 	void (*touch)(Shot& s, Player* player);                // contact with the player
-	void (*draw)(const Shot& s, const C2D_Image* images, float ox, float oy);
+	void (*draw)(const Shot& s, const C2D_Image* images, float ox, float oy); // null = drawn by the owning encounter
 	void (*onExpire)(Shot& s);                             // null = nothing; life or view ran out
 };
 

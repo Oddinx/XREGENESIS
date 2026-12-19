@@ -19,7 +19,8 @@ from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
 from make_snow_stage_assets import pow2, rect_sizes
 from make_swamp_stage_assets import blocked_spawn, centered_rect, cpp_float, float_row, modulation, row, rows, sub_id
-from sprite_lighting import light_profile
+from ride_armor_assets import pack_lit_ride_armor
+from sprite_lighting import bake_sprite_frames, light_profile, scene_light
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/train_level.tscn"
@@ -31,6 +32,8 @@ LAYERS = ("Back", "Back2", "Mid", "Front")
 DOOR = "scenes/Objects/door.tscn"
 INSTANT_DEATH = "scenes/Enemies/instant_death.tscn"
 PLAYER_ORIGIN_X = 19
+# stage_select.gd assigns this separately from the directional light's energy.
+AMBIENT_LEVEL = 0.3
 
 # Godot's Mid/Back/Back2 TileMapLayers sit at x = -8 and Front sits at x = +8.
 # Shifting every exported X coordinate by +8 aligns Mid/Back/Back2 to tx = 0
@@ -149,10 +152,14 @@ constexpr StageTileAnimation trainTileAnimations[] = {{
     return data, report, spawn
 
 
-def export_tile_lights(exts, nodes, cells, report):
+def ambient_energy(nodes):
     ambient = nodes["AmbientLight"]
     assert ambient.type == "DirectionalLight2D" and ambient.props["blend_mode"] == "1"
-    base = round(255 * (1 - float(ambient.props["energy"])))
+    return float(ambient.props["energy"])
+
+
+def export_tile_lights(exts, nodes, cells, report):
+    base = round(255 * (1 - ambient_energy(nodes)))
     masks = {name: int(nodes[f"Tileset/{name}"].props["light_mask"]) for name in LAYERS}
     vertices = {name: defaultdict(int) for name in LAYERS}
     small_light = "scenes/FX/small_light.tscn"
@@ -273,6 +280,8 @@ def export_navigation(exts, nodes, data, report, spawn):
 
     shake_wait = float(nodes["trainShakeTimer"].props.get("wait_time", "2.5"))
     shake_ticks = round(shake_wait * 60)
+    pod_x, pod_y = godot.world_pos(nodes["Objects/UpgradePod"], nodes)
+    pod_x += WORLD_DX
 
     door_rows = [row([row([str(i), cpp_float(x), float_row(trigger), str(sound).lower()]),
                       cpp_float(y), float_row(solid)])
@@ -286,6 +295,8 @@ def export_navigation(exts, nodes, data, report, spawn):
 
 constexpr float TRAIN_PLAYER_ORIGIN_X = {cpp_float(PLAYER_ORIGIN_X)};
 constexpr float TRAIN_WORLD_DX = {cpp_float(WORLD_DX)};
+constexpr float TRAIN_POD_X = {cpp_float(pod_x)};
+constexpr float TRAIN_POD_Y = {cpp_float(pod_y)};
 constexpr float TRAIN_SPAWN_X = {cpp_float(spawn[0])};
 constexpr float TRAIN_SPAWN_Y = {cpp_float(spawn[1])};
 constexpr int TRAIN_MID_LAYER = {LAYERS.index("Mid")};
@@ -315,14 +326,17 @@ constexpr TrainChip trainChips[] = {{
 {rows(row([str(id_), *map(cpp_float, pos)]) for id_, pos in chips)}
 }};
 ''')
-    export_warps(data, report, spawn, shutters, kills)
+    export_warps(data, report, spawn, shutters, kills, (pod_x, pod_y))
 
 
-def export_warps(data, report, spawn, shutters, kills):
+def export_warps(data, report, spawn, shutters, kills, pod):
     last = shutters[-1]
     targets = [("START", 0, *spawn)]
     targets += [(f"CP{i}", i, x + PLAYER_ORIGIN_X + WORLD_DX, y)
                 for i, (_, x, y, _) in enumerate(CHECKPOINTS, 1)]
+    pod_x, pod_y = pod
+    checkpoint = sum(pod_x >= trigger + WORLD_DX for trigger, *_ in CHECKPOINTS)
+    targets.insert(checkpoint + 1, ("UPGRADE POD", checkpoint, round(pod_x - 112), round(pod_y)))
     targets.append(("BOSS ENTRY", len(CHECKPOINTS), int(last[4][0]) - stage.TILE_SIZE, int(last[3][3])))
     warps = []
     obstacles = kills + [door[3] for door in shutters]
@@ -393,8 +407,8 @@ constexpr float TRAIN_HEART_Y = {cpp_float(heart[1])};
     print(f"Train enemies: {len(entries)} Normal markers, Heart Tank #46 at {heart}")
 
 
-def export_enemy_atlas(tex3ds):
-    atlas = FitAtlas(511, 511)
+def export_enemy_atlas(tex3ds, nodes):
+    atlas = FitAtlas(511, 1023)
     steps, clips = pack_animations(atlas, ENEMY_SCENES, trim=True, cumulative_timing=ENEMY_SCENES)
 
     def sprite(path):
@@ -415,6 +429,8 @@ def export_enemy_atlas(tex3ds):
                           ((5, 10, -1), (0, -5, -1), (10, -10, -1), (5, 5, 1), (-2, -15, 1), (9, 0, 1)), 1)]
     cargo_rect = sprite(f"{drop}/drop.png")
     cannon_rect = sprite("assets/sprites/FX/smallCannonBall.png")
+    ride_armor = pack_lit_ride_armor(atlas, RES, ambient_energy=ambient_energy(nodes),
+                                    ambient_level=AMBIENT_LEVEL)
     atlas.layout()
     width = max(8, pow2(max(x + w + 1 for x, _, w, _ in atlas.rects)))
     height = max(8, pow2(max(y + h + 1 for _, y, _, h in atlas.rects)))
@@ -442,6 +458,9 @@ constexpr EnemyClip clips[] = {{
 }};
 constexpr int CARGO_RECT = {cargo_rect};
 constexpr int CANNON_BALL_RECT = {cannon_rect};
+constexpr int rideArmorLitRects[][2] = {{
+{table_rows(ride_armor)}
+}};
 {debris_tables}
 
 }} // namespace train::enemies
@@ -487,6 +506,35 @@ constexpr TrainMountainLayer trainMountainLayers[] = {{
 ''')
 
 
+def object_lights(scene, names):
+    exts, _, nodes = godot.parse(RES / scene)
+    return nodes, [scene_light(RES, exts, nodes, name, energy_offset=AMBIENT_LEVEL) for name in names]
+
+
+def foreground_light(nodes):
+    tower_light = nodes["Parallax/Foreground2/PassingTower/BackgroundLight1"]
+    blocks = dict(sections(SCENE.read_text(encoding="utf-8")))
+    texture = particle_resource(blocks, "GradientTexture2D", tower_light.props["texture"])
+    gradient = particle_resource(blocks, "Gradient", texture["gradient"])
+    # This gradient is solid white. Its scaled rectangle supplies a band of constant light.
+    assert particle_values(gradient["colors"]) == (1.0,) * 8
+    sx, sy = godot.vec(tower_light, "scale", (1, 1))
+    half_w = float(texture.get("width", 64)) * sx / 2
+    half_h = float(texture.get("height", 64)) * sy / 2
+    strength = round(255 * float(tower_light.props["energy"]))
+    tower_parallax = nodes["Parallax/Foreground2"]
+    ox, oy = godot.vec(tower_parallax, "scroll_offset")
+    lx, ly = godot.world_pos(tower_light, nodes)
+    repeat_x, _ = godot.vec(tower_parallax, "repeat_size")
+    assert half_w >= repeat_x / 2
+
+    def sample(x, y):
+        # Both foreground objects share the repeating band's vertical coverage.
+        return (strength,) * 3 if -half_h <= y < half_h else (0, 0, 0)
+
+    return int(tower_light.props["range_item_cull_mask"]), (lx + ox, ly + oy), sample
+
+
 def export_art_and_parallax(tex3ds, exts, nodes):
     # train_bg.t3x: Door animations, TrainRail, PassingTower, PassingTower2
     art = FitAtlas(1024, 512)
@@ -494,19 +542,36 @@ def export_art_and_parallax(tex3ds, exts, nodes):
         DOOR: {("SpriteFrames_rysus", name): f"TRAIN_DOOR_{name.upper()}"
                for name in ("default", "open", "closed")},
     })
+    energy = ambient_energy(nodes)
+    door, door_lights = object_lights(DOOR, ("SelfLight",))
+    lit_steps = [
+        art.add(next(bake_sprite_frames([art.images[index]], door, "AnimatedSprite2D", door_lights,
+                                        ambient_energy=energy))) if index >= 0 else -1
+        for index, *_ in steps
+    ]
 
     def load_tex(rel_path):
         with Image.open(RES / rel_path) as src:
             return src.convert("RGBA")
 
-    rail_img = load_tex("assets/sprites/Map/TrainLevel/TrainRail.png")
+    rail = "Parallax/Foreground1/TrainRail"
+    tower_front = "Parallax/Foreground2/PassingTower"
+    tower_back = "Parallax/Background7/PassingTowerBack"
+    band = foreground_light(nodes)
+    rail_img = load_tex(godot.res_path(nodes[rail].props["texture"], exts))
     rail_rect = art.add(rail_img)
+    # Sample the wide moving band at the rail's center, avoiding a second 1024px texture.
+    rail_y = godot.world_pos(nodes[rail], nodes)[1] + godot.vec(nodes["Parallax/Foreground1"], "scroll_offset")[1]
+    rail_energy = round(255 * (1 - energy) + band[2](0, rail_y - band[1][1])[0])
 
-    tower1_img = load_tex("assets/sprites/Map/TrainLevel/PassingTower.png")
-    tower1_rect = art.add(tower1_img)
+    tower_front_img = load_tex(godot.res_path(nodes[tower_front].props["texture"], exts))
+    tower_front_rect = art.add(tower_front_img)
+    tower_front_lit = art.add(next(bake_sprite_frames(
+        [tower_front_img], nodes, tower_front, [band], ambient_energy=energy,
+        placement=godot.vec(nodes["Parallax/Foreground2"], "scroll_offset"))))
 
-    tower2_img = load_tex("assets/sprites/Map/TrainLevel/PassingTower2.png")
-    tower2_rect = art.add(tower2_img)
+    tower_back_img = load_tex(godot.res_path(nodes[tower_back].props["texture"], exts))
+    tower_back_rect = art.add(tower_back_img)
 
     art.layout()
     crop_atlas(tex3ds, "bg", art)
@@ -531,9 +596,10 @@ def export_art_and_parallax(tex3ds, exts, nodes):
 
     # Landscape/PassingTower1 world placement
     lt = nodes["Landscape/PassingTower1"]
+    assert nodes[tower_back].props["texture"] == lt.props["texture"]
     lt_x, lt_y = godot.world_pos(lt, nodes)
-    lt_x += WORLD_DX - tower1_img.width / 2
-    lt_y -= tower1_img.height / 2
+    lt_x += WORLD_DX - tower_back_img.width / 2
+    lt_y -= tower_back_img.height / 2
     # PassingTower1 tints with self_modulate, which modulation() does not read.
     lt_color = lt.props.get("self_modulate", lt.props.get("modulate", "Color(1, 1, 1, 1)"))
     lt_mod = tuple(round(float(v) * 255) for v in lt_color[6:-1].split(",")[:3])
@@ -559,8 +625,10 @@ constexpr TrainArtRect trainDetailRects[] = {{
 }};
 
 constexpr int TRAIN_RAIL_RECT = {rail_rect};
-constexpr int TRAIN_TOWER_BACK_RECT = {tower1_rect};
-constexpr int TRAIN_TOWER_FRONT_RECT = {tower2_rect};
+constexpr unsigned char TRAIN_RAIL_LIT_BRIGHTNESS = {rail_energy};
+constexpr int TRAIN_TOWER_BACK_RECT = {tower_back_rect};
+constexpr int TRAIN_TOWER_FRONT_RECT = {tower_front_rect};
+constexpr int TRAIN_TOWER_FRONT_LIT_RECT = {tower_front_lit};
 constexpr int TRAIN_STAR_RECTS[4] = {{ {star_rects[0]}, {star_rects[1]}, {star_rects[2]}, {star_rects[3]} }};
 constexpr int TRAIN_FOREST_LEFT_RECT = {forest_left_rect};
 constexpr int TRAIN_FOREST_RIGHT_RECT = {forest_right_rect};
@@ -576,6 +644,7 @@ enum TrainAnimId {{ {anim_enum} }};
 constexpr TrainAnimStep trainAnimSteps[] = {{
 {table_rows(steps)}
 }};
+constexpr int trainDoorLitRects[] = {{ {", ".join(map(str, lit_steps))} }};
 constexpr TrainAnimDef trainAnims[] = {{
 {anim_rows}
 }};
@@ -694,6 +763,51 @@ constexpr DialogLine trainIntroLines[] = {{
 ''')
 
 
+def bake_gimmick_lighting(art, ids, lights, fan, debris, energy):
+    def deposit(indices, scene, sprite, sources, *, lit=True, modulate=None):
+        frames = (art.images[i] for i in indices)
+        return list(map(art.add, bake_sprite_frames(
+            frames, scene, sprite, sources if lit else (), ambient_energy=energy if lit else 0,
+            modulate=modulate)))
+
+    platform, sources = object_lights("scenes/Objects/train_level_platform.tscn", ("SelfLight", "SelfLight2"))
+    for side, sprite, flash in (("FRONT", "scrapBinFront", 5), ("BACK", "scrapBinBack", 3)):
+        name = f"PLATFORM_{side}"
+        raw = [ids[name]]
+        ids[name], = deposit(raw, platform, sprite, sources, lit=False)
+        ids[f"{name}_LIT"], = deposit(raw, platform, sprite, sources)
+        damage = (flash, flash, flash, 1)
+        ids[f"{name}_HIT"], = deposit(raw, platform, sprite, sources, lit=False, modulate=damage)
+        ids[f"{name}_LIT_HIT"], = deposit(raw, platform, sprite, sources, modulate=damage)
+    fan_lit = deposit(fan, platform, "Fan", sources)
+    left_lit = deposit(lights, platform, "light", sources)
+    right_lit = deposit(lights, platform, "light2", sources)
+
+    car = object_lights("scenes/Objects/car.tscn", ("SelfLight",))
+    cannister = object_lights("scenes/Objects/fire_cannister.tscn", ("SelfLight",))
+    for name, (obj, sources), sprite in (("CAR", car, "Sprite2D"), ("CANNISTER", cannister, "Cannister")):
+        raw = [ids[name]]
+        ids[f"{name}_LIT"], = deposit(raw, obj, sprite, sources)
+        # truck.gd and fire_cannister.gd boost the source color on a hit.
+        damage = (5, 5, 100, 1)
+        ids[f"{name}_HIT"], = deposit(raw, obj, sprite, sources, lit=False, modulate=damage)
+        ids[f"{name}_LIT_HIT"], = deposit(raw, obj, sprite, sources, modulate=damage)
+
+    # The fixed stage lights on the background's mask do not reach the row of cannisters.
+    cannister_nodes, _ = cannister
+    ids["CANNISTER_BG_LIT"], = deposit([ids["CANNISTER_BG"]], cannister_nodes, "Background", ())
+
+    broken, sources = object_lights("scenes/FX/broken_part.tscn", ("SelfLight",))
+    debris_raw = sorted({index for frames in debris.values() for index in frames})
+    debris_lit = deposit(debris_raw, broken, "Sprite", sources)
+    platform_offsets = {
+        name: godot.world_pos(platform[sprite], platform)
+        for name, sprite in (("platformFront", "scrapBinFront"), ("platformBack", "scrapBinBack"),
+                             ("platformFan", "Fan"), ("platformLeftLamp", "light"), ("platformRightLamp", "light2"))
+    }
+    return fan_lit, left_lit, right_lit, dict(zip(debris_raw, debris_lit)), platform_offsets
+
+
 def export_gimmicks(tex3ds, exts, nodes):
     sprites = RES / "assets/sprites"
     art = FitAtlas(256, 512)
@@ -726,28 +840,26 @@ def export_gimmicks(tex3ds, exts, nodes):
         "car": [art.add(load(f"Objects/Car/CarBrokenPart{i}.png")) for i in range(1, 6)],
         "platform": [art.add(load(f"Map/TrainLevel/junkPlatformBrokenPart{i}.png")) for i in range(1, 6)],
     }
-    ambient = nodes["AmbientLight"]
-    assert ambient.type == "DirectionalLight2D" and ambient.props["blend_mode"] == "1"
-    energy = float(ambient.props["energy"])
-    ambient_level = 0.3  # stage_select.gd
+    energy = ambient_energy(nodes)
     _, _, small_box = godot.parse(RES / "scenes/Objects/box.tscn")
     _, _, large_box = godot.parse(RES / "scenes/Objects/large_box2.tscn")
     box_lit, = map(art.add, bake_box_frames([art.images[ids["BOX"]]], RES, small_box, "Sprite2D",
-                                          ambient_energy=energy, ambient_level=ambient_level))
+                                          ambient_energy=energy, ambient_level=AMBIENT_LEVEL))
     ids["BOX_LIT"] = box_lit
     large_lit = list(map(art.add, bake_box_frames([art.images[i] for i in large], RES, large_box,
                                                  "AnimatedSprite2D", ambient_energy=energy,
-                                                 ambient_level=ambient_level)))
+                                                 ambient_level=AMBIENT_LEVEL)))
     ids["BOX_HIT"] = art.add(bake_box_hit(art.images[ids["BOX"]]))
     ids["BOX_LIT_HIT"] = art.add(bake_box_hit(art.images[ids["BOX_LIT"]]))
     large_hit = [art.add(bake_box_hit(art.images[i])) for i in large]
     large_lit_hit = [art.add(bake_box_hit(art.images[i])) for i in large_lit]
+    fan_lit, left_lit, right_lit, debris_lit, offsets = bake_gimmick_lighting(
+        art, ids, lights, fan, debris, energy)
     art.layout()
     crop_atlas(tex3ds, "gimmicks", art)
 
     def placed(scene, expected):
-        found = sorted((godot.world_pos(n, nodes) for n in instances(exts, nodes, f"scenes/Objects/{scene}.tscn")),
-                       key=lambda p: (p[0], p[1]))
+        found = sorted(godot.world_pos(n, nodes) for n in instances(exts, nodes, f"scenes/Objects/{scene}.tscn"))
         assert len(found) == expected, (scene, len(found))
         return rows(float_row((x + WORLD_DX, y)) for x, y in found)
 
@@ -763,7 +875,12 @@ constexpr int largeLitFrames[] = {{ {ints(large_lit)} }};
 constexpr int largeHitFrames[] = {{ {ints(large_hit)} }};
 constexpr int largeLitHitFrames[] = {{ {ints(large_lit_hit)} }};
 constexpr int lightFrames[] = {{ {ints(lights)} }};
+constexpr int leftLightLitFrames[] = {{ {ints(left_lit)} }};
+constexpr int rightLightLitFrames[] = {{ {ints(right_lit)} }};
+{chr(10).join(f"constexpr Point {name} = {float_row(pos)};" for name, pos in offsets.items())}
 constexpr int fanFrames[] = {{ {ints(fan)} }};
+constexpr int fanLitFrames[] = {{ {ints(fan_lit)} }};
+constexpr int litDebrisRects[] = {{ {ints(debris_lit.get(i, -1) for i in range(max(debris_lit) + 1))} }};
 constexpr int boxDebris[] = {{ {ints(debris["box"])} }};
 constexpr int largeDebris[] = {{ {ints(debris["large"])} }};
 constexpr int cannisterDebris[] = {{ {ints(debris["cannister"])} }};
@@ -796,7 +913,7 @@ def main():
     data, report, spawn = build_tiles(tex3ds, exts, nodes)
     export_navigation(exts, nodes, data, report, spawn)
     export_enemy_spawns(nodes)
-    export_enemy_atlas(tex3ds)
+    export_enemy_atlas(tex3ds, nodes)
     export_art_and_parallax(tex3ds, exts, nodes)
     export_mountains(tex3ds, exts, nodes)
     export_electric_sparks(nodes)

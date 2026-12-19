@@ -4,6 +4,7 @@
 
 #include "audio.h"
 #include "enemy_catalog.h"
+#include "game_state.h"
 #include "gameplay_anims.h"
 #include "props.h"
 #include "stage.h"
@@ -69,6 +70,29 @@ bool landAgainstSolid(Shot& shot, float dt)
 	return true;
 }
 
+GameplayAnimId trainBombAppearance(const Shot& shot)
+{
+	const bool countdown = !isFalling(shot);
+	if (!gameState.lightsEnabled)
+		return countdown ? TRAIN_COPTER_BOMB_COUNTDOWN_UNLIT : TRAIN_COPTER_BOMB_IDLE_UNLIT;
+	if (!countdown)
+		return TRAIN_COPTER_BOMB_IDLE_INITIAL;
+	if (shot.motionTicks < TRAIN_BOMB_FLASH_TICKS[0])
+		return TRAIN_COPTER_BOMB_COUNTDOWN_INITIAL;
+
+	int toggles = 0;
+	for (int tick : TRAIN_BOMB_FLASH_TICKS)
+	{
+		if (shot.motionTicks < tick)
+			break;
+		++toggles;
+	}
+	constexpr int last = TRAIN_BOMB_FLASH_TICKS[sizeof(TRAIN_BOMB_FLASH_TICKS) / sizeof(int) - 1];
+	if (shot.motionTicks >= last)
+		toggles += (shot.motionTicks - last) / TRAIN_BOMB_FAST_FLASH_TICKS;
+	return toggles % 2 ? TRAIN_COPTER_BOMB_COUNTDOWN_FLASH : TRAIN_COPTER_BOMB_COUNTDOWN_DIM;
+}
+
 }
 
 void drop(EnemyShotKind kind, float x, float y, float playerX, float playerY)
@@ -94,6 +118,8 @@ void detonate(Shot& shot, const Rules& rules)
 {
 	if (shot.hit)
 		return;
+	if (isFalling(shot))
+		shot.motionTicks = 0;
 	shot.hit = true;
 	shot.vy = 0.0f;
 	shot.anim = { COPTER_BOMB_COUNTDOWN, EXPLOSION_FRAME, 0 };
@@ -140,7 +166,10 @@ void touch(Shot& shot, Player* player, float damageSourceX, const Rules& rules)
 
 void draw(const Shot& shot, const C2D_Image* images, float ox, float oy)
 {
-	introEnemy::drawIntroAnimation(images, shot.anim, shot.x + ox, shot.y + oy, false, nullptr);
+	SpriteAnim appearance = shot.anim;
+	if (shot.kind == SHOT_TRAIN_COPTER_BOMB)
+		appearance.id = trainBombAppearance(shot);
+	introEnemy::drawIntroAnimation(images, appearance, shot.x + ox, shot.y + oy, false, nullptr);
 }
 
 }

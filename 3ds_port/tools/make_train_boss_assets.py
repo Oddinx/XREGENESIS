@@ -20,7 +20,6 @@ BODY = SCENE_DIR + "train_boss.tscn"
 SHOT = SCENE_DIR + "train_boss_shot.tscn"
 WALL = SCENE_DIR + "train_boss_wall.tscn"
 FLASH = "scenes/FX/boss_shot_flash.tscn"
-WARNING = "scenes/Menu/warning_label.tscn"
 DEATH_FX = "scenes/FX/boss_death_fx.tscn"
 DEATH_FX_KEY = ("SpriteFrames_8bngk", "default")
 ART = SOURCE / "assets/sprites/Enemies/train_boss"
@@ -37,7 +36,6 @@ ANIMATIONS = {
           {("SpriteFrames_mreqm", "default"): "MOUTH"},
     SHOT: {"default": "STRAIGHT"},
     FLASH: {"default": "FLASH"},
-    WARNING: {"default": "WARNING"},
 }
 
 

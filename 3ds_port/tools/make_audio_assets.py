@@ -78,6 +78,8 @@ SFX = (
     ("DESERT_MECHANICAL", "mechanical", 0.79, 0.432),
     ("DESERT_CHARGE_UP", "desertChargeUp", 0.55, 0.85),
     ("DESERT_BOSS_BLAST", "shot", 0.60, 0.85),
+    ("TRAIN_ELECTRICAL", "electrical2", 0.71, 0.554),
+    ("CHARGE_BEAM", "chargeShotLvl3", 0.63, 2.144),
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),

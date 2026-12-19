@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "boss_death.h"
 #include "camera.h"
 #include "collision_rect.h"
 #include "stage.h"
@@ -33,6 +34,12 @@ bool isScrap(const Shot& s)
 	return s.active && s.kind == SHOT_TRAIN_SCRAP;
 }
 
+bool shotCollisionEnabled()
+{
+	// train_boss_shot.gd disables Damage on boss_started_dying, at body frame 2.
+	return boss.phase == Phase::Fight || (boss.phase == Phase::Dying && !bossDeathActive());
+}
+
 void explode(Shot& s)
 {
 	const float y = s.y + 15.0f;
@@ -43,6 +50,20 @@ void explode(Shot& s)
 	s.active = false;
 }
 
+bool scrapTouchesTerrain(float x, float y)
+{
+	const int first = (int)floorf(x - SHOT_RADIUS);
+	const int last = (int)ceilf(x + SHOT_RADIUS);
+	for (int column = first; column < last; ++column)
+	{
+		const float dx = fmaxf(0.0f, fmaxf(column - x, x - (column + 1)));
+		const float halfH = sqrtf(fmaxf(0.0f, SHOT_RADIUS * SHOT_RADIUS - dx * dx));
+		if (stageColumnSolid(column, (int)floorf(y - halfH), (int)ceilf(y + halfH)))
+			return true;
+	}
+	return false;
+}
+
 void moveScrap(Shot& s, float dt)
 {
 	if (s.motionTicks > 0)
@@ -51,10 +72,9 @@ void moveScrap(Shot& s, float dt)
 		s.vy = fminf(500.0f, s.vy + 1000.0f * dt);
 	s.x += s.vx * dt;
 	s.y += s.vy * dt;
-	const float cx = s.x + SHOT_CENTER_X;
 	// The scrap's Damage area monitors terrain, X and player projectiles.
 	if (s.y > s.targetVy + 60.0f ||
-	    stageBoxSolid(cx - SHOT_RADIUS, s.y - SHOT_RADIUS, cx + SHOT_RADIUS, s.y + SHOT_RADIUS))
+	    (shotCollisionEnabled() && scrapTouchesTerrain(s.x + SHOT_CENTER_X, s.y)))
 		explode(s);
 }
 
@@ -74,6 +94,8 @@ void moveStraight(Shot& s, float dt)
 
 void touch(Shot& s, Player* player)
 {
+	if (!shotCollisionEnabled())
+		return;
 	const collision::Rect r = collision::playerRect(*player);
 	const float x = s.x + SHOT_CENTER_X;
 	if (!collision::playerBodyOverlaps(*player, { x - SHOT_RADIUS, s.y - SHOT_RADIUS,
@@ -104,9 +126,9 @@ void drawStraight(const Shot& s, const C2D_Image*, float ox, float oy)
 }
 
 constexpr ShotDef SHOTS[] = {
-	{ MARGIN, moveScrap, touch, drawScrap, explode },
-	{ MARGIN, moveStraight, touch, drawStraight, explode },
-	{ MARGIN, moveStraight, touch, drawStraight, explode },
+	{ MARGIN, moveScrap, touch, nullptr, explode },
+	{ MARGIN, moveStraight, touch, nullptr, explode },
+	{ MARGIN, moveStraight, touch, nullptr, explode },
 };
 
 } // namespace
@@ -116,17 +138,24 @@ void bindShots()
 	enemyShotsBindExtra(SHOT_TRAIN_SCRAP, SHOTS, sizeof(SHOTS) / sizeof(*SHOTS));
 }
 
-void clearShots(bool burst)
+void clearShots()
 {
 	for (int i = 0; i < MAX_ENEMY_SHOTS; ++i)
 	{
 		Shot& s = enemyShotAt(i);
 		if (s.active && isTrainShot(s.kind))
-		{
-			if (burst)
-				explode(s);
 			s.active = false;
-		}
+	}
+}
+
+void drawShots(float ox, float oy)
+{
+	// Godot's projectiles have a higher z_index than Rail Raccoon's body.
+	for (int i = 0; i < MAX_ENEMY_SHOTS; ++i)
+	{
+		const Shot& s = enemyShotAt(i);
+		if (s.active && isTrainShot(s.kind))
+			(s.kind == SHOT_TRAIN_SCRAP ? drawScrap : drawStraight)(s, nullptr, ox, oy);
 	}
 }
 
@@ -168,6 +197,8 @@ void fireShot(int type, bool high)
 
 void traceShots(BusterSweep& sweep)
 {
+	if (!shotCollisionEnabled())
+		return;
 	for (int i = 0; i < MAX_ENEMY_SHOTS; ++i)
 	{
 		const Shot& s = enemyShotAt(i);

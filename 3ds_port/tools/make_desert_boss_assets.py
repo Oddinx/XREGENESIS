@@ -49,7 +49,6 @@ ANIMATIONS = {
         ("SpriteFrames_a6rtk", "default"): "BLAST_FLASH",
     },
     "scenes/FX/boss_shot_flash.tscn": {"default": "FLASH"},
-    "scenes/Menu/warning_label.tscn": {"default": "WARNING"},
 }
 
 

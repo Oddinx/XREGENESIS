@@ -50,6 +50,12 @@ BUSTER_IMPORT = ROOT.parent / "Regenesisresources/.godot/imported"
 BUSTER_SHEET = (ROOT.parent / "Regenesisresources/assets/sprites/Player/XSprites/Imports"
                 / "MMX Character Sprites Buster.png")
 BUSTER_X, BUSTER_Y = 414, 0
+BUSTER2_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Buster2.png")
+BUSTER2_X, BUSTER2_Y = 414, 88
+BUSTER_OVERLAYS = (
+    ("x_buster", BUSTER_SHEET, BUSTER_X, BUSTER_Y),
+    ("x_buster2", BUSTER2_SHEET, BUSTER2_X, BUSTER2_Y),
+)
 
 # Exact PlayerSprite.adjusted_vert_animations from Regenesisresources/scripts/Player/player_sprite.gd.
 ADJUSTED_VERT_ANIMATIONS = {
@@ -139,12 +145,15 @@ def build_atlas() -> Path:
 
     canvas = Image.new("RGBA", (ATLAS_SIZE, ATLAS_SIZE), (0, 0, 0, 0))
     canvas.paste(sheet, (0, 0))
-    with Image.open(BUSTER_SHEET) as src:
-        buster = src.convert("RGBA")
-    if (sheet.width > BUSTER_X or BUSTER_X + buster.width >= ATLAS_SIZE
-            or BUSTER_Y + buster.height >= ATLAS_SIZE):
-        raise ValueError("The Buster overlay does not fit beside the base X sheet")
-    canvas.paste(buster, (BUSTER_X, BUSTER_Y))
+    previous_bottom = 0
+    for _, art, x, y in BUSTER_OVERLAYS:
+        with Image.open(art) as src:
+            buster = src.convert("RGBA")
+        if (sheet.width > x or x + buster.width >= ATLAS_SIZE
+                or y < previous_bottom or y + buster.height >= ATLAS_SIZE):
+            raise ValueError(f"{art.name} does not fit beside the base X sheet")
+        canvas.paste(buster, (x, y))
+        previous_bottom = y + buster.height
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     bake_ambient(canvas).save(ATLAS_PNG)
@@ -290,11 +299,11 @@ def build_table(payload: dict) -> tuple[list[dict], list[dict]]:
     return frames, animations
 
 
-def buster_overlays(frames, animations):
+def buster_overlays(frames, animations, sheet, offset_x, offset_y):
     """Align each supplied armor cel against the corresponding base cel's original canvas."""
-    matches = list(BUSTER_IMPORT.glob("MMX Character Sprites Buster.aseprite-*.tscn"))
+    matches = list(BUSTER_IMPORT.glob(f"{sheet.stem}.aseprite-*.tscn"))
     if len(matches) != 1:
-        raise ValueError("Expected one imported Buster SpriteFrames scene")
+        raise ValueError(f"Expected one imported SpriteFrames scene for {sheet.name}")
     path = matches[0]
     layout, clips = {}, {}
     for section in split_sections(path.read_text(encoding="utf-8")):
@@ -308,7 +317,7 @@ def buster_overlays(frames, animations):
     base_margins = load_atlas_margins()
     armor_margins = load_atlas_margins(path)
     result = []
-    with Image.open(BUSTER_SHEET) as src:
+    with Image.open(sheet) as src:
         alpha = src.convert("RGBA").getchannel("A")
     for anim in animations:
         clip = clips.get(anim["name"], ())
@@ -327,7 +336,7 @@ def buster_overlays(frames, animations):
             ax, ay, aw, ah = armor_margins[rect]
             dx2 = 2 * (ax - bx) + base["w"] + bw - w - aw
             dy2 = 2 * (ay - by) + base["h"] + bh - h - ah
-            result.append((x + BUSTER_X, y + BUSTER_Y, w, h, dx2, dy2))
+            result.append((x + offset_x, y + offset_y, w, h, dx2, dy2))
     return result
 
 
@@ -404,11 +413,12 @@ def write_header(frames: list[dict], animations: list[dict]) -> None:
     lines += [
         "/* Armor cel rectangle and twice its offset from the base cel's top-left. */",
         "struct XBusterOverlay { u16 x, y, w, h; s16 dx2, dy2; };",
-        "static const XBusterOverlay x_buster[X_FRAME_COUNT] =",
-        "{",
     ]
-    lines.extend("\t{ %d, %d, %d, %d, %d, %d }," % row for row in buster_overlays(frames, animations))
-    lines.extend(["};", ""])
+    for name, sheet, x, y in BUSTER_OVERLAYS:
+        lines.extend([f"static const XBusterOverlay {name}[X_FRAME_COUNT] =", "{"])
+        lines.extend("\t{ %d, %d, %d, %d, %d, %d }," % row
+                     for row in buster_overlays(frames, animations, sheet, x, y))
+        lines.extend(["};", ""])
 
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     HEADER.write_text("\n".join(lines), encoding="utf-8")

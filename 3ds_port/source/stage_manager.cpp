@@ -16,6 +16,7 @@
 #include "desert_stage.h"
 #include "train_enemies.h"
 #include "train_gimmicks.h"
+#include "train_progression.h"
 #include "train_stage.h"
 #include "game_state.h"
 #include "game_view.h"
@@ -31,6 +32,7 @@
 #include "swamp_progression.h"
 #include "upgrade_pod.h"
 #include "upgrade_pod_dialog_data.h"
+#include "weapons.h"
 #include "lighting.h"
 #include "water.h"
 
@@ -57,6 +59,11 @@ constexpr UpgradePodDef DESERT_POD = {
 	3384.0f, 1488.0f, false, UPGRADE_HELMET, 15,
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(DESERT_POD_LOCKED), upgradePodDialog(DESERT_POD_UNLOCKED),
 	-2.0f, "upgradingNormal", "upgradeHelmet", nullptr,
+};
+constexpr UpgradePodDef TRAIN_POD = {
+	TRAIN_POD_X, TRAIN_POD_Y, false, UPGRADE_BUSTER2, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(TRAIN_POD_LOCKED), upgradePodDialog(TRAIN_POD_UNLOCKED),
+	1.0f, "upgradingBuster", "upgradeBuster2", nullptr, weaponsBusterPodDemo,
 };
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
@@ -148,7 +155,8 @@ static bool loadTrain()
 	if (!(s_bgAnimLoaded = texLoad("romfs:/train_bg_detail.t3x", s_bgAnimTexture, TextureMemory::Ram)))
 		return false;
 	s_trainMountainLoaded = texLoad("romfs:/train_mountains.t3x", s_trainMountainTexture, TextureMemory::Ram);
-	return s_trainMountainLoaded && train::load(s_trainMountainTexture) && train::gimmicks::load() &&
+	return s_trainMountainLoaded && upgradePodLoad(TRAIN_POD) && upgradePodSolids(s_podSolids) &&
+	       train::load(s_trainMountainTexture) && train::gimmicks::load() &&
 	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
 	       snow::enemies::load() && desert::enemies::load() && train::enemies::load() && train::boss::load();
 }
@@ -178,7 +186,7 @@ bool stageManagerLoad(StageId id)
 		stageManagerUnload();
 		return false;
 	}
-	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT)
+	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN)
 		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }

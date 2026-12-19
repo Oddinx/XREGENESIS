@@ -56,7 +56,7 @@ LAVA_FX_STEP = 32
 LAVA_FX_Y = 27
 
 class BossAtlas(FitAtlas):
-    """MaxRects (Best-Short-Side-Fit) packer so full-res WARNING fits inside 512x512."""
+    """MaxRects (Best-Short-Side-Fit) packer for boss atlases."""
 
     def layout(self, *, bounds=None):
         order = sorted(range(len(self.images)),
@@ -293,12 +293,6 @@ def main():
     frames, animations = pack_animations(atlas, ANIMATIONS, trim=True)
     pack_mouth(atlas, frames, animations)
 
-    scratch = FitAtlas()
-    warn_frames, _ = pack_animations(scratch, {"scenes/Menu/warning_label.tscn": {"default": "W"}}, trim=True)
-    warn_images = [scratch.images[f[0]] for f in warn_frames if f[0] >= 0]
-    warn_rect = atlas.add(warn_images[-1])
-    warn_widths = [im.size[0] for im in warn_images]
-
     fb = SPRITES / "Enemies/fire_boss"
     with Image.open(fb / "fireTank.png") as src:
         tank_rect = atlas.add(src.convert("RGBA"))
@@ -355,8 +349,6 @@ def main():
 
 constexpr int FB_ATLAS_SIZE = {ATLAS_SIZE};
 constexpr int FB_TANK_RECT = {tank_rect};
-constexpr int FB_WARNING_RECT = {warn_rect};
-constexpr int FB_WARNING_WIDTHS[{len(warn_widths)}] = {{ {", ".join(map(str, warn_widths))} }};
 constexpr int FB_PART_RECTS[{len(part_rects)}] = {{ {", ".join(map(str, part_rects))} }};
 constexpr int FB_TRAIL_RECT = {trail_rect};
 constexpr int FB_PARTICLE_RECTS[{len(particle_rects)}] = {{ {", ".join(map(str, particle_rects))} }};

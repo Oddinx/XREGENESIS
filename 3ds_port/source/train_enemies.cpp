@@ -49,11 +49,13 @@ void punchStage(float left, float top, float right, float bottom, uint32_t* hits
 {
 	static_assert(rideArmor::PUNCH_HIT_WORDS >= DESERT_SHOT_HIT_WORDS, "Train punch mask is too small");
 	const float x = (left + right) * 0.5f;
+	const float y = (top + bottom) * 0.5f;
+	punchCarrierCargo(x, y, damage);
 	for (;;)
 	{
 		BusterSweep sweep = {};
 		sweep.fromX = sweep.toX = x;
-		sweep.y = (top + bottom) * 0.5f;
+		sweep.y = y;
 		sweep.halfW = (right - left) * 0.5f;
 		sweep.halfH = (bottom - top) * 0.5f;
 		sweep.impactX = INFINITY;
@@ -68,7 +70,15 @@ void punchStage(float left, float top, float right, float bottom, uint32_t* hits
 	}
 }
 
-const rideArmor::StageHooks RIDE_HOOKS = { train::doorActive, damageStage, punchStage };
+C2D_Image rideLitFrame(int step, bool flip)
+{
+	constexpr int count = sizeof(rideArmorLitRects) / sizeof(rideArmorLitRects[0]);
+	if (step < 0 || step >= count)
+		return {};
+	return image(rideArmorLitRects[step][flip]);
+}
+
+const rideArmor::StageHooks RIDE_HOOKS = { train::doorActive, damageStage, punchStage, rideLitFrame };
 
 const EnemyDef BAR_DEF = [] {
 	EnemyDef def = fireEnemy::BAR_DEF;

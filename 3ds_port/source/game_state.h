@@ -55,6 +55,7 @@ constexpr uint32_t UPGRADE_HELMET = 1u << 0;   /* GameManager.helmet_upgrade */
 constexpr uint32_t UPGRADE_BUSTER = 1u << 1;   /* GameManager.buster_upgrade */
 constexpr uint32_t UPGRADE_LEG2 = 1u << 2;     /* GameManager.leg_upgrade2 */
 constexpr uint32_t UPGRADE_CHEST = 1u << 3;    /* GameManager.chest_upgrade */
+constexpr uint32_t UPGRADE_BUSTER2 = 1u << 4;  /* GameManager.buster_upgrade2 */
 
 /* GameManager.lives starts at 2 (normal difficulty); the HUD shows one digit and Godot stops
  * granting extra lives at 9, the stored value is clamped at 99. */

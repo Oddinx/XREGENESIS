@@ -23,14 +23,6 @@ void drawCentered(C2D_Image image, float x, float y, bool mirror, const C2D_Imag
 	C2D_DrawImage(image, &params, tint);
 }
 
-bossHud::WarningFrame warningFrame(int frame)
-{
-	const SnowBossStep& step = snowBossSteps[snowBossAnims[SNB_WARNING].start + frame];
-	if (step.rect < 0)
-		return {};
-	return { bossImage(step.rect), step.centerX2, step.centerY2 };
-}
-
 } // namespace
 
 C2D_Image bossImage(int rect)
@@ -123,7 +115,7 @@ void draw(float ox, float oy)
 void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 {
 	if (tundrion.phase == Phase::Warning)
-		bossHud::drawWarning(tundrion.ticks, viewX, viewY, viewWidth, viewHeight, warningFrame);
+		bossHud::drawWarning(tundrion.ticks, viewX, viewY, viewWidth, viewHeight);
 	if (tundrion.phase < Phase::Intro || tundrion.phase == Phase::Exit || bossDeathFinished())
 		return;
 	const int shown = tundrion.phase == Phase::Intro ? tundrion.bar : tundrion.hp;

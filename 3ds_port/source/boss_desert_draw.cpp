@@ -89,14 +89,6 @@ void drawBlastSand(float ox, float oy)
 	C2D_SetTintMode(C2D_TintSolid);
 }
 
-bossHud::WarningFrame warningFrame(int frame)
-{
-	const DesertBossStep& step = desertBossSteps[desertBossAnims[DSB_WARNING].start + frame];
-	if (step.rect < 0)
-		return {};
-	return { bossImage(step.rect), step.centerX2, step.centerY2 };
-}
-
 } // namespace
 
 C2D_Image bossImage(int rect)
@@ -249,7 +241,7 @@ void drawBlastEffects(float ox, float oy)
 void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 {
 	if (subterra.phase == Phase::Warning)
-		bossHud::drawWarning(subterra.ticks, viewX, viewY, viewWidth, viewHeight, warningFrame);
+		bossHud::drawWarning(subterra.ticks, viewX, viewY, viewWidth, viewHeight);
 	if (subterra.phase < Phase::Intro || subterra.phase == Phase::Exit || bossDeathFinished())
 		return;
 	const int shown = subterra.phase == Phase::Intro ? subterra.bar : subterra.hp;

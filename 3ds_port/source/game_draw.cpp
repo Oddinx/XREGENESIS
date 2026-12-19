@@ -519,6 +519,7 @@ void renderFrame(const FrameInfo& info)
 	{
 		collectiblesDraw(gameplayImages, offsetX, offsetY);
 		train::gimmicks::draw(offsetX, offsetY);
+		upgradePodDraw(offsetX, offsetY);
 	}
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
@@ -569,7 +570,7 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage || snowStage || desertStage)
+	if (swampStage || snowStage || desertStage || trainStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */

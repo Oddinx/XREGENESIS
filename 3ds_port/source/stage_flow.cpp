@@ -615,6 +615,20 @@ bool startDesertReward()
 	return true;
 }
 
+void unlockTrainWeapon()
+{
+	if (bossDeathFinished() && train::boss::newWeaponObtain())
+		gameStateDefeatBoss(MAV_TRAIN);
+}
+
+bool startTrainReward()
+{
+	if (!weaponobtain::load(WEAPON_TRAIN))
+		return false;
+	weaponobtain::start();
+	return true;
+}
+
 const char* introOutroAnim()
 {
 	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
@@ -720,8 +734,8 @@ const StageHooks STAGES[] = {
 		trainKillRects, (int)(sizeof(trainKillRects) / sizeof(trainKillRects[0])), nullptr,
 		startTrainStage, resetTrainStage, [](int checkpoint, int) { train::afterReset(checkpoint); },
 		train::reachedCheckpoint, trainOverrideInput, train::boss::locksControls, train::doorActive, updateTrainPrePlayer,
-		train::constrainPlayer, updateTrainBoss, nullptr, train::enemies::update, damageFromTrain, nullptr, train::updateAmbient,
-		nullptr, nullptr, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr,
+		train::constrainPlayer, updateTrainBoss, unlockTrainWeapon, train::enemies::update, damageFromTrain, nullptr, train::updateAmbient,
+		nullptr, startTrainReward, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -889,6 +903,8 @@ bool inInstantDeathArea(const Player& player)
 void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckpoint, const StageFrame& frame)
 {
 	const StageHooks& stage = currentStage();
+	const StageId stageId = stageManagerCurrent();
+	const bool trainWarningAtStart = stageId == STAGE_TRAIN && train::boss::warningActive();
 	if (player.hp > 0 && stage.reachedCheckpoint(player, activeCheckpoint))
 		++activeCheckpoint;
 	if (stage.updateBosses)
@@ -919,9 +935,14 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 		if (stage.updatePostPlayer)
 			stage.updatePostPlayer(player);
 	}
+	else if (stageId == STAGE_TRAIN && (trainWarningAtStart || train::boss::warningActive()) && !dialogActive())
+	{
+		// The warning locks X's input in Godot, but existing shots still run their physics.
+		weaponsAdvanceShots(&player, STEP_TIME);
+	}
 	if (wakeState == 0)
 	{
-		if (worldFrozen && stageManagerCurrent() == STAGE_SWAMP)
+		if (worldFrozen && stageId == STAGE_SWAMP)
 			vfxUpdateExplosions();
 		advanceStageVisuals();
 		if (stage.updateAmbient)
@@ -937,6 +958,9 @@ StageFinish finishStage(u32 down)
 		const bool rewardAllowed = (stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain()) &&
 		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain()) &&
 		                           (stageManagerCurrent() != STAGE_TRAIN || train::boss::newWeaponObtain());
+		// A completed run from the previous port phase may have the clear flag alone.
+		if (stageManagerCurrent() == STAGE_TRAIN && gameStateBossDefeated(MAV_TRAIN))
+			gameStateDefeatBoss(MAV_TRAIN);
 		stageManagerUnload();
 		return rewardAllowed && stage.startReward && stage.startReward()
 		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;

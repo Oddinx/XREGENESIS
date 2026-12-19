@@ -20,6 +20,7 @@ extern int s_frame;             /* the number of the update, used to defer a new
 /* False while the shots belong to the weapon obtain screen, which has no stage to hit. */
 extern bool s_targetsEnabled;
 extern WeaponDemoCollision s_demoSolid, s_demoTarget;
+extern WeaponDemoSeek s_demoSeek;
 
 /* The picture of the sparks of a wall. */
 extern int s_wallSparkAnim;
@@ -44,6 +45,9 @@ void stopShot(PlayerShot* s, float x, float life);
 /* Deal the damage of the shot to every target it meets between two places.  Returns true when
  * the shot has to stop moving. */
 bool hitTargets(PlayerShot& shot, float fromX, float toX);
+
+void traceWeaponTargets(BusterSweep& sweep);
+void hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage);
 
 /* Forget the charge and stop its sound. */
 void cancelCharge();
@@ -87,5 +91,13 @@ void desertWeaponReset();
 PlayerShot* desertSpawnShot(float x, float y, int direction, float vx, float vy);
 void desertShoot(Player* p, const PlayerInput* input, int charge);
 bool desertUpdateShot(PlayerShot& shot, const Player*, float dt);
+
+void trainWeaponReset();
+void trainShoot(Player* player, const PlayerInput*, int charge);
+bool trainUpdateShot(PlayerShot& shot, const Player*, float dt);
+
+void chargeBeamReset();
+void chargeBeamShoot(Player* player);
+bool chargeBeamUpdate(PlayerShot& shot, float dt);
 
 } // namespace weapons

@@ -1,6 +1,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "enemy_system.h"
 #include "gameplay_anims.h"
 #include "props.h"
 #include "stage.h"
@@ -12,6 +13,8 @@ namespace train::enemies {
 namespace {
 
 constexpr int CARGO_HP = 6;
+constexpr float HELD_CARGO_RADIUS = 18.0278f; // Damage2 in ganseki_carrier.tscn.
+constexpr float RIDE_PUNCH_RADIUS = 8.0f * 1.75f; // PunchCollision in ride_armor.tscn.
 constexpr int CARRIER_DAMAGE = 4;
 constexpr float FLIGHT_SPEED = 80.0f;
 constexpr float RELEASE_RANGE = 60.0f;
@@ -35,7 +38,12 @@ EnemyHurtBox bodyBox(const Enemy& e)
 
 EnemyHurtBox heldCargoBox(const Enemy& e)
 {
-	return { e.x - 1.0f, e.y + 22.0f, 18.0278f, 18.0278f };
+	return { e.x - 1.0f, e.y + 22.0f, HELD_CARGO_RADIUS, HELD_CARGO_RADIUS };
+}
+
+bool hasHeldCargo(const Enemy& e)
+{
+	return e.state < RELEASED && e.timer1 > 0;
 }
 
 void traceParts(const Enemy& e, BusterSweep& sweep, int index)
@@ -43,7 +51,7 @@ void traceParts(const Enemy& e, BusterSweep& sweep, int index)
 	const EnemyHurtBox body = bodyBox(e);
 	sweep.test(body.x - body.halfW, body.y - body.halfH, body.x + body.halfW,
 	           body.y + body.halfH, BUSTER_ENEMY, index, false, BODY_PART);
-	if (e.state < RELEASED && e.timer1 > 0)
+	if (hasHeldCargo(e))
 	{
 		const EnemyHurtBox cargo = heldCargoBox(e);
 		sweep.test(cargo.x - cargo.halfW, cargo.y - cargo.halfH, cargo.x + cargo.halfW,
@@ -73,7 +81,7 @@ void damagePart(Enemy& e, int part, int damage)
 {
 	if (part != CARGO_PART)
 		e.hp -= damage;
-	else if (e.state < RELEASED && (e.timer1 -= damage) <= 0)
+	else if (hasHeldCargo(e) && (e.timer1 -= damage) <= 0)
 		release(e, false);
 }
 
@@ -197,6 +205,20 @@ void drawMissile(const Shot& s, const C2D_Image* images, float ox, float oy)
 
 }
 
+void punchCarrierCargo(float x, float y, int damage)
+{
+	constexpr float reach = RIDE_PUNCH_RADIUS + HELD_CARGO_RADIUS;
+	for (Enemy& e : enemyPool)
+	{
+		if (e.type != ENEMY_GANSEKI_CARRIER || !enemyCanBeHit(e) || !hasHeldCargo(e))
+			continue;
+		const EnemyHurtBox cargo = heldCargoBox(e);
+		const float dx = cargo.x - x, dy = cargo.y - y;
+		if (dx * dx + dy * dy <= reach * reach)
+			enemyHit(e, damage, CARGO_PART);
+	}
+}
+
 const EnemyDef CARRIER_DEF = {
 	.hp = 12, .contactDamage = CARRIER_DAMAGE,
 	.init = [](Enemy& e, const Player&) {
@@ -206,7 +228,7 @@ const EnemyDef CARRIER_DEF = {
 	},
 	.update = update, .hurtBox = bodyBox,
 	.extraContact = [](const Enemy& e, const Player& player, int damage) {
-		return damage == 0 && e.state < RELEASED && enemyOverlapsPlayer(heldCargoBox(e), player) ? 3 : damage;
+		return damage == 0 && hasHeldCargo(e) && enemyOverlapsPlayer(heldCargoBox(e), player) ? 3 : damage;
 	},
 	.debris = [](const Enemy& e) { debris(e.x, e.y, ganseki_carrierDebris); },
 	.draw = [](const Enemy& e, const EnemyDrawCtx& ctx) {

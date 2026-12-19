@@ -124,14 +124,6 @@ void drawGlows(float ox, float oy)
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
-bossHud::WarningFrame warningFrame(int frame)
-{
-	const SwampBossStep& step = swampBossSteps[swampBossAnims[SB_WARNING].start + frame];
-	if (step.rect < 0)
-		return {};
-	return { bossImage(step.rect), step.centerX2, step.centerY2 };
-}
-
 } // namespace
 
 bool load()
@@ -215,7 +207,7 @@ void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 		return;
 	}
 	if (bog.phase == Phase::Warning)
-		bossHud::drawWarning(bog.ticks, viewX, viewY, viewWidth, viewHeight, warningFrame);
+		bossHud::drawWarning(bog.ticks, viewX, viewY, viewWidth, viewHeight);
 	if (bog.phase < Phase::Intro || bog.phase == Phase::Exit || bossDeathFinished())
 		return;
 	const int shown = bog.phase == Phase::Intro ? bog.bar : bog.hp;

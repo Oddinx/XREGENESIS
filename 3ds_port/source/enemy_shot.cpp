@@ -71,7 +71,11 @@ void enemyShotsDraw(const ShotDef* defs, const C2D_Image* images, float ox, floa
 {
 	for (const Shot& s : s_shots)
 		if (s.active)
-			shotDef(defs, s.kind).draw(s, images, ox, oy);
+		{
+			const ShotDef& def = shotDef(defs, s.kind);
+			if (def.draw)
+				def.draw(s, images, ox, oy);
+		}
 }
 
 Shot& enemyShotAt(int index)

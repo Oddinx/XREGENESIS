@@ -12,6 +12,7 @@ void reset();
 void overrideInput(PlayerInput& input, const Player& player);
 bool locksControls();
 bool freezesWorld();
+bool warningActive();
 bool newWeaponObtain();
 void update(Player& player, int checkpoint, float dt, bool worldFrozen);
 void updateDialogue();

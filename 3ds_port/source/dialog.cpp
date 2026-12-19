@@ -116,15 +116,26 @@ void drawGlyph(char c, float x, float y, u32 color)
 }
 
 // Word-wraps the whole line (so typing never re-wraps) and draws the first `shown` characters.
-void drawText(const char* text, int shown, float x0, float y0, u32 color, bool portraitLeft)
+void drawText(const char* text, int shown, float x0, float y0, u32 color,
+              float portraitX, float portraitY, bool portraitLeft)
 {
-	// The left portrait frame reaches up into the third text row, so those rows start after it.
-	constexpr int INDENT_ROW = 2;
-	constexpr float INDENT = 16.0f;
-	int row = 0;
-	float x = 0.0f, y = 0.0f;
-	auto rowStart = [&]() { return portraitLeft && row >= INDENT_ROW ? INDENT : 0.0f; };
-	x = rowStart();
+	constexpr float PORTRAIT_GAP = 5.0f;
+	const DialogRect& frame = DIALOG_RECTS[DLG_RECT_FRAME];
+	float rowLeft, rowRight, x;
+	float y = y0;
+	auto startRow = [&]() {
+		rowLeft = 0.0f;
+		rowRight = TEXT_WIDTH;
+		if (y + LINE_HEIGHT > portraitY && y < portraitY + frame.h)
+		{
+			if (portraitLeft)
+				rowLeft = portraitX + frame.w + PORTRAIT_GAP - x0;
+			else
+				rowRight = portraitX - PORTRAIT_GAP - x0;
+		}
+		x = rowLeft;
+	};
+	startRow();
 	for (int i = 0; i < shown;)
 	{
 		if (text[i] == ' ')
@@ -137,16 +148,21 @@ void drawText(const char* text, int shown, float x0, float y0, u32 color, bool p
 		float width = 0.0f;
 		while (text[end] && text[end] != ' ')
 			width += glyphAdvance(text[end++]);
-		if (x > rowStart() && x + width > TEXT_WIDTH)
+		if (x > rowLeft && x + width > rowRight)
 		{
-			++row;
-			x = rowStart();
 			y += LINE_HEIGHT;
+			startRow();
 		}
 		for (; i < end && i < shown; ++i)
 		{
-			drawGlyph(text[i], x0 + x, y0 + y, color);
-			x += glyphAdvance(text[i]);
+			const int advance = glyphAdvance(text[i]);
+			if (x > rowLeft && x + advance > rowRight)
+			{
+				y += LINE_HEIGHT;
+				startRow();
+			}
+			drawGlyph(text[i], x0 + x, y, color);
+			x += advance;
 		}
 	}
 }
@@ -249,14 +265,14 @@ void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 	drawStretched(DLG_RECT_BOX_MID, bx + 100.0f, by, bw - 200.0f, bh, 0.301f);
 	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), bx + bw - 100.0f, by, 0.301f);
 
-	const float fx = line.speaker == DLG_X || line.speaker == DLG_X_CLOSED ? bx - 5.0f : bx + bw - 34.0f;
+	const bool portraitLeft = line.speaker == DLG_X || line.speaker == DLG_X_CLOSED;
+	const float fx = portraitLeft ? bx - 5.0f : bx + bw - 34.0f;
 	const float fy = by + 38.0f;
 	C2D_DrawImageAt(image(mugshotRect(line.speaker)), fx + 3.0f, fy + 2.0f, 0.31f);
 	C2D_DrawImageAt(image(DLG_RECT_FRAME), fx, fy, 0.32f);
 
 	const int shown = (int)s_progress < lineLength() ? (int)s_progress : lineLength();
-	drawText(line.text, shown, bx + 23.0f, by + 8.0f, speakerColor(line.speaker),
-	         line.speaker == DLG_X || line.speaker == DLG_X_CLOSED);
+	drawText(line.text, shown, bx + 23.0f, by + 8.0f, speakerColor(line.speaker), fx, fy, portraitLeft);
 
 	if (!typing() && s_ticks % ARROW_CYCLE_TICKS < ARROW_VISIBLE_TICKS)
 		C2D_DrawImageAt(image(DLG_RECT_ARROW), bx + bw * 0.5f - 3.0f, by + bh - 8.0f, 0.33f);

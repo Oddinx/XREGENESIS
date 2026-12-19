@@ -30,6 +30,13 @@ struct HoganState
 	float flameX, flameY, emitX, emitY, emitDeg;
 };
 
+struct CopterState
+{
+	float spawnX, spawnY;
+	int laneX;
+	bool searchedForLane;
+};
+
 constexpr int ASPIS_SEGMENT_COUNT = 4;
 struct AspisState
 {
@@ -43,12 +50,13 @@ union EnemyScratch
 	StormerState stormer;
 	CannonState cannon;
 	HoganState hogan;
+	CopterState copter;
 	AspisState aspis;
 	struct { float x, y; } origin;
 };
 
 static_assert(sizeof(StormerState) >= sizeof(HoganState) && sizeof(StormerState) >= sizeof(CannonState) &&
-              sizeof(StormerState) >= sizeof(AspisState),
+              sizeof(StormerState) >= sizeof(AspisState) && sizeof(StormerState) >= sizeof(CopterState),
               "the first union member must be the largest so a zeroed enemy zeroes all of it");
 
 struct Enemy

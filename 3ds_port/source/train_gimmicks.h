@@ -22,6 +22,6 @@ bool hit(int index, int damage, WeaponId weapon);
 void drawBack(float ox, float oy);
 void draw(float ox, float oy);
 void drawFront(float ox, float oy);
-C2D_Image image(int rect);
+C2D_Image debrisImage(int rect);
 
 } } // namespace train::gimmicks

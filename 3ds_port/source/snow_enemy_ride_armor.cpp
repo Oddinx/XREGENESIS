@@ -25,6 +25,7 @@ const rideArmor::StageHooks SNOW_HOOKS = {
 	[](float left, float top, float right, float bottom, uint32_t* hits, int damage) {
 		snow::gimmicks::punch(left, top, right, bottom, hits[0], damage);
 	},
+	nullptr,
 };
 const rideArmor::StageHooks* s_stage = &SNOW_HOOKS;
 
@@ -433,7 +434,13 @@ const EnemyDef RIDE_ARMOR_DEF = {
 			C2D_AlphaImageTint(&blink, 0.3f);
 			tint = &blink;
 		}
-		drawClip(e.anim, c.x, c.y - 32.0f, s_ride.flip, tint);
+		C2D_Image litFrame = {};
+		if (s_stage->litFrame && gameState.lightsEnabled)
+		{
+			const int step = clips[e.anim.id].start + e.anim.frame - rideArmorStepStart;
+			litFrame = s_stage->litFrame(step, s_ride.flip);
+		}
+		drawClip(e.anim, c.x, c.y - 32.0f, s_ride.flip, tint, litFrame);
 	},
 	// ride_armor.gd only frees itself from _physics_process, which never runs while it is parked off screen.
 	.stayInRange = [](const Enemy&) { return true; },

@@ -69,6 +69,9 @@ SNOW_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
 DESERT_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("890012", "cd0029", "ff485b", "005f93", "0082c1", "7bb4ff", "181818")
 ))
+TRAIN_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("8e7e00", "c4ad2b", "fbdc3e", "7d7572", "a79f9c", "dad6d4", "181818")
+))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
 
@@ -289,7 +292,7 @@ WEAPON_LABEL_STYLES = {
 }
 
 
-def build_desert_labels(scene):
+def build_scene_labels(scene):
     """Bake the label material and clipped colour bands onto the 3DS sprite atlas."""
     _, _, nodes = godot.parse(scene)
     resources = dict(sections(scene.read_text(encoding="utf-8")))
@@ -369,14 +372,15 @@ def build_obtain(weapon, palette, tex3ds):
     pieces = [star, strip, shadow]
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
-    has_demo = weapon in ("swamp", "snow", "desert")
-    has_labels = weapon == "desert" or weapon in WEAPON_LABEL_STYLES
+    has_demo = weapon != "fire"
+    scene_labels = weapon in ("desert", "train")
+    has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
         pieces.extend(demo)
-    if weapon == "desert":
-        desert_labels = build_desert_labels(scene)
-        pieces.extend(image for image, _ in desert_labels)
+    if scene_labels:
+        labels = build_scene_labels(scene)
+        pieces.extend(image for image, _ in labels)
     elif has_labels:
         obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])
         pieces.extend((obtained_img, title_img))
@@ -389,6 +393,7 @@ def build_obtain(weapon, palette, tex3ds):
             continue
     else:
         raise SystemExit("the weapon obtain sprites do not fit into any of the tried atlases.")
+    assert all(x + w < size[0] and y + h < size[1] for x, y, w, h in rects)
 
     ROMFS.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="weapon_obtain_") as directory:
@@ -469,8 +474,8 @@ def build_obtain(weapon, palette, tex3ds):
         if has_labels:
             lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
             lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
-        if weapon == "desert":
-            for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), desert_labels):
+        if scene_labels:
+            for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), labels):
                 lines.extend([f"constexpr int WO_{label}_X = {x};", f"constexpr int WO_{label}_Y = {y};"])
         lines.extend([
             f"}} // namespace {weapon}obtain",
@@ -483,7 +488,7 @@ def build_obtain(weapon, palette, tex3ds):
     (GENERATED / f"{atlas_name}_data.h").write_text("\n".join(lines), encoding="utf-8")
 
     print(f"{atlas_name}: {size[0]}x{size[1]} RGBA5551, {atlas_path.stat().st_size:,} bytes on disk, "
-          f"{size[0] * size[1] * 2:,} bytes in VRAM, {len(frames)} frames of X")
+          f"{size[0] * size[1] * 2:,} texture bytes, {len(frames)} frames of X")
 
 
 def main() -> int:
@@ -492,6 +497,7 @@ def main() -> int:
     build_obtain("swamp", SWAMP_PALETTE, tex3ds)
     build_obtain("snow", SNOW_PALETTE, tex3ds)
     build_obtain("desert", DESERT_PALETTE, tex3ds)
+    build_obtain("train", TRAIN_PALETTE, tex3ds)
     return 0
 
 

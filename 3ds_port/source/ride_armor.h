@@ -1,5 +1,7 @@
 #pragma once
 
+#include <citro2d.h>
+
 #include "player.h"
 
 namespace rideArmor {
@@ -11,6 +13,7 @@ struct StageHooks
 	bool (*doorActive)(int* direction, bool* walking);
 	void (*damage)(Player*);
 	void (*punch)(float left, float top, float right, float bottom, uint32_t* hits, int damage);
+	C2D_Image (*litFrame)(int step, bool flip);
 };
 
 void bindStage(const StageHooks* hooks);

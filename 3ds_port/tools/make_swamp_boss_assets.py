@@ -30,7 +30,6 @@ ANIMATIONS = {
         for clip, suffix in (("default", "FLY"), ("hit", "HIT"))
     },
     "scenes/FX/boss_shot_flash.tscn": {"default": "FLASH"},
-    "scenes/Menu/warning_label.tscn": {"default": "WARNING"},
     "scenes/Boss_Intros/swamp_boss_intro.tscn": {"idle": "TITLE_IDLE", "intro": "TITLE_REVEAL"},
 }
 BEAM_ANIMATIONS = {

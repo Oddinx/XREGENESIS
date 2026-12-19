@@ -21,7 +21,6 @@ ANIMATIONS = {
         "dying": "VILE_DYING",
     },
     "scenes/FX/vile_enemy_shot.tscn": {"default": "VILE_SHOT"},
-    "scenes/Menu/warning_label.tscn": {"default": "VILE_WARNING"},
 }
 
 def grab(text, pattern, what):
@@ -90,7 +89,6 @@ def main():
         bar_rect = atlas.add(src.convert("RGBA"))
     with Image.open(bars / "oneHealthAnimated.png") as src:
         pip_rect = atlas.add(src.convert("RGBA").crop((0, 0, 8, 3)))
-    # The warning and the boss bar keep their full colour instead of the stage lighting.
     with Image.open(bars / "oneHealthAnimated2.png") as src:
         pip2_rect = atlas.add(src.convert("RGBA").crop((0, 0, 8, 3)))
     dlg = SOURCE / "assets/sprites/Dialog"
@@ -100,10 +98,8 @@ def main():
         dlg_vile = atlas.add(src.convert("RGBA").crop((0, 0, 32, 32)))
     with Image.open(dlg / "xMugshot.png") as src:
         dlg_x = atlas.add(src.convert("RGBA").crop((0, 0, 32, 32)))
+    # Keep the HUD and dialogue colours independent of stage lighting.
     raw = {bar_rect, pip_rect, pip2_rect, dlg_frame, dlg_vile, dlg_x}
-    for name, start, count, _ in animations:
-        if name == "VILE_WARNING":
-            raw |= {frames[start + i][0] for i in range(count)}
     output = ROOT / "romfs/boss_vile.t3x"
     header = ROOT / "generated/boss_vile_data.h"
     output.parent.mkdir(exist_ok=True)

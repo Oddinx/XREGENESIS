@@ -8,6 +8,7 @@
 
 #include "audio.h"
 #include "boss_beeblader.h"
+#include "boss_hud.h"
 #include "boss_intro.h"
 #include "boss_vile.h"
 #include "camera.h"
@@ -65,11 +66,13 @@ bool assetsLoad()
 {
 	if (!spritesLoad())
 		return false;
-	return loadGameplaySheet("romfs:/gameplay_sheet.t3x", s_gameplayTexture, 0, ENEMIES_EXTRA_RECT_START);
+	return loadGameplaySheet("romfs:/gameplay_sheet.t3x", s_gameplayTexture, 0, ENEMIES_EXTRA_RECT_START) &&
+	       bossHud::loadWarning();
 }
 
 void assetsFree()
 {
+	bossHud::freeWarning();
 	C3D_TexDelete(&s_gameplayTexture);
 	spritesFree();
 }

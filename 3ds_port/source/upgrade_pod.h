@@ -30,6 +30,7 @@ struct UpgradePodDef
 	const char* installingAnim;
 	const char* installedAnim;
 	void (*onInstall)();
+	bool (*updateDemo)(Player&, int ticks, const char*& pose);
 };
 
 // Bind only when loading a stage. The definition must outlive the stage.

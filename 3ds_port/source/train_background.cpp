@@ -110,6 +110,20 @@ void drawTiledX(C2D_Image image, float originX, float y, float repeatX, const C2
 	}
 }
 
+void drawTiledWithLight(C2D_Image image, float x, float y, float repeatX, u8 brightness)
+{
+	if (!gameState.lightsEnabled)
+	{
+		drawTiledX(image, x, y, repeatX, nullptr);
+		return;
+	}
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, C2D_Color32(brightness, brightness, brightness, 255), 1.0f);
+	C2D_SetTintMode(C2D_TintMult);
+	drawTiledX(image, x, y, repeatX, &tint);
+	C2D_SetTintMode(C2D_TintSolid);
+}
+
 void drawForestLayer(float posX, float posY, float scrollX, float scrollY, const unsigned char rgb[3])
 {
 	const C2D_Image left = detailImage(TRAIN_FOREST_LEFT_RECT);
@@ -177,7 +191,8 @@ void exit()
 
 C2D_Image animImage(const SpriteAnim& anim)
 {
-	const int index = trainAnimSteps[trainAnims[anim.id].start + anim.frame].rect;
+	const int step = trainAnims[anim.id].start + anim.frame;
+	const int index = gameState.lightsEnabled ? trainDoorLitRects[step] : trainAnimSteps[step].rect;
 	return artImage(index);
 }
 
@@ -300,19 +315,21 @@ void drawParallax(bool foreground)
 		// Background7: PassingTowerBack (follow_viewport = false, scroll_scale = 0 -> world space)
 		const C2D_Image towerBack = artImage(TRAIN_TOWER_BACK_RECT);
 		if (towerBack.subtex)
-			drawTiledX(towerBack, -2397.0f + s_towerBackX - towerBack.subtex->width * 0.5f - gameview::camPixelX,
-			           -981.0f + 937.0f - towerBack.subtex->height * 0.5f - gameview::camPixelY, 5000.0f, nullptr);
+			drawTiledWithLight(towerBack, -2397.0f + s_towerBackX - towerBack.subtex->width * 0.5f - gameview::camPixelX,
+			                   -981.0f + 937.0f - towerBack.subtex->height * 0.5f - gameview::camPixelY,
+			                   5000.0f, TRAIN_TERRAIN_BRIGHTNESS);
 	}
 	else
 	{
 		// Foreground1: TrainRail (follow_viewport = false, scroll_scale = 0 -> world space)
 		const C2D_Image rail = artImage(TRAIN_RAIL_RECT);
 		if (rail.subtex)
-			drawTiledX(rail, -15.0f + s_railX - rail.subtex->width * 0.5f - gameview::camPixelX,
-			           395.0f - 298.0f - rail.subtex->height * 0.5f - gameview::camPixelY, 1024.0f, nullptr);
+			drawTiledWithLight(rail, -15.0f + s_railX - rail.subtex->width * 0.5f - gameview::camPixelX,
+			                   395.0f - 298.0f - rail.subtex->height * 0.5f - gameview::camPixelY,
+			                   1024.0f, TRAIN_RAIL_LIT_BRIGHTNESS);
 
 		// Foreground2: PassingTower (follow_viewport = false, scroll_scale = 0 -> world space)
-		const C2D_Image towerFront = artImage(TRAIN_TOWER_FRONT_RECT);
+		const C2D_Image towerFront = artImage(gameState.lightsEnabled ? TRAIN_TOWER_FRONT_LIT_RECT : TRAIN_TOWER_FRONT_RECT);
 		if (towerFront.subtex)
 			drawTiledX(towerFront, -173.0f + s_towerFrontX - towerFront.subtex->width * 0.5f - gameview::camPixelX,
 			           1076.0f - 1046.0f - towerFront.subtex->height * 0.5f - gameview::camPixelY, 6000.0f, nullptr);
@@ -332,7 +349,10 @@ void drawLandscapeTower(float offsetX, float offsetY)
 	if (x + tower.subtex->width <= VIEW_X || x >= VIEW_RIGHT || y + tower.subtex->height <= VIEW_Y || y >= VIEW_BOTTOM)
 		return;
 	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(TRAIN_LANDSCAPE_TOWER_RGB[0], TRAIN_LANDSCAPE_TOWER_RGB[1], TRAIN_LANDSCAPE_TOWER_RGB[2], 255), 1.0f);
+	const unsigned ambient = gameState.lightsEnabled ? TRAIN_TERRAIN_BRIGHTNESS : 255;
+	C2D_PlainImageTint(&tint, C2D_Color32(TRAIN_LANDSCAPE_TOWER_RGB[0] * ambient / 255,
+	                                     TRAIN_LANDSCAPE_TOWER_RGB[1] * ambient / 255,
+	                                     TRAIN_LANDSCAPE_TOWER_RGB[2] * ambient / 255, 255), 1.0f);
 	C2D_SetTintMode(C2D_TintMult);
 	C2D_DrawImageAt(tower, x, y, 0.0f, &tint);
 	C2D_SetTintMode(C2D_TintSolid);

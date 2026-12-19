@@ -66,6 +66,8 @@ static C3D_Tex s_snowFxTexture;
 static bool s_snowFxLoaded;
 static C3D_Tex s_desertFxTexture;
 static bool s_desertFxLoaded;
+static C3D_Tex s_trainFxTexture;
+static bool s_trainFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -79,6 +81,7 @@ C2D_Image radialLight, streetlightBeam, spotlight;
  * table of the animations of the effects. */
 static int s_chargeAura1 = -1;
 static int s_chargeAura2 = -1;
+static int s_chargeAura3 = -1;
 /* The aura that is shown at the moment, -1 while the shot is not charged. */
 static int s_chargeAuraAnim = -1;
 static int s_chargeAuraFrame;
@@ -166,10 +169,9 @@ static const u32 WEAPON_TINTS[WEAPON_COUNT] = {
 
 constexpr float WEAPON_TINT_BLEND = 0.3f;
 
-static void drawBusterOverlay(int index, int clip, const C2D_DrawParams& base,
+static void drawBusterOverlay(const XBusterOverlay& overlay, int clip, const C2D_DrawParams& base,
                               const C2D_ImageTint* tint)
 {
-	const XBusterOverlay& overlay = x_buster[index];
 	const float dy = overlay.dy2 * 0.5f;
 	const int cut = clip > 0 ? (int)fmaxf(0.0f, ceilf(clip - dy)) : 0;
 	if (!overlay.w || cut >= overlay.h)
@@ -239,8 +241,11 @@ void drawSprite(int animIndex, int frameIndex, const Player* player)
 	}
 
 	C2D_DrawImage(image, &params, tintPtr);
+	// PlayerSprite draws the second Buster upgrade above the first.
 	if (gameState.upgradesUnlocked & UPGRADE_BUSTER)
-		drawBusterOverlay(index, clip, params, tintPtr);
+		drawBusterOverlay(x_buster[index], clip, params, tintPtr);
+	if (gameState.upgradesUnlocked & UPGRADE_BUSTER2)
+		drawBusterOverlay(x_buster2[index], clip, params, tintPtr);
 }
 
 /* Build the image that shows a single frame of the sheet of the effects. */
@@ -248,10 +253,17 @@ static C2D_Image fxFrameImage(int index)
 {
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
-	const bool desert = index >= FX_DESERT_FIRST_FRAME;
-	const bool snow = !desert && index >= FX_SNOW_FIRST_FRAME;
-	const bool swamp = !desert && !snow && index >= FX_SWAMP_FIRST_FRAME;
-	const float width = desert ? FX_DESERT_ATLAS_SIZE : snow ? FX_SNOW_ATLAS_SIZE : swamp ? FX_SWAMP_ATLAS_SIZE : FX_ATLAS_WIDTH;
+	static const struct { int first, size; C3D_Tex* texture; } atlases[] = {
+		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
+		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_SIZE, &s_desertFxTexture },
+		{ FX_SNOW_FIRST_FRAME, FX_SNOW_ATLAS_SIZE, &s_snowFxTexture },
+		{ FX_SWAMP_FIRST_FRAME, FX_SWAMP_ATLAS_SIZE, &s_swampFxTexture },
+		{ 0, FX_ATLAS_WIDTH, &s_fxTexture },
+	};
+	int atlas = 0;
+	while (index < atlases[atlas].first)
+		++atlas;
+	const float width = atlases[atlas].size;
 	const float height = width;
 
 	sub->width  = frame->w;
@@ -264,7 +276,7 @@ static C2D_Image fxFrameImage(int index)
 	sub->bottom = 1.0f - (float)(frame->y + frame->h) / height;
 
 	C2D_Image image;
-	image.tex = desert ? &s_desertFxTexture : snow ? &s_snowFxTexture : swamp ? &s_swampFxTexture : &s_fxTexture;
+	image.tex = atlases[atlas].texture;
 	image.subtex = sub;
 	return image;
 }
@@ -275,7 +287,7 @@ static C2D_Image fxFrameImage(int index)
  * belongs to, so the shot and the effect are seen where they are.  The flip
  * mirrors the picture and the alpha lets the effects fade out. */
 static void drawEffect(int animIndex, int frameIndex, int flip, float px,
-                       float py, float alpha, float angle = 0.0f)
+                       float py, float alpha, float angle = 0.0f, float width = 0.0f)
 {
 	const FxAnim* anim = NULL;
 	const FxFrame* frame;
@@ -291,7 +303,7 @@ static void drawEffect(int animIndex, int frameIndex, int flip, float px,
 		return;
 
 	frame = &fx_frames[anim->frameStart + frameIndex];
-	w = (float)frame->w;
+	w = width > 0.0f ? width : (float)frame->w;
 	h = (float)frame->h;
 
 	params.pos.x = (float)VIEW_X + px - (float)camPixelX;
@@ -423,6 +435,14 @@ void drawShots(void)
 		}
 		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
 		           1.0f, angle);
+		if (shot->kind == SHOT_CHARGE_BEAM && shot->flying)
+		{
+			// Stretch the one-pixel strips from BlastBeam instead of storing a 633 px frame.
+			constexpr float BEAM_WIDTH = 633.0f;
+			drawEffect(shot->flyAnim, shot->iteration, shot->flip,
+			           shot->x + shot->direction * (BEAM_WIDTH * 0.5f - 6.0f), shot->y,
+			           shot->spawnedNext ? 0.45f : 1.0f, 0.0f, BEAM_WIDTH);
+		}
 		if (shot->kind == SHOT_DESERT_CHARGED && shot->hit)
 		{
 			for (int k = 0; k < 4; ++k)
@@ -500,7 +520,7 @@ void drawEffects(void)
 			case DEBRIS_DESERT_ENEMIES: image = desert::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_ENEMIES: image = snow::enemies::image(chunk->rect); break;
 			case DEBRIS_SNOW_BOSS: image = snow::boss::image(chunk->rect); break;
-			case DEBRIS_TRAIN_GIMMICKS: image = train::gimmicks::image(chunk->rect); break;
+			case DEBRIS_TRAIN_GIMMICKS: image = train::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_TRAIN_ENEMIES: image = train::enemies::image(chunk->rect); break;
 			case DEBRIS_TRAIN_BOSS: image = train::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
@@ -551,7 +571,9 @@ void updateChargeAura(float dt)
 	int level = weaponsChargeLevel();
 	int wanted = -1;
 
-	if (level >= 2)
+	if (level == 3)
+		wanted = s_chargeAura3;
+	else if (level == 2)
 		wanted = s_chargeAura2;
 	else if (level == 1)
 		wanted = s_chargeAura1;
@@ -719,6 +741,9 @@ bool spritesLoad()
 	s_desertFxLoaded = texLoad("romfs:/desert_weapon_fx.t3x", s_desertFxTexture, TextureMemory::Ram);
 	if (!s_desertFxLoaded)
 		return false;
+	s_trainFxLoaded = texLoad("romfs:/train_weapon_fx.t3x", s_trainFxTexture, TextureMemory::Ram);
+	if (!s_trainFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -732,6 +757,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_trainFxLoaded)
+		C3D_TexDelete(&s_trainFxTexture);
+	s_trainFxLoaded = false;
 	if (s_desertFxLoaded)
 		C3D_TexDelete(&s_desertFxTexture);
 	s_desertFxLoaded = false;
@@ -752,6 +780,7 @@ void initAnimations()
 {
 	s_chargeAura1 = vfxFindAnim("chargeAura1");
 	s_chargeAura2 = vfxFindAnim("chargeAura2");
+	s_chargeAura3 = vfxFindAnim("chargeAura3");
 	idleAnimation = findAnimation("idle");
 	if (idleAnimation < 0)
 		idleAnimation = 0;

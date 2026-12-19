@@ -4,6 +4,7 @@
 #include "boss_death.h"
 #include "boss_hit_fx.h"
 #include "boss_fire.h"
+#include "boss_hud.h"
 #include "boss_fire_internal.h"
 #include "tex_loader.h"
 
@@ -203,30 +204,8 @@ void fireBossDrawHud(float viewX, float viewY, float viewWidth)
 
 void fireBossDrawOverlay(float viewX, float viewY, float viewWidth, float viewHeight)
 {
-	if (s_b.phase != Phase::Warning)
-		return;
-	static const float keys[][2] = { { 0.0f, 0.86f }, { 0.2f, 0.86f }, { 0.9f, 0.20f },
-	                                 { 1.5667f, 0.86f }, { 2.3f, 0.20f }, { 3.0f, 0.86f }, { 3.8f, 0.0f } };
-	const float t = s_b.phaseTicks / 60.0f;
-	float alpha = 0.0f;
-	for (int i = 0; i < 6; ++i)
-		if (t >= keys[i][0] && t < keys[i + 1][0])
-			alpha = keys[i][1] + (keys[i + 1][1] - keys[i][1]) * (t - keys[i][0]) /
-			        (keys[i + 1][0] - keys[i][0]);
-	int frame = s_b.phaseTicks * 13 / 60;
-	if (frame > 6)
-		frame = 6;
-	C2D_ImageTint tint;
-	C2D_AlphaImageTint(&tint, alpha);
-	if (frame < 1)
-		return;
-	const Tex3DS_SubTexture& full = s_subtextures[FB_WARNING_RECT];
-	const float w = (float)FB_WARNING_WIDTHS[frame - 1];
-	Tex3DS_SubTexture part = full;
-	part.width = (u16)w;
-	part.right = full.left + (full.right - full.left) * w / full.width;
-	C2D_DrawImageAt({ &s_texture, &part }, floorf(viewX + (viewWidth - full.width) * 0.5f),
-	                floorf(viewY + (viewHeight - full.height) * 0.5f), 0.3f, &tint, 1.0f, 1.0f);
+	if (s_b.phase == Phase::Warning)
+		bossHud::drawWarning(s_b.phaseTicks, viewX, viewY, viewWidth, viewHeight);
 }
 
 void fireBossDrawLights(float ox, float oy, C2D_Image radialLight)

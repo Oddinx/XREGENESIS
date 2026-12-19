@@ -130,12 +130,12 @@ bool advance(SpriteAnim& anim)
 	return animAdvance(anim, clips, steps);
 }
 
-void drawClip(const SpriteAnim& anim, float x, float y, bool flipX, const C2D_ImageTint* tint)
+void drawClip(const SpriteAnim& anim, float x, float y, bool flipX, const C2D_ImageTint* tint, C2D_Image litFrame)
 {
 	const auto& step = steps[clips[anim.id].start + anim.frame];
 	if (step.rect < 0)
 		return;
-	const C2D_Image sprite = image(step.rect);
+	const C2D_Image sprite = litFrame.subtex ? litFrame : image(step.rect);
 	const float sx = flipX ? -1.0f : 1.0f;
 	C2D_DrawImageAt(sprite, roundf(x) + (step.centerX2 * sx - sprite.subtex->width) * 0.5f,
 	                roundf(y) + (step.centerY2 - sprite.subtex->height) * 0.5f,

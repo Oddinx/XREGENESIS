@@ -21,7 +21,7 @@ struct Encounter
 	Action action, previousAction;
 	int ticks, bar, hp, invuln, direction, idleTicks, jumpTicks;
 	float x, y, vx, vy, spriteX;
-	bool weakness, grounded, jumped, newWeapon, dialogSeen;
+	bool weakness, grounded, jumped, wallCreated, newWeapon, dialogSeen;
 	SpriteAnim body, mouth, flash;
 	float flashX, flashY;
 	bool flashOn;
@@ -35,17 +35,23 @@ inline bool advance(SpriteAnim& anim)
 }
 
 void bindShots();
-void clearShots(bool burst);
+void clearShots();
 void fireShot(int type, bool high = false);
+void drawShots(float ox, float oy);
 void traceShots(BusterSweep& sweep);
 int scrapHp(int slot);
 void hitScrap(int slot);
-float randomUnit();
+inline float randomUnit(uint32_t& state)
+{
+	state = state * 1664525u + 1013904223u;
+	return (state >> 8) / 16777216.0f;
+}
 
 bool wallsFull();
 void spawnWall();
+void setWallSolids(bool enabled);
 void updateWalls();
-void clearWalls(bool burst);
+void clearWalls();
 void drawWalls(float ox, float oy);
 void traceWalls(BusterSweep& sweep);
 int wallHp(int slot);

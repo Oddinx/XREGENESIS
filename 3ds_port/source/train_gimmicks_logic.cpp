@@ -30,6 +30,9 @@ constexpr int CANNISTER_HP = 24, CANNISTER_FLASH = 6, CANNISTER_STEP = 3;
 constexpr int CAR_FLASH_TICKS = 18;
 constexpr int EXPLOSION_TICKS = 12, PLATFORM_FUSE = 6;
 constexpr float PLATFORM_ACCEL = 50.0f, FAN_BRAKE = 0.004f;
+// enemyDieSmallSFX in sound_manager.tscn, the sample used by SFX_ENEMY_EXPLOSION.
+constexpr float EXPLOSION_SOUND_RANGE = 442.0f;
+constexpr float EXPLOSION_SOUND_ATTENUATION = 0.46651652f;
 
 struct Spec { Rect body, hurt; int hp; float gravity, maxFall; };
 constexpr Spec SPECS[] = {
@@ -74,8 +77,18 @@ bool inside(const Rect& area, Point p)
 
 void explode(Point pos, float dx, float dy)
 {
-	vfxSpawnLitEnemyExplosion(pos.x + dx, pos.y + dy, true);
-	audioPlaySfx(SFX_ENEMY_EXPLOSION);
+	const float x = pos.x + dx, y = pos.y + dy;
+	vfxSpawnLitEnemyExplosion(x, y, true);
+
+	// EnemyExplosion shifts its origin up 30 px before playing the sound.
+	const Camera& listener = *cameraGet();
+	const float soundDx = x - listener.x, soundDy = y - 30.0f - listener.y;
+	const float distanceSquared = soundDx * soundDx + soundDy * soundDy;
+	if (distanceSquared >= EXPLOSION_SOUND_RANGE * EXPLOSION_SOUND_RANGE)
+		return;
+	const float distance = sqrtf(distanceSquared);
+	const float gain = powf(1.0f - distance / EXPLOSION_SOUND_RANGE, EXPLOSION_SOUND_ATTENUATION);
+	audioPlaySfxAtVolume(SFX_ENEMY_EXPLOSION, gain);
 }
 
 void debris(int rect, Point pos, float dx, float dy, int dir)

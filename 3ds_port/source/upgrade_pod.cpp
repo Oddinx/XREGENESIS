@@ -14,7 +14,7 @@
 
 namespace {
 
-enum class Phase { Idle, Opening, Intro, Dialogue, HologramExit, Unavailable, Ready, Installing, Victory, Complete };
+enum class Phase { Idle, Opening, Intro, Dialogue, HologramExit, Unavailable, Ready, Installing, Victory, Demo, Complete };
 
 constexpr int HOLOGRAM_EXIT_TICKS = 90;  // restartLevelMusicTimer, 1.5 s
 constexpr int BEAM_HOLD_TICKS = 4 * 60;
@@ -41,6 +41,7 @@ Tex3DS_SubTexture s_sub[sizeof(POD_RECTS) / sizeof(POD_RECTS[0])];
 Phase s_phase;
 int s_ticks;
 bool s_introSeen, s_affordable, s_cainVisible, s_lightningVisible, s_purchasePending, s_victorySound;
+const char* s_demoPose;
 SpriteAnim s_body, s_top, s_cain, s_lightning, s_beam;
 
 void enterPhase(Phase phase)
@@ -167,7 +168,7 @@ void updateVictory(int playerFrame)
 		s_victorySound = true;
 	}
 	if (playerFrame >= VICTORY_LAST_FRAME)
-		enterPhase(Phase::Complete);
+		enterPhase(s_def->updateDemo ? Phase::Demo : Phase::Complete);
 }
 
 void drawAnim(const SpriteAnim& anim, float x, float y)
@@ -224,6 +225,7 @@ void upgradePodReset()
 	const bool complete = isInstalled();
 	enterPhase(complete ? Phase::Complete : Phase::Idle);
 	s_cainVisible = s_lightningVisible = false;
+	s_demoPose = nullptr;
 	s_body = { complete ? POD_COMPLETE : POD_IDLE, 0, 0 };
 	s_top = { POD_TOP, 0, 0 };
 	s_cain = s_lightning = s_beam = { -1, 0, 0 };
@@ -295,6 +297,10 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 			break;
 		case Phase::Installing: updateInstallation(playerFrame); break;
 		case Phase::Victory: updateVictory(playerFrame); break;
+		case Phase::Demo:
+			if (s_def->updateDemo(player, s_ticks++, s_demoPose))
+				enterPhase(Phase::Complete);
+			break;
 		case Phase::Complete: return false;
 	}
 	return true;
@@ -308,6 +314,7 @@ const char* upgradePodPlayerAnim()
 	{
 		case Phase::Installing: return isInstalled() ? s_def->installedAnim : s_def->installingAnim;
 		case Phase::Victory: return "bossDefeated";
+		case Phase::Demo: return s_demoPose ? s_demoPose : "idle";
 		default: return nullptr;
 	}
 }
