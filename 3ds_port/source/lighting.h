@@ -11,6 +11,8 @@
 
 #include "stage_manager.h"
 
+struct WorldRect;
+
 /* Loads the light table of the stage and the shared 64x64 radial texture (8 KiB VRAM). */
 bool lightingLoad(StageId id);
 
@@ -30,8 +32,26 @@ namespace lighting {
 bool init();
 void exit();
 void beginFrame(u8 ambR, u8 ambG, u8 ambB);
+// Replace the ambient multiplier inside a screen-space rectangle with a vertical gradient.
+void shadeVertical(float left, float top, float right, float bottom, const u8* profile, int count);
 void addLight(float screenX, float screenY, float radius, u8 r, u8 g, u8 b, u8 intensity);
 // The caller rebinds its scene target before compositing.
 void applyToScreen();
+
+// Directional lights sampled on the existing Water terrain lightmap's tile grid.
+struct BeamColor
+{
+	float rgb[3];
+	bool visible() const { return rgb[0] > 0 || rgb[1] > 0 || rgb[2] > 0; }
+};
+constexpr int WATER_TERRAIN_TINT_SCALE = 4;
+void beginWaterLights();
+bool waterLightsActive();
+void addWaterLight(float x, float y, float rx, float ry, float angle, const float (&rgb)[3],
+                  unsigned mask, const unsigned char* gradient, int width, int height);
+BeamColor waterBeamVertex(int tileX, int tileY, unsigned mask);
+BeamColor waterBeamColor(float x, float y, unsigned mask);
+void beginWaterScaledTint();
+void endWaterScaledTint();
 
 }

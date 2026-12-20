@@ -6,9 +6,11 @@
 AMBIENT_SCALE = 0.60
 AMBIENT_GAMMA = 1.4
 
-_AMBIENT_RGB = tuple(round(255 * AMBIENT_SCALE * (value / 255) ** AMBIENT_GAMMA) for value in range(256))
-_AMBIENT_RGBA = _AMBIENT_RGB * 3 + tuple(range(256))
+def bake_display_curve(atlas, scale=1.0):
+    """Apply the 3DS display curve without changing alpha or adding stage lighting."""
+    rgb = tuple(round(255 * scale * (value / 255) ** AMBIENT_GAMMA) for value in range(256))
+    return atlas.point(rgb * 3 + tuple(range(256)))
 
 def bake_ambient(atlas):
     """Darken the RGB channels with the ambient curve, preserving every alpha value."""
-    return atlas.point(_AMBIENT_RGBA)
+    return bake_display_curve(atlas, AMBIENT_SCALE)

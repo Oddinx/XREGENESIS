@@ -13,6 +13,7 @@
 #include "desert_gimmicks.h"
 #include "train_gimmicks.h"
 #include "air_gimmicks.h"
+#include "water_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -389,7 +390,7 @@ void BusterSweep::test(float left, float top, float right, float bottom,
 	if (homing)
 	{
 		const bool locked = kind == homing->previousTarget && slot == homing->previousIndex;
-		if (homing->locked || (kind != BUSTER_ENEMY && !isBossTarget(kind, slot)))
+		if (homing->locked || (kind != BUSTER_ENEMY && kind != BUSTER_WATER_GIMMICK && !isBossTarget(kind, slot)))
 			return;
 		if (!locked && (right <= fromX || left >= toX || bottom <= y - halfH || top >= y + halfH))
 			return;
@@ -472,6 +473,7 @@ static bool snowBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) {
 static bool desertApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return desert::gimmicks::hit(s.index, damage, weapon); }
 static bool trainApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return train::gimmicks::hit(s.index, damage, weapon); }
 static bool airApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return air::gimmicks::hit(s.index, damage, weapon); }
+static bool waterApplyAt(const BusterSweep& s, int damage, WeaponId) { return water::gimmicks::hit(s.index, damage); }
 static bool desertBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { desert::boss::hit(s.index, damage, weapon); return false; }
 static bool trainBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { train::boss::hit(s.index, damage, weapon); return false; }
 static bool airBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { air::boss::hit(s.index, damage, weapon); return false; }
@@ -502,13 +504,14 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_TRAIN_BOSS */ { train::boss::trace, train::boss::hp, trainBossApplyAt, nullptr, train::boss::shotDamage },
 	/* BUSTER_AIR_GIMMICK */ { air::gimmicks::trace, air::gimmicks::hp, airApplyAt, nullptr, nullptr },
 	/* BUSTER_AIR_BOSS */ { air::boss::trace, air::boss::hp, airBossApplyAt, nullptr, air::boss::shotDamage },
+	/* BUSTER_WATER_GIMMICK */ { water::gimmicks::trace, water::gimmicks::hp, waterApplyAt, nullptr, nullptr },
 };
 
 static void traceTargets(BusterSweep& sweep)
 {
 	for (unsigned i = BUSTER_ENEMY; i < sizeof(BUSTER_TARGETS) / sizeof(*BUSTER_TARGETS); ++i)
 	{
-		if (sweep.homing && i != BUSTER_ENEMY && !(BOSS_TARGETS & (1u << i)))
+		if (sweep.homing && i != BUSTER_ENEMY && i != BUSTER_WATER_GIMMICK && !(BOSS_TARGETS & (1u << i)))
 			continue;
 		BUSTER_TARGETS[i].trace(sweep);
 	}
@@ -522,7 +525,8 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 	if (sweep.target == BUSTER_SWAMP_GIMMICK)
 		shot.swampHits |= (uint8_t)(1u << sweep.index);
 	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
-	    sweep.target == BUSTER_AIR_GIMMICK)
+	    sweep.target == BUSTER_AIR_GIMMICK ||
+	    (sweep.target == BUSTER_WATER_GIMMICK && shot.kind != SHOT_SWAMP_SHIELD))
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.trainBossHits |= 1u << sweep.index;

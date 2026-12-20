@@ -64,7 +64,7 @@ int findAnimation(const char* name);
 int animIndexOf(const char* name);
 void advanceAnimation(int wanted, float elapsed, int& animIndex, int& frameIndex,
                       float& frameTimer);
-void drawSprite(int animIndex, int frameIndex, const Player* player);
+void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight);
 void drawShots(void);
 void drawEffects(void);
 void updateChargeAura(float dt);
@@ -101,7 +101,7 @@ struct FrameInfo
 	int warpSelection;
 };
 
-// One whole top-screen frame, from clear to letterbox.
-void renderFrame(const FrameInfo& info);
+// Draw the top-screen frame and return Water's tick after waiting for VBlank.
+u64 renderFrame(const FrameInfo& info);
 
 } // namespace gameview

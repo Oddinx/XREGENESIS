@@ -49,6 +49,8 @@ void enemyShotsUpdate(const ShotDef* defs, float dt)
 		if (!s.active)
 			continue;
 		const ShotDef& def = shotDef(defs, s.kind);
+		if (!def.update)
+			continue;
 		if (--s.life <= 0 || !enemyNearView(s.x, s.y, def.margin))
 		{
 			if (def.onExpire)
@@ -64,7 +66,11 @@ void enemyShotsTouch(const ShotDef* defs, Player* player)
 {
 	for (Shot& s : s_shots)
 		if (s.active)
-			shotDef(defs, s.kind).touch(s, player);
+		{
+			const ShotDef& def = shotDef(defs, s.kind);
+			if (def.touch)
+				def.touch(s, player);
+		}
 }
 
 void enemyShotsDraw(const ShotDef* defs, const C2D_Image* images, float ox, float oy)

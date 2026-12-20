@@ -7,6 +7,8 @@
 #include "air_enemies.h"
 #include "air_stage.h"
 #include "water_stage.h"
+#include "water_gimmicks.h"
+#include "water_enemies.h"
 #include "water_progression.h"
 #include "boss_air.h"
 #include "audio.h"
@@ -482,6 +484,36 @@ int startWaterStage()
 	return gameview::idleAnimation;
 }
 
+constexpr int WATER_FINAL_CHECKPOINT = sizeof(waterCheckpoints) / sizeof(*waterCheckpoints);
+
+void resetWaterStage(Player& player, int checkpoint, int warp)
+{
+	waterstage::reset(player, checkpoint, warp);
+	const bool finalCheckpoint = checkpoint == WATER_FINAL_CHECKPOINT;
+	water::gimmicks::reset(player, finalCheckpoint);
+	water::enemies::reset(checkpoint);
+	if (finalCheckpoint)
+		water::gimmicks::freeShip();
+}
+
+void updateWaterPrePlayer(Player& player, int checkpoint, u32, const StageFrame& frame)
+{
+	waterstage::updateDoors(player, frame.worldFrozen);
+	water::gimmicks::update(player, frame.worldFrozen, checkpoint == WATER_FINAL_CHECKPOINT);
+}
+
+void updateWaterEnemies(const Player* player, float dt, int checkpoint)
+{
+	water::gimmicks::updateShots(player, dt, checkpoint);
+	water::enemies::update(player, dt, checkpoint);
+}
+
+void damageFromWater(Player* player)
+{
+	water::gimmicks::damagePlayer(player);
+	water::enemies::damagePlayer(player);
+}
+
 void resetAirStage(Player& player, int checkpoint, int warp)
 {
 	air::reset(player, checkpoint, warp);
@@ -831,11 +863,10 @@ const StageHooks STAGES[] = {
 	{ // STAGE_WATER
 		MENU_EVENT_LAUNCH_WATER, WATER_WARP_TARGETS, WATER_WARP_COUNT,
 		waterKillRects, sizeof(waterKillRects) / sizeof(*waterKillRects), nullptr,
-		startWaterStage, waterstage::reset, waterstage::afterReset, waterstage::reachedCheckpoint,
-		nullptr, nullptr, waterstage::doorActive,
-		[](Player& player, int, u32, const StageFrame& frame) { waterstage::updateDoors(player, frame.worldFrozen); },
+		startWaterStage, resetWaterStage, waterstage::afterReset, waterstage::reachedCheckpoint,
+		nullptr, nullptr, waterstage::doorActive, updateWaterPrePlayer,
 		waterstage::constrainPlayer,
-		nullptr, nullptr, nullptr, nullptr, nullptr, waterstage::updateAmbient,
+		nullptr, nullptr, updateWaterEnemies, damageFromWater, nullptr, waterstage::updateAmbient,
 		nullptr, nullptr, nullptr, waterstage::freezePlayer, [](Player& player) { collectiblesUpdate(&player); },
 		nullptr, &WATER_STAGE_WATER,
 	},

@@ -36,6 +36,10 @@ enum EnemyShotKind : unsigned char
 	SHOT_AIR_WIND,
 	SHOT_AIR_FLASH_HIGH,
 	SHOT_AIR_FLASH_LOW,
+	SHOT_WATER_BOMB,
+	SHOT_WATER_RIDER,
+	SHOT_WATER_CLAM,
+	SHOT_WATER_VICTOROID,
 	// Preserve the contiguous Swamp and Snow tail checked by their shot tables.
 	SHOT_DESERT_TAIL,
 	SHOT_DESERT_BIG,
@@ -63,7 +67,7 @@ struct Shot
 struct ShotDef
 {
 	float margin;                                          // despawn distance from the view
-	void (*update)(Shot& s, float dt);                     // movement; may deactivate the shot
+	void (*update)(Shot& s, float dt);                     // null = this table does not update the kind
 	void (*touch)(Shot& s, Player* player);                // contact with the player
 	void (*draw)(const Shot& s, const C2D_Image* images, float ox, float oy); // null = drawn by the owning encounter
 	void (*onExpire)(Shot& s);                             // null = nothing; life or view ran out

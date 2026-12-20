@@ -1,4 +1,5 @@
 #include <3ds.h>
+#include <atomic>
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -21,8 +22,11 @@ static_assert(LAST_CHANNEL < 24, "NDSP provides 24 hardware channels");
 constexpr float BGM_GAIN = 0.65f;
 constexpr float PAUSED_BGM_GAIN = 0.23f;
 constexpr size_t BGM_BUFFER_BYTES = 32 * 1024;
+constexpr size_t BGM_REFILL_STACK_BYTES = 8 * 1024;
+constexpr u32 BGM_SYSTEM_CPU_PERCENT = 20;
 constexpr size_t BGM_READ_BYTES_PER_FRAME = 4 * 1024;
 static_assert(BGM_BUFFER_BYTES % BGM_READ_BYTES_PER_FRAME == 0, "BGM refills use whole chunks");
+static_assert(ATOMIC_INT_LOCK_FREE == 2, "BGM dispatch must not block audioUpdate");
 
 struct Clip
 {
@@ -59,6 +63,14 @@ int s_nextBgmBuffer;
 size_t s_bgmWritten;
 bool s_bgmPlaying;
 int s_bgmTrack;
+
+enum class BgmRefill : unsigned { Idle, Pending, Ready, Failed, Exit };
+std::atomic<BgmRefill> s_bgmRefill{BgmRefill::Idle};
+Thread s_bgmWorker;
+LightEvent s_bgmWork;
+LightEvent s_bgmDone;
+u32 s_previousCpuLimit;
+bool s_changedCpuLimit;
 
 void setGain(int channel, float gain)
 {
@@ -169,12 +181,142 @@ bool flushBgmBuffer(int index)
 	return R_SUCCEEDED(DSP_FlushDataCache(s_bgmPcm[index], BGM_BUFFER_BYTES));
 }
 
+void bgmRefillWorker(void*)
+{
+	for (;;)
+	{
+		LightEvent_Wait(&s_bgmWork);
+		const BgmRefill state = s_bgmRefill.load(std::memory_order_acquire);
+		if (state == BgmRefill::Exit)
+			return;
+		if (state != BgmRefill::Pending)
+			continue;
+
+		// The game owns NDSP queues. This thread only fills the free PCM
+		// buffer and publishes it after flushing the cache.
+		const int slot = s_nextBgmBuffer;
+		const bool ready = readBgmPcm(static_cast<char*>(s_bgmPcm[slot]), BGM_BUFFER_BYTES) &&
+		                   flushBgmBuffer(slot);
+		s_bgmRefill.store(ready ? BgmRefill::Ready : BgmRefill::Failed, std::memory_order_release);
+		LightEvent_Signal(&s_bgmDone);
+	}
+}
+
+void restoreBgmCpuLimit()
+{
+	if (s_changedCpuLimit)
+	{
+		APT_SetAppCpuTimeLimit(s_previousCpuLimit);
+		s_changedCpuLimit = false;
+	}
+}
+
+void startBgmRefillWorker()
+{
+	LightEvent_Init(&s_bgmWork, RESET_ONESHOT);
+	LightEvent_Init(&s_bgmDone, RESET_ONESHOT);
+	s_bgmRefill.store(BgmRefill::Idle, std::memory_order_relaxed);
+
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	if (priority < 0x3F)
+		++priority;
+	if (R_SUCCEEDED(APT_GetAppCpuTimeLimit(&s_previousCpuLimit)))
+	{
+		if (s_previousCpuLimit < BGM_SYSTEM_CPU_PERCENT)
+			s_changedCpuLimit = R_SUCCEEDED(APT_SetAppCpuTimeLimit(BGM_SYSTEM_CPU_PERCENT));
+		if (s_previousCpuLimit || s_changedCpuLimit)
+			s_bgmWorker = threadCreate(bgmRefillWorker, nullptr, BGM_REFILL_STACK_BYTES, priority, 1, false);
+	}
+	if (!s_bgmWorker)
+	{
+		restoreBgmCpuLimit();
+		s_bgmWorker = threadCreate(bgmRefillWorker, nullptr, BGM_REFILL_STACK_BYTES, priority, 0, false);
+	}
+}
+
+void drainBgmRefill()
+{
+	// Wait only at a track change or shutdown, before resetting the slot,
+	// closing the file or touching the PCM from the game thread.
+	while (s_bgmRefill.load(std::memory_order_acquire) == BgmRefill::Pending)
+		LightEvent_Wait(&s_bgmDone);
+	s_bgmRefill.store(BgmRefill::Idle, std::memory_order_relaxed);
+}
+
+void stopBgmRefillWorker()
+{
+	if (!s_bgmWorker)
+		return;
+	drainBgmRefill();
+	s_bgmRefill.store(BgmRefill::Exit, std::memory_order_release);
+	LightEvent_Signal(&s_bgmWork);
+	threadJoin(s_bgmWorker, U64_MAX);
+	threadFree(s_bgmWorker);
+	s_bgmWorker = nullptr;
+	restoreBgmCpuLimit();
+}
+
 bool waveBusy(const ndspWaveBuf& wave)
 {
 	// NDSP updates the status on its audio thread.
 	const volatile u8& status = wave.status;
 	u8 current = status;
 	return current == NDSP_WBUF_QUEUED || current == NDSP_WBUF_PLAYING;
+}
+
+void finishBgmRefill(bool ready)
+{
+	if (ready)
+	{
+		ndspChnWaveBufAdd(BGM_CHANNEL, &s_bgmBuffers[s_nextBgmBuffer]);
+		s_nextBgmBuffer ^= 1;
+	}
+	else
+	{
+		ndspChnWaveBufClear(BGM_CHANNEL);
+		s_bgmPlaying = false;
+	}
+}
+
+void updateBgm()
+{
+	if (!s_bgmPlaying)
+		return;
+
+	if (s_bgmWorker)
+	{
+		const BgmRefill state = s_bgmRefill.load(std::memory_order_acquire);
+		if (state == BgmRefill::Pending)
+			return;
+		if (state == BgmRefill::Ready || state == BgmRefill::Failed)
+		{
+			finishBgmRefill(state == BgmRefill::Ready);
+			s_bgmRefill.store(BgmRefill::Idle, std::memory_order_relaxed);
+		}
+		if (s_bgmPlaying && !waveBusy(s_bgmBuffers[s_nextBgmBuffer]))
+		{
+			s_bgmRefill.store(BgmRefill::Pending, std::memory_order_release);
+			LightEvent_Signal(&s_bgmWork);
+		}
+		return;
+	}
+
+	// Keep music available if neither core could start the refill thread.
+	if (waveBusy(s_bgmBuffers[s_nextBgmBuffer]))
+		return;
+	char* dst = static_cast<char*>(s_bgmPcm[s_nextBgmBuffer]) + s_bgmWritten;
+	if (!readBgmPcm(dst, BGM_READ_BYTES_PER_FRAME))
+	{
+		finishBgmRefill(false);
+		return;
+	}
+	s_bgmWritten += BGM_READ_BYTES_PER_FRAME;
+	if (s_bgmWritten == BGM_BUFFER_BYTES)
+	{
+		s_bgmWritten = 0;
+		finishBgmRefill(flushBgmBuffer(s_nextBgmBuffer));
+	}
 }
 
 void queueClip(int channel, ndspWaveBuf& wave, const Clip& clip, bool looping)
@@ -214,9 +356,6 @@ void audioInit()
 	for (const AudioSfxAsset& asset : AUDIO_SFX_ASSETS)
 		loadSfx(asset);
 
-	s_bgmFile = openPcm(INTRO_BGM_PATH, s_bgmBytes);
-	if (s_bgmFile < 0)
-		return;
 	for (int i = 0; i < 2; ++i)
 	{
 		s_bgmPcm[i] = linearAlloc(BGM_BUFFER_BYTES);
@@ -229,6 +368,8 @@ void audioInit()
 		s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
 		s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
 	}
+	s_bgmFile = openPcm(INTRO_BGM_PATH, s_bgmBytes);
+	startBgmRefillWorker();
 }
 
 bool audioIsEnabled()
@@ -238,7 +379,7 @@ bool audioIsEnabled()
 
 void audioPlayBgm()
 {
-	if (!audioEnabled || s_bgmFile < 0 || s_bgmPlaying)
+	if (!audioEnabled || !s_bgmPcm[0] || s_bgmFile < 0 || s_bgmPlaying)
 		return;
 
 	if (lseek(s_bgmFile, 0, SEEK_SET) < 0)
@@ -275,19 +416,9 @@ void audioSetBgm(int track)
 	// them frozen until the next track starts.
 	configureChannel(BGM_CHANNEL, 0.0f);
 	s_bgmPlaying = false;
+	drainBgmRefill();
 	s_nextBgmBuffer = 0;
 	s_bgmWritten = 0;
-	for (int i = 0; i < 2; ++i)
-	{
-		s_bgmBuffers[i] = {};
-		if (s_bgmPcm[i])
-		{
-			s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
-			s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
-			memset(s_bgmPcm[i], 0, BGM_BUFFER_BYTES);
-			DSP_FlushDataCache(s_bgmPcm[i], BGM_BUFFER_BYTES);
-		}
-	}
 	if (s_bgmFile >= 0)
 		close(s_bgmFile);
 	s_bgmFile = -1;
@@ -330,31 +461,7 @@ void audioUpdate()
 		s_chargeStartActive = false;
 		audioSetChargeLoop(true);
 	}
-	
-	if (!s_bgmPlaying)
-		return;
-
-	ndspWaveBuf& wave = s_bgmBuffers[s_nextBgmBuffer];
-	if (waveBusy(wave))
-		return;
-
-	// Spread each refill over eight frames while the other buffer plays.
-	char* dst = static_cast<char*>(s_bgmPcm[s_nextBgmBuffer]) + s_bgmWritten;
-	if (readBgmPcm(dst, BGM_READ_BYTES_PER_FRAME))
-	{
-		s_bgmWritten += BGM_READ_BYTES_PER_FRAME;
-		if (s_bgmWritten < BGM_BUFFER_BYTES)
-			return;
-		if (flushBgmBuffer(s_nextBgmBuffer))
-		{
-			ndspChnWaveBufAdd(BGM_CHANNEL, &wave);
-			s_nextBgmBuffer ^= 1;
-			s_bgmWritten = 0;
-			return;
-		}
-	}
-	ndspChnWaveBufClear(BGM_CHANNEL);
-	s_bgmPlaying = false;
+	updateBgm();
 }
 
 void audioPlaySfxAtVolume(SfxId id, float volumeScale)
@@ -478,6 +585,7 @@ void audioExit()
 	s_bgmPlaying = false;
 	for (int channel = BGM_CHANNEL; channel <= LAST_CHANNEL; ++channel)
 		ndspChnWaveBufClear(channel);
+	stopBgmRefillWorker();
 	ndspExit();
 	releaseBgm();
 	for (Clip& clip : s_clips)

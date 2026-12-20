@@ -153,7 +153,7 @@ void collectiblesUpdate(Player* player)
 	}
 }
 
-void collectiblesDraw(const C2D_Image* images, float offsetX, float offsetY)
+void collectiblesDraw(const C2D_Image* images, float offsetX, float offsetY, CollectibleChipDraw drawChip)
 {
 	const int frame = (s_tick * 8 / 60) % 4; // 8 fps, like the AnimatedSprite2D of the scenes
 	const int etankFrame = (s_tick * 14 / 60) % 2; // etank.tscn "flashing", 14 fps
@@ -164,7 +164,11 @@ void collectiblesDraw(const C2D_Image* images, float offsetX, float offsetY)
 		const int rect = item.kind == COLLECTIBLE_ETANK ? gameplayEtankFrames[etankFrame]
 		               : (item.kind == COLLECTIBLE_HEART ? gameplayHeartFrames : gameplayChipFrames)[frame];
 		const C2D_Image image = images[rect];
-		C2D_DrawImageAt(image, roundf(item.x + offsetX - image.subtex->width * 0.5f),
-		                roundf(item.feet - CENTER_HEIGHT + offsetY - image.subtex->height * 0.5f), 0.0f);
+		const float centre = item.feet - CENTER_HEIGHT;
+		if (drawChip && item.kind == COLLECTIBLE_CHIP)
+			drawChip(image, item.x, centre, offsetX, offsetY);
+		else
+			C2D_DrawImageAt(image, roundf(item.x + offsetX - image.subtex->width * 0.5f),
+			                roundf(centre + offsetY - image.subtex->height * 0.5f), 0.0f);
 	}
 }

@@ -90,6 +90,11 @@ SFX = (
     ("AIR_BOSS_FLY_HIGH_LEFT", "enemySound12", 0.55, 0.425),
     ("AIR_BOSS_IMPACT", "enemySound11", 0.55, 0.686),
     ("X_PUNCH", "xPunch", 0.55, 0.470),
+    ("WATER_SHIP_SETTLE", "enemyShotFired", 0.60, 1.917),
+    ("WATER_BOMB_HIGH", "heavyMachine1", 0.56, 1.78),
+    ("WATER_BOMB_LOW", "heavyMachine1", 0.56, 1.78),
+    ("WATER_EARTH_CRACK", "cracking", 0.63, 0.203),
+    ("WATER_LIGHT_BEEP", "lightBeep", 0.55, 0.248469),
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),
@@ -102,6 +107,8 @@ SFX = (
 )
 OPTIONAL_SFX = {"LAND", "CHARGE_START", "CHARGE_LOOP"}
 SFX_PITCH = {
+    "WATER_BOMB_HIGH": 1.2,
+    "WATER_BOMB_LOW": 0.8,
     "AIR_BOSS_FLY_LOW_RIGHT": 0.5,
     "AIR_BOSS_FLY_LOW_LEFT": 0.4,
     "AIR_BOSS_FLY_HIGH_LEFT": 0.9,

@@ -1,10 +1,14 @@
 /* Global 2D lighting: see lighting.h. */
+#include <algorithm>
+#include <cmath>
 #include <citro2d.h>
 
+#include "camera.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "lighting.h"
 #include "lighting_data.h"
+#include "stage.h"
 #include "tex_loader.h"
 
 using namespace gameview;
@@ -234,6 +238,28 @@ void beginFrame(u8 ambR, u8 ambG, u8 ambB)
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
 }
 
+void shadeVertical(float left, float top, float right, float bottom, const u8* profile, int count)
+{
+	if (!s_frameActive || count < 2)
+		return;
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+	const float step = (bottom - top) / (count - 1);
+	for (int i = 0; i < count - 1; ++i)
+	{
+		const float y0 = top + i * step;
+		const float y1 = top + (i + 1) * step;
+		if (y1 <= 0 || y0 >= TOP_HEIGHT)
+			continue;
+		const u8 a = profile[i], b = profile[i + 1];
+		const u32 upper = C2D_Color32(a, a, a, 255), lower = C2D_Color32(b, b, b, 255);
+		C2D_DrawRectangle(left * SCALE_X, y0 * SCALE_Y, 0, (right - left) * SCALE_X,
+		                  (y1 - y0) * SCALE_Y, upper, upper, lower, lower);
+	}
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+}
+
 void addLight(float x, float y, float radius, u8 r, u8 g, u8 b, u8 intensity)
 {
 	if (!s_frameActive || !intensity || radius <= 0 || s_drawn >= MAX_DRAWN)
@@ -256,12 +282,166 @@ void applyToScreen()
 		return;
 	s_frameActive = false;
 	C2D_SetTintMode(C2D_TintSolid);
-	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
 	C2D_DrawImageAt({ &s_lightmap, &MAP_UV }, 0, 0, 0, nullptr, 1.0f / SCALE_X, 1.0f / SCALE_Y);
+
+	// C2D chooses its image combiners when it queues the quad. Override them
+	// for the flush and restore them for any subsequent C2D draw.
+	C3D_TexEnv saved[6];
+	for (int i = 0; i < 6; ++i)
+	{
+		C3D_TexEnv* env = C3D_GetTexEnv(i);
+		saved[i] = *env;
+		C3D_TexEnvInit(env);
+	}
+	C3D_TexEnv* source = C3D_GetTexEnv(0);
+	C3D_TexEnvSrc(source, C3D_Both, GPU_TEXTURE0);
+	C3D_TexEnvFunc(source, C3D_Both, GPU_REPLACE);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
 	C2D_Flush();
-	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+	for (int i = 0; i < 6; ++i)
+		*C3D_GetTexEnv(i) = saved[i];
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+}
+
+namespace {
+
+constexpr int BEAM_TILE = STAGE_TILE_SIZE;
+constexpr int BEAM_COLUMNS = (VIEW_WIDTH + BEAM_TILE - 1) / BEAM_TILE + 2;
+constexpr int BEAM_ROWS = (VIEW_HEIGHT + BEAM_TILE - 1) / BEAM_TILE + 2;
+constexpr int BEAM_MASKS = 7; // Stage lights plus the enemy backdrop and world masks.
+struct BeamGrid { unsigned mask; BeamColor samples[BEAM_ROWS * BEAM_COLUMNS]; };
+BeamGrid s_beams[BEAM_MASKS];
+int s_beamLeft, s_beamTop, s_beamMinX, s_beamMinY, s_beamMaxX, s_beamMaxY, s_beamCount;
+bool s_beamsActive;
+
+int beamTile(float value)
+{
+	return std::floor(value / BEAM_TILE);
+}
+
+} // namespace
+
+void beginWaterLights()
+{
+	s_beamCount = 0;
+	for (auto& grid : s_beams)
+		grid.mask = 0;
+	s_beamsActive = gameState.lightsEnabled;
+	if (!s_beamsActive)
+		return;
+	s_beamLeft = beamTile(camPixelX);
+	s_beamTop = beamTile(camPixelY);
+	s_beamMinX = s_beamLeft;
+	s_beamMinY = s_beamTop;
+	s_beamMaxX = s_beamLeft + BEAM_COLUMNS - 1;
+	s_beamMaxY = s_beamTop + BEAM_ROWS - 1;
+}
+
+bool waterLightsActive()
+{
+	return s_beamsActive;
+}
+
+void addWaterLight(float x, float y, float rx, float ry, float angle, const float (&rgb)[3],
+                  unsigned mask, const unsigned char* gradient, int width, int height)
+{
+	const float reach = std::max(rx, ry);
+	if (!s_beamsActive || s_beamCount >= MAX_DRAWN || rx <= 0 || ry <= 0 ||
+	    x + reach * 1.42f < s_beamMinX * BEAM_TILE || x - reach * 1.42f > s_beamMaxX * BEAM_TILE ||
+	    y + reach * 1.42f < s_beamMinY * BEAM_TILE || y - reach * 1.42f > s_beamMaxY * BEAM_TILE)
+		return;
+	const float c = std::cos(angle), s = std::sin(angle);
+	const float extentX = std::abs(c * rx) + std::abs(s * ry);
+	const float extentY = std::abs(s * rx) + std::abs(c * ry);
+	const int left = std::max(s_beamMinX, beamTile(x - extentX));
+	const int right = std::min(s_beamMaxX, beamTile(x + extentX));
+	const int top = std::max(s_beamMinY, beamTile(y - extentY));
+	const int bottom = std::min(s_beamMaxY, beamTile(y + extentY));
+	if (left > right || top > bottom)
+		return;
+	BeamGrid* grid = s_beams;
+	while (grid != s_beams + BEAM_MASKS && grid->mask && grid->mask != mask)
+		++grid;
+	if (grid == s_beams + BEAM_MASKS || mask == 0)
+		return;
+	if (!grid->mask)
+	{
+		grid->mask = mask;
+		std::fill_n(grid->samples, BEAM_ROWS * BEAM_COLUMNS, BeamColor{});
+	}
+	++s_beamCount;
+	const float uScale = 0.5f * width / rx, vScale = 0.5f * height / ry;
+	for (int ty = top; ty <= bottom; ++ty)
+		for (int tx = left; tx <= right; ++tx)
+		{
+			const float dx = tx * BEAM_TILE - x, dy = ty * BEAM_TILE - y;
+			const float u = width * 0.5f + (c * dx + s * dy) * uScale;
+			const float v = height * 0.5f + (c * dy - s * dx) * vScale;
+			if (u < 0 || v < 0 || u >= width || v >= height)
+				continue;
+			const float strength = gradient[int(v) * width + int(u)] / 255.0f;
+			auto& sample = grid->samples[(ty - s_beamTop) * BEAM_COLUMNS + tx - s_beamLeft];
+			for (int channel = 0; channel < 3; ++channel)
+				sample.rgb[channel] += rgb[channel] * strength;
+		}
+}
+
+BeamColor waterBeamVertex(int tileX, int tileY, unsigned mask)
+{
+	const int x = tileX - s_beamLeft, y = tileY - s_beamTop;
+	BeamColor result{};
+	if (x < 0 || y < 0 || x >= BEAM_COLUMNS || y >= BEAM_ROWS)
+		return result;
+	const int index = y * BEAM_COLUMNS + x;
+	for (const auto& grid : s_beams)
+	{
+		if (!grid.mask)
+			break;
+		if (!(grid.mask & mask))
+			continue;
+		for (int c = 0; c < 3; ++c)
+			result.rgb[c] += grid.samples[index].rgb[c];
+	}
+	return result;
+}
+
+BeamColor waterBeamColor(float x, float y, unsigned mask)
+{
+	const int tx = beamTile(x), ty = beamTile(y);
+	BeamColor result{};
+	if (s_beamCount)
+	{
+		const BeamColor sample[] = { waterBeamVertex(tx, ty, mask), waterBeamVertex(tx + 1, ty, mask),
+		                             waterBeamVertex(tx, ty + 1, mask), waterBeamVertex(tx + 1, ty + 1, mask) };
+		const float dx = (x - tx * BEAM_TILE) / BEAM_TILE, dy = (y - ty * BEAM_TILE) / BEAM_TILE;
+		for (int c = 0; c < 3; ++c)
+		{
+			const float top = sample[0].rgb[c] + dx * (sample[1].rgb[c] - sample[0].rgb[c]);
+			const float bottom = sample[2].rgb[c] + dx * (sample[3].rgb[c] - sample[2].rgb[c]);
+			result.rgb[c] = top + dy * (bottom - top);
+		}
+	}
+	return result;
+}
+
+void beginWaterScaledTint()
+{
+	// Citro2D leaves stage 4 as a pass-through. Multiply and scale RGB in
+	// the same stage to avoid amplifying a quantized dark texel from stage 0.
+	// Keep Citro2D's texture alpha and tint opacity in the alpha path.
+	C2D_Flush();
+	C3D_TexEnv* env = C3D_GetTexEnv(4);
+	C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR);
+	C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+	C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_4);
+}
+
+void endWaterScaledTint()
+{
+	C2D_Flush();
+	C3D_TexEnvInit(C3D_GetTexEnv(4));
 }
 
 }

@@ -44,6 +44,8 @@
 #include "water.h"
 #include "water_art.h"
 #include "water_stage.h"
+#include "water_gimmicks.h"
+#include "water_enemies.h"
 
 namespace {
 
@@ -207,7 +209,8 @@ static bool loadWater()
 			return false;
 		++s_waterTexturesLoaded;
 	}
-	return waterstage::load(s_waterTextures) && lighting::init();
+	return waterstage::load(s_waterTextures) && water::gimmicks::load() &&
+	       swamp::enemies::load() && feLoadAtlas(TextureMemory::Ram) && water::enemies::load();
 }
 
 bool stageManagerLoad(StageId id)
@@ -246,7 +249,8 @@ void stageManagerUnload()
 {
 	water::clear();
 	lightingExit();
-	lighting::exit();
+	water::enemies::exit();
+	water::gimmicks::exit();
 	waterstage::exit();
 	while (s_waterTexturesLoaded)
 		C3D_TexDelete(&s_waterTextures[--s_waterTexturesLoaded]);

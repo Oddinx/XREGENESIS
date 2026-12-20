@@ -224,7 +224,10 @@ EnemyHurtBox enemyHurtBox(const Enemy& e)
 
 bool enemyCanBeHit(const Enemy& e)
 {
-	return e.active && e.hp > 0 && e.launchTimer == 0;
+	if (!e.active || e.hp <= 0 || e.launchTimer != 0)
+		return false;
+	const auto exposed = enemyDef(e).isExposed;
+	return !exposed || exposed(e);
 }
 
 void enemyRetire(Enemy& e)
@@ -390,6 +393,8 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 				damage *= 2;
 			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_TRAIN:
+			if (enemyDef(enemyPool[index]).weakToTrain)
+				damage *= 2;
 			return s_set->trainWeaponHits && enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_SPACE:
 		{

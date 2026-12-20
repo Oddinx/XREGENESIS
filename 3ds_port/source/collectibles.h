@@ -46,4 +46,6 @@ void collectiblesSpawn(int kind, int id, float x, float y);
 void collectiblesSetStage(const CollectibleStage* stage);
 
 void collectiblesUpdate(Player* player);
-void collectiblesDraw(const C2D_Image* images, float offsetX, float offsetY);
+// Optional sprite renderer. The position is the centre of the chip in world pixels.
+using CollectibleChipDraw = void (*)(C2D_Image, float x, float y, float offsetX, float offsetY);
+void collectiblesDraw(const C2D_Image* images, float offsetX, float offsetY, CollectibleChipDraw drawChip = nullptr);

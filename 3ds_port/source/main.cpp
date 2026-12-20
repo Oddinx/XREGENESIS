@@ -34,6 +34,7 @@
 #include "collectibles.h"
 #include "dialog.h"
 #include "enemies.h"
+#include "enemy_system.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "menu.h"
@@ -90,6 +91,18 @@ struct Pad
 static PrintConsole* s_console = NULL;
 static float s_msUpdate, s_msAudio, s_msConsole;
 
+static constexpr unsigned CONSOLE_REFRESH_FRAMES = 8;
+static constexpr float WATER_CONSOLE_DEADLINE_MS = 1000.0f / 60.0f - 3.0f;
+
+struct WaterConsole
+{
+	u64 drawStarted;
+	unsigned framesSinceRefresh;
+	float windowAudioPeak, displayedAudioPeak;
+};
+
+static WaterConsole s_waterConsole;
+
 static float tickMs(u64 from)
 {
 	return (float)(svcGetSystemTick() - from) * 1000.0f / SYSCLOCK_ARM11;
@@ -114,8 +127,14 @@ static void updateConsole(const Player* player, const char* animName, int fps,
 	printf("\x1b[8;1HShots: %2d/%2d  Vfx: %2d", weaponsShotCount(),
 	       weaponsShotLimit(), vfxCount());
 	printf("\x1b[9;1HFPS:%3d C%4.1f G%4.1f", fps, C3D_GetProcessingTime(), C3D_GetDrawingTime());
-	printf("[16;1HU%4.1f A%4.1f K%4.1f", s_msUpdate, s_msAudio, s_msConsole);
-	printf("\x1b[10;1HHP: %2d/%d  Enm: %2d", player->hp, player->maxHp, enemiesActiveCount());
+	const bool waterStage = stageManagerCurrent() == STAGE_WATER;
+	if (waterStage)
+		printf("\x1b[16;1HU%4.1f A%4.1f K%4.1f Amax%4.1f",
+		       s_msUpdate, s_msAudio, s_msConsole, s_waterConsole.displayedAudioPeak);
+	else
+		printf("\x1b[16;1HU%4.1f A%4.1f K%4.1f", s_msUpdate, s_msAudio, s_msConsole);
+	const int enemyCount = waterStage ? enemySystemActiveCount() : enemiesActiveCount();
+	printf("\x1b[10;1HHP: %2d/%d  Enm: %2d", player->hp, player->maxHp, enemyCount);
 	printf("\x1b[11;1HAudio: %-3s", audioIsEnabled() ? "ON" : "OFF");
 	printf("\x1b[12;1HCP: %d  WAKE: %.2f   ", activeCheckpoint, wakeDark);
 	printf("\x1b[13;1HLives: %2d  Hearts: %02X  Chips: %3d   ", gameState.lives,
@@ -127,6 +146,31 @@ static void updateConsole(const Player* player, const char* animName, int fps,
 
 	GSPGPU_FlushDataCache(s_console->frameBuffer, BOTTOM_BYTES);
 	gfxScreenSwapBuffers(GFX_BOTTOM, false);
+}
+
+static void refreshConsole(const Game& g, const char* animName)
+{
+	const u64 started = svcGetSystemTick();
+	updateConsole(&g.player, animName, g.fps, g.activeCheckpoint);
+	s_msConsole = tickMs(started);
+}
+
+static void updateWaterConsole(const Game& g, const char* animName)
+{
+	auto& console = s_waterConsole;
+	if (s_msAudio > console.windowAudioPeak)
+		console.windowAudioPeak = s_msAudio;
+	if (console.framesSinceRefresh < CONSOLE_REFRESH_FRAMES)
+		++console.framesSinceRefresh;
+	if (console.framesSinceRefresh < CONSOLE_REFRESH_FRAMES || !console.drawStarted)
+		return;
+
+	// The last draw, this iteration's update, and audio have already used
+	// part of the interval between VBlanks. Try again next frame if it is full.
+	if (tickMs(console.drawStarted) >= WATER_CONSOLE_DEADLINE_MS)
+		return;
+	refreshConsole(g, animName);
+	console.framesSinceRefresh = 0;
 }
 
 static void clearBottomScreen()
@@ -245,6 +289,7 @@ static void backToMenu(Game& g)
 
 static void beginPlaying(Game& g, int animIndex)
 {
+	s_waterConsole = {};
 	g.warpSelection = 0;
 	g.activeCheckpoint = 0;
 	g.warpRequest = -1;
@@ -486,6 +531,8 @@ static void updateFrameRate(Game& g, u64 now)
 	g.fps = span ? (int)((u64)g.fpsFrames * 1000 / span) : 60;
 	g.fpsStart = now;
 	g.fpsFrames = 0;
+	s_waterConsole.displayedAudioPeak = s_waterConsole.windowAudioPeak;
+	s_waterConsole.windowAudioPeak = 0.0f;
 }
 
 int main(int argc, char** argv)
@@ -597,15 +644,16 @@ int main(int argc, char** argv)
 		updateFrameRate(g, now);
 		FrameInfo frame = { g.top, &g.player, g.animIndex, g.frameIndex, animName, g.paused,
 		                    &g.pauseText, g.pauseSelection, g.warpSelection };
-		renderFrame(frame);
-		/* The debug panel costs 2-3 ms per redraw: refresh it every 8th frame. */
+		const bool waterStage = stageManagerCurrent() == STAGE_WATER;
+		if (waterStage)
+			updateWaterConsole(g, animName);
+		const u64 drawStarted = renderFrame(frame);
+		if (waterStage)
+			s_waterConsole.drawStarted = drawStarted;
+
 		static unsigned consoleTick;
-		if ((++consoleTick & 7) == 0)
-		{
-			const u64 tCon = svcGetSystemTick();
-			updateConsole(&g.player, animName, g.fps, g.activeCheckpoint);
-			s_msConsole = tickMs(tCon);
-		}
+		if (!waterStage && (++consoleTick % CONSOLE_REFRESH_FRAMES) == 0)
+			refreshConsole(g, animName);
 	}
 
 	shutdownSystems(g);

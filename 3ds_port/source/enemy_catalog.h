@@ -47,6 +47,9 @@ extern const EnemyDef STORK_DEF;
 
 namespace swamp::enemies {
 
+extern const EnemyDef HOPPER_DEF;
+extern const EnemyDef BAT_DEF;
+extern const EnemyDef TOMBORT_DEF;
 extern const EnemyDef DRIVER_DEF;
 extern const EnemyDef CANNON_DEF;
 void setShotDefs(ShotDef (&defs)[SHOT_KIND_COUNT]);

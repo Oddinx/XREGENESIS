@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Export Water Stage terrain, navigation, parallax and lightmap inputs."""
+"""Export Water Stage terrain, navigation, parallax, lighting and gimmicks."""
 
 import csv
 import json
 import math
 import re
 import subprocess
+from collections import Counter
 
 from PIL import Image
 
 import audit_godot_stage as godot
 import make_stage_assets as stage
+from ambient_palette import AMBIENT_GAMMA, bake_display_curve
 from make_desert_stage_assets import shape_rect
 from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
@@ -32,6 +34,9 @@ BIRDS = "scenes/FX/water_level/background_birds.tscn"
 SMALL_LIGHT = "scenes/FX/small_light.tscn"
 ROUND_GRADIENT = "assets/sprites/Gradients/roundGradient.png"
 PLAYER = "scenes/Player/player.tscn"
+CHIP = "scenes/Items/chip.tscn"
+BREAKING_EARTH = "scenes/Objects/breaking_underwater_earth.tscn"
+CAVE_LIGHT_TEXTURE_GAIN = 3
 CHECKPOINTS = (
     ("YAtLeast", 600, -10480, 765),
     ("XAtLeast", -9750, -9680, 1780),
@@ -75,6 +80,23 @@ def shaft_collision(mid):
     return cells.values()
 
 
+def pack_tile_spans(canvas, pictures, cells, numbers, animated):
+    """Put repeated Water tiles in spare atlas rows for batched horizontal draws."""
+    size = stage.TILE_SIZE
+    columns = canvas.width // size
+    first_row = (len(pictures) + columns - 1) // columns
+    spans = [row(("-1", "0")) for _ in LAYERS]
+    for atlas_row, layer in enumerate(("Back", "WaterForeground"), first_row):
+        assert atlas_row < canvas.height // size, "Water tile spans must fit the existing atlas"
+        counts = Counter(numbers[source, u, v, alt] for x, y, source, u, v, alt in cells[layer]
+                         if (layer, x, y) not in animated)
+        tile, _ = counts.most_common(1)[0]
+        for column in range(columns):
+            canvas.paste(pictures[tile], (column * size, atlas_row * size))
+        spans[LAYERS.index(layer)] = row(map(str, (tile, atlas_row * columns)))
+    return spans
+
+
 def build_tiles(tex3ds, exts, nodes):
     stage.AMBIENT_TILES = set()
     tileset = stage.Tileset(RES / godot.res_path(nodes["Tileset/Mid"].props["tile_set"], exts))
@@ -109,13 +131,14 @@ def build_tiles(tex3ds, exts, nodes):
 
     spawn = stage.scene_player_position(SCENE)
     canvas, pictures, numbers, animated, frames, animations = stage.build_atlas(cells, tileset)
+    spans = pack_tile_spans(canvas, pictures, cells, numbers, animated)
     data, report = stage.build_stage(cells, tileset, canvas, numbers, animated, spawn,
                                      merge_collision_polygons=True, collision_cells=shaft_collision(cells["Mid"]))
     assert len(pictures) <= 2048 and report["shapes"] <= 256
     assert report["width"] <= 1024 and report["height"] <= 256
     assert report["width"] * report["height"] <= 1024 * 128
     (stage.ROMFS_DIR / "water_stage.bin").write_bytes(data)
-    export_texture(tex3ds, "water_tiles", canvas)
+    export_texture(tex3ds, "water_tiles", bake_display_curve(canvas))
     write_header("tile_animations", f'''#include "intro_tile_animations.h"
 
 constexpr StageTileFrame waterTileFrames[] = {{
@@ -125,9 +148,24 @@ constexpr StageTileAnimation waterTileAnimations[] = {{
 {table_rows(animations)}
 }};
 ''')
+    write_header("tile_spans", f'''struct WaterTileSpan {{ int tile, atlasStart; }};
+constexpr WaterTileSpan waterTileSpans[] = {row(spans)};
+''')
     print(f"Water map: {report['width']}x{report['height']}, {len(pictures)} tiles, "
           f"{report['shapes']} collision shapes, {len(animations)} animation slots")
-    return data, report, spawn, cells["WaterForeground"]
+    overlay_cells = cells["WaterForeground"]
+    # RGBA5551 keeps the cutouts, so preserve the common nonzero alpha in the layer tint.
+    overlay_texture = tileset.texture_of(overlay_cells[0][2])
+    overlay_regions = {(u, v) for _, _, _, u, v, _ in overlay_cells}
+    with Image.open(overlay_texture) as source:
+        alpha = source.convert("RGBA").getchannel("A")
+        values = set()
+        for u, v in overlay_regions:
+            x, y = u * stage.TILE_SIZE, v * stage.TILE_SIZE
+            values.update(alpha.crop((x, y, x + stage.TILE_SIZE, y + stage.TILE_SIZE)).getdata())
+    values.discard(0)
+    pixel_alpha, = values
+    return data, report, spawn, overlay_cells, pixel_alpha
 
 
 def bounds(points):
@@ -242,7 +280,7 @@ def export_water_zones(lines, nodes, sizes, water_cells):
     return zones
 
 
-def export_navigation(exts, nodes, data, report, spawn, water_cells):
+def export_navigation(exts, nodes, data, report, spawn, water_cells, pixel_alpha):
     sizes = rect_sizes(SCENE)
     shutters = door_placements(exts, nodes, sizes)
     kills, walls = hazards_and_walls(exts, nodes, sizes, report)
@@ -264,7 +302,7 @@ def export_navigation(exts, nodes, data, report, spawn, water_cells):
     checkpoints = [row([f"WaterCheckpointTest::{test}", *map(cpp_float, (limit, x + origin_x, y))])
                    for test, limit, x, y in CHECKPOINTS]
     overlay = nodes["Tileset/WaterForeground"].props["modulate"]
-    overlay_alpha = round(255 * float(overlay[6:-1].split(",")[-1]))
+    overlay_alpha = round(pixel_alpha * float(overlay[6:-1].split(",")[-1]))
     write_header("progression", f'''#include "../source/boss_door.h"
 #include "../source/camera.h"
 #include "../source/water.h"
@@ -272,6 +310,8 @@ def export_navigation(exts, nodes, data, report, spawn, water_cells):
 
 constexpr float WATER_PLAYER_ORIGIN_X = {cpp_float(origin_x)};
 constexpr int WATER_MID_LAYER = {LAYERS.index("Mid")};
+constexpr int WATER_BACK_LAYER = {LAYERS.index("Back")};
+constexpr int WATER_BACK2_LAYER = {LAYERS.index("Back2")};
 constexpr int WATER_FRONT_LAYER = {LAYERS.index("Front")};
 constexpr int WATER_OVERLAY_LAYER = {LAYERS.index("WaterForeground")};
 constexpr unsigned char WATER_OVERLAY_ALPHA = {overlay_alpha};
@@ -355,8 +395,10 @@ def water_effect_art(exts, nodes):
 def export_art(tex3ds, exts, nodes):
     textures, images = [], []
 
-    def export_image(name, image):
+    def export_image(name, image, *, apply_curve=True):
         image = image.convert("RGBA")
+        if apply_curve:
+            image = bake_display_curve(image)
         width, height = image.size
         padded = Image.new("RGBA", (pow2(max(8, width)), pow2(max(8, height))))
         padded.paste(image, (0, 0))
@@ -368,8 +410,12 @@ def export_art(tex3ds, exts, nodes):
     bird_nodes = instances(exts, nodes, BIRDS)
     bird_ids = list(dict.fromkeys(sub_id(node.props["sprite_frames"]) for node in bird_nodes))
     bird_clips = {key: f"WATER_BIRD_{i}" for i, key in enumerate(bird_ids)}
+    plant_nodes = [node for node in nodes.values()
+                   if node.parent in ("Landscape/PlantsLarge", "Landscape/PlantsSmall")]
+    plant_ids = list(dict.fromkeys(sub_id(node.props["sprite_frames"]) for node in plant_nodes))
+    plant_clips = {key: f"WATER_PLANT_{i}" for i, key in enumerate(plant_ids)}
     effect_clips, effect_constants = water_effect_art(exts, nodes)
-    atlas = BossAtlas(128, 512)
+    atlas = BossAtlas(256, 512)
     door_anims = lambda prefix: {("SpriteFrames_rysus", name): f"{prefix}_{name.upper()}"
                                  for name in ("default", "open", "closed")}
     steps, animations = pack_animations(atlas, {
@@ -378,11 +424,23 @@ def export_art(tex3ds, exts, nodes):
         LEVEL: {**{(key, "default"): value for key, value in bird_clips.items()}, **effect_clips},
         BUBBLES: {"default": "WATER_FX_BUBBLE"},
     }, cumulative_timing=(BUBBLES,))
+    plant_steps, plant_anims = pack_animations(atlas, {
+        LEVEL: {(key, "default"): clip for key, clip in plant_clips.items()},
+    }, trim=True, cumulative_timing=(LEVEL,))
+    plant_timing = {}
+    for name, start, count, loop in plant_anims:
+        timing = [step[1] for step in plant_steps[start:start + count]]
+        assert loop in (1, 2)
+        period = sum(timing) + (sum(timing[1:-1]) if loop == 2 else 0)
+        plant_timing[name] = timing[0], period
+    animations.extend((name, start + len(steps), count, loop)
+                      for name, start, count, loop in plant_anims)
+    steps.extend(plant_steps)
     atlas.layout(bounds=atlas.image.size)
     width = pow2(max(x + w for x, _, w, _ in atlas.rects))
     height = pow2(max(y + h for _, y, _, h in atlas.rects))
     assert all(0 <= x < x + w <= width and 0 <= y < y + h <= height for x, y, w, h in atlas.rects)
-    export_texture(tex3ds, "water_bg_props", atlas.image.crop((0, 0, width, height)))
+    export_texture(tex3ds, "water_bg_props", bake_display_curve(atlas.image.crop((0, 0, width, height))))
     textures.append("romfs:/water_bg_props.t3x")
     images.extend((0, *rect) for rect in atlas.rects)
 
@@ -394,6 +452,7 @@ def export_art(tex3ds, exts, nodes):
     water_fill = nodes[f"{waterfall.path}/ColorRect"].props
     fill_rect = tuple(float(water_fill[f"offset_{edge}"]) for edge in ("left", "top", "right", "bottom"))
     fill_rgba = tuple(round(float(v) * 255) for v in water_fill["color"][6:-1].split(","))
+    fill_rgba = bake_display_curve(Image.new("RGBA", (1, 1), fill_rgba)).getpixel((0, 0))
     waterfall_steps, waterfall_anims = pack_animations(WaterfallFrames(), {
         LEVEL: {(sub_id(waterfall.props["sprite_frames"]), "default"): "WATER_WATERFALL"},
     })
@@ -409,7 +468,12 @@ def export_art(tex3ds, exts, nodes):
             image, anim = -1, "WATER_WATERFALL"
         else:
             with Image.open(RES / godot.res_path(art.props["texture"], exts)) as source:
-                image = export_image(f"water_bg{layer_id}", source)
+                if layer_id == 6:
+                    # Reserve headroom for Godot's additive background light in C2D_TintMult.
+                    rgb = bake_display_curve(source.convert("RGBA")).convert("RGB")
+                    assert max(high for _, high in rgb.getextrema()) * CAVE_LIGHT_TEXTURE_GAIN <= 255
+                    source = rgb.point(lambda v: v * CAVE_LIGHT_TEXTURE_GAIN)
+                image = export_image(f"water_bg{layer_id}", source, apply_curve=layer_id != 6)
             anim = "-1"
         parallax.append(row([str(layer_id), str(image), anim,
                              float_row(godot.vec(node, "scroll_scale", (1, 1))),
@@ -422,9 +486,22 @@ def export_art(tex3ds, exts, nodes):
     birds = [row([*map(cpp_float, (*godot.world_pos(node, nodes), *velocity)),
                   bird_clips[sub_id(node.props["sprite_frames"])]])
              for node, velocity in zip(bird_nodes, velocities, strict=True)]
+    plants = []
+    for node in plant_nodes:
+        assert node.props.get("light_mask", "1") == "1"
+        assert node.props["z_index"] in ("-1", "6")
+        clip = plant_clips[sub_id(node.props["sprite_frames"])]
+        first_ticks, period = plant_timing[clip]
+        phase = min(first_ticks - 1, int(float(node.props.get("frame_progress", "0")) * first_ticks))
+        plants.append(row([*map(cpp_float, godot.world_pos(node, nodes)), clip, str(phase), str(period),
+                           row(map(str, modulation(node))), str(node.props.get("flip_h") == "true").lower(),
+                           str(node.props["z_index"] == "6").lower()]))
+    player_texture = len(textures)
+    textures.append("romfs:/water_x_sheet.t3x")
     write_header("art", f'''constexpr const char* waterTexturePaths[] = {{
 {rows(map(json.dumps, textures))}
 }};
+constexpr int WATER_PLAYER_TEXTURE = {player_texture};
 struct WaterArtRect {{ int texture, x, y, w, h; }};
 constexpr WaterArtRect waterArtRects[] = {{
 {table_rows(images)}
@@ -449,36 +526,370 @@ struct WaterBird {{ float x, y, vx, vy; int animation; }};
 constexpr WaterBird waterBirds[] = {{
 {rows(birds)}
 }};
+struct WaterPlant {{ float x, y; int animation, phase, period; unsigned char rgb[3]; bool flip, front; }};
+constexpr WaterPlant waterPlants[] = {{
+{rows(plants)}
+}};
 ''')
 
 
-def export_lights(tex3ds, exts, nodes):
+def dark_light(exts, nodes):
+    node = nodes["Landscape/DarkLight"]
+    assert node.props["blend_mode"] == "1" and node.props.get("enabled", "true") == "true"
+    assert godot.vec(node, "scale", (1, 1)) == (1, 1) and godot.vec(node, "offset") == (0, 0)
+    assert math.isclose(float(node.props["rotation"]), math.pi, abs_tol=1e-6)
+    texture = RES / godot.res_path(node.props["texture"], exts)
+    energy = float(node.props["energy"])
+    with Image.open(texture) as source:
+        image = source.convert("L")
+        width, height = image.size
+        x, y = godot.world_pos(node, nodes)
+        area = (x - width / 2, y - height / 2, x + width / 2, y + height / 2)
+        columns = (width // 4, width // 2, width * 3 // 4)
+        profile = []
+        for i in range(75):
+            # The rotated texture's dark contribution starts at zero at the top.
+            row_y = round((1 - i / 74) * (height - 1))
+            dark = energy * sum(image.getpixel((column, row_y)) for column in columns) / (255 * len(columns))
+            profile.append(round(255 * dark))
+    return area, profile
+
+
+def terrain_light_grid(report, area, profile, ambient, lights, scale):
+    tile = stage.TILE_SIZE
+    left, top = report["min_x"], report["min_y"]
+    right, bottom = left + report["width"], top + report["height"]
+    stride = right - left + 1
+    colors = []
+    for tile_y in range(top, bottom + 1):
+        y = tile_y * tile
+        index = (y - area[1]) / (area[3] - area[1]) * (len(profile) - 1)
+        dark = 0
+        if area[1] <= y < area[3]:
+            start = min(int(index), len(profile) - 2)
+            dark = (profile[start] + (profile[start + 1] - profile[start]) * (index - start)) / 255
+        for tile_x in range(left, right + 1):
+            x = tile_x * tile
+            value = 1 - ambient - (dark if area[0] <= x < area[2] else 0)
+            colors.append([value] * 3)
+    for light, gradient, width, height in lights:
+        x, y, rx, ry, rgb, _ = light
+        for ty in range(max(top, math.ceil((y - ry) / tile)), min(bottom, math.floor((y + ry) / tile)) + 1):
+            v = height * (0.5 + (ty * tile - y) / (2 * ry))
+            if not 0 <= v < height:
+                continue
+            for tx in range(max(left, math.ceil((x - rx) / tile)), min(right, math.floor((x + rx) / tile)) + 1):
+                u = width * (0.5 + (tx * tile - x) / (2 * rx))
+                if not 0 <= u < width:
+                    continue
+                strength = gradient[int(v) * width + int(u)] / 255
+                color = colors[(ty - top) * stride + tx - left]
+                for channel in range(3):
+                    color[channel] += rgb[channel] * strength
+    packed = []
+    for color in colors:
+        code = 0
+        for channel in color:
+            value = round(channel * scale) + scale
+            assert 0 <= value < 1024, color
+            code = (code << 10) | value
+        packed.append(f"0x{code:08X}")
+    return packed
+
+
+def export_world_lights(exts, nodes, ambient, terrain_mask):
+    round_lights, sun_lights, baked = [], [], []
     with Image.open(RES / ROUND_GRADIENT) as source:
+        round_size = source.width
+        assert source.height == round_size
         gradient = source.convert("RGBA")
-    export_texture(tex3ds, "light_round_gradient", gradient, "rgb565")
-    lights = [point_light(node, nodes, ROUND_GRADIENT) for node in instances(exts, nodes, SMALL_LIGHT)]
-    assert len(lights) == 93 and all(light is not None for light in lights)
-    _, _, player = godot.parse(RES / PLAYER)
-    center_x, center_y = godot.world_pos(player["PlayerSprite"], player)
-    self_light = player["PlayerSprite/SelfLight"]
-    charge_light = player["PlayerSprite/ChargeLight"]
-    dx, dy = godot.world_pos(self_light, player)
-    assert godot.world_pos(charge_light, player) == (dx, dy)
-    color = tuple(round(float(v) * 255) for v in charge_light.props["color"][6:-1].split(","))[:3]
-    ambient_energy = float(nodes["AmbientLight"].props["energy"])
-    light_rows = []
-    for light in lights:
-        intensity = max(0, min(255, round(255 * light["energy"])))
-        light_rows.append(row([*map(cpp_float, (light["x"], light["y"], light["radius"])),
-                               *map(str, (*light["color"], intensity))]))
-    write_header("lights", f'''constexpr float WATER_AMBIENT_ENERGY = {cpp_float(ambient_energy)};
-constexpr float WATER_X_LIGHT_OFFSET_X = {cpp_float(dx - center_x)};
-constexpr float WATER_X_LIGHT_OFFSET_Y = {cpp_float(godot.vec(player["PlayerSprite"], "position")[1] + dy - center_y)};
-constexpr float WATER_X_LIGHT_RADIUS = {cpp_float(gradient.width / 2)};
-constexpr unsigned char WATER_X_CHARGE_RGB[] = {row(map(str, color))};
-struct WaterLight {{ float x, y, radius; unsigned char r, g, b, intensity; }};
-constexpr WaterLight waterLights[] = {{
-{rows(light_rows)}
+        round_samples = [round((r + g + b) * a / (3 * 255)) for r, g, b, a in gradient.getdata()]
+
+    def split(light, gradient, width, height, runtime):
+        x, y, rx, ry, rgb, mask = light
+        if mask & terrain_mask == terrain_mask:
+            baked.append((light, gradient, width, height))
+            mask &= ~terrain_mask
+        if mask:
+            runtime.append(row([*map(cpp_float, (x, y, rx, ry, 0)), float_row(rgb), str(mask)]))
+
+    for node in instances(exts, nodes, SMALL_LIGHT):
+        light = point_light(node, nodes, ROUND_GRADIENT)
+        rgb = tuple(c * light["energy"] / 255 for c in light["color"])
+        radius = light["radius"]
+        split((light["x"], light["y"], radius, radius, rgb, int(node.props["range_item_cull_mask"])),
+              round_samples, round_size, round_size, round_lights)
+    lamp_path = "scenes/FX/swinging_light.tscn"
+    _, _, template = godot.parse(RES / lamp_path)
+    for lamp in instances(exts, nodes, lamp_path):
+        base = template["SelfLight"]
+        override = nodes.get(f"{lamp.path}/SelfLight", base)
+        matrix = world_matrix(lamp, nodes)
+        x, y = matrix.point(*godot.vec(override, "position", godot.vec(base, "position")))
+        energy = float(override.props.get("energy", base.props["energy"])) + ambient
+        radius = 32 * float(base.props["texture_scale"]) * matrix.scale()
+        mask = int(override.props.get("range_item_cull_mask", base.props["range_item_cull_mask"]))
+        split((x, y, radius, radius, (energy,) * 3, mask), round_samples, round_size, round_size, round_lights)
+    sun_texture = nodes["Landscape/Sun"].props["texture"]
+    for name in ("Sun", "Sun2"):
+        node = nodes[f"Landscape/{name}"]
+        assert node.props["texture"] == sun_texture
+        with Image.open(RES / godot.res_path(sun_texture, exts)) as source:
+            width, height = source.size
+            sun = list(source.convert("L").resize((1, 75), Image.Resampling.BILINEAR).getdata())
+        sx, sy = godot.vec(node, "scale", (1, 1))
+        x, y = world_matrix(node, nodes).point(0, 0)
+        e = float(node.props["energy"])
+        split((x, y, width * sx / 2, height * sy / 2, (e,) * 3, int(node.props["range_item_cull_mask"])),
+              sun, 1, len(sun), sun_lights)
+    return f'''struct WaterWorldLight {{ float x, y, rx, ry, angle; float rgb[3]; unsigned mask; }};
+{gimmick_table("WaterWorldLight", "waterWorldLights", round_lights)}
+{gimmick_table("WaterWorldLight", "waterSunLights", sun_lights)}
+constexpr int WATER_WORLD_LIGHT_SIZE = {round_size};
+constexpr unsigned char waterWorldGradient[] = {{
+{rows(", ".join(map(str, round_samples[i:i + round_size])) for i in range(0, len(round_samples), round_size))}
+}};
+constexpr unsigned char waterSunGradient[] = {row(map(str, sun))};
+''', baked
+
+
+def export_charge_light(nodes, player_exts, player, ambient):
+    sprite = player["PlayerSprite"]
+    light = player[f"{sprite.path}/ChargeLight"]
+    mask = int(light.props["range_item_cull_mask"])
+    assert mask & int(sprite.props["light_mask"])
+    receivers = [str(bool(mask & int(nodes[f"Tileset/{name}"].props["light_mask"]))).lower() for name in LAYERS]
+    template = godot.instance_path(light, player_exts).removeprefix("res://")
+    light_exts, _, light_nodes = godot.parse(RES / template)
+    texture = godot.res_path(light_nodes["."].props["texture"], light_exts)
+    with Image.open(RES / texture) as image:
+        gradient = image.convert("RGBA")
+        assert gradient.width == gradient.height
+    size = gradient.width
+    scale = float(light.props.get("texture_scale", "1"))
+    assert godot.vec(light, "scale", (1, 1)) == (1, 1)
+    samples = [round((r + g + b) * a / (3 * 255)) for r, g, b, a in gradient.getdata()]
+
+    script = (RES / godot.res_path(sprite.props["script"], player_exts)).read_text(encoding="utf-8")
+    colors = re.findall(r'charge_light\.color = "([0-9a-fA-F]{6})"', script)
+    assert len(colors) == 3
+    low, high = re.search(r"charge_light\.energy = lerp\(([-\d.]+) \+ GameManager\.ambient_level, "
+                          r"([-\d.]+) \+ GameManager\.ambient_level", script).groups()
+    speed = re.search(r"chargeLightAccumalator \+= delta \* (\d+(?:\.\d+)?)", script)[1]
+    anchor = re.search(r"global_position = \(get_parent\(\)\.global_position \+ Vector2\(([^)]+)\)", script)[1]
+    x, y = map(float, anchor.split(","))
+    offset_x, offset_y = godot.vec(light, "position")
+    return f'''// player_sprite.gd sets the pulse energy each frame while charging.
+constexpr float WATER_CHARGE_LIGHT_MIN = {cpp_float(float(low) + ambient)};
+constexpr float WATER_CHARGE_LIGHT_MAX = {cpp_float(float(high) + ambient)};
+constexpr float WATER_CHARGE_LIGHT_SPEED = {cpp_float(float(speed))};
+constexpr float WATER_CHARGE_LIGHT_RADIUS = {cpp_float(size * scale / 2)};
+constexpr float WATER_CHARGE_LIGHT_X = {cpp_float(x + offset_x - godot.vec(sprite, "position")[0])};
+constexpr float WATER_CHARGE_LIGHT_Y = {cpp_float(y + offset_y)};
+constexpr int WATER_CHARGE_LIGHT_TEXTURE_SIZE = {size};
+constexpr bool waterChargeLightLayers[] = {row(receivers)};
+constexpr unsigned int waterChargeLightColors[] = {row(f"0x{rgb.upper()}" for rgb in reversed(colors))};
+constexpr unsigned char waterChargeLightGradient[] = {{
+{rows(", ".join(map(str, samples[i:i + size])) for i in range(0, len(samples), size))}
+}};
+'''
+
+
+def export_lights(exts, nodes, report):
+    area, profile = dark_light(exts, nodes)
+    # The GLES3 Compatibility shader applies directional lights to the canvas
+    # without the item-mask test used for positional lights.
+    ambient_light = nodes["AmbientLight"].props
+    assert ambient_light["blend_mode"] == "1" and ambient_light["range_item_cull_mask"] == "0"
+    ambient = float(ambient_light["energy"])
+    terrain_mask = 0
+    receivers, receiver_ids, layer_tints = [], {}, []
+    for name in LAYERS:
+        layer = nodes[f"Tileset/{name}"]
+        mask = int(layer.props["light_mask"])
+        tint = tuple(map(float, layer.props.get("modulate", "Color(1, 1, 1, 1)")[6:-1].split(",")[:3]))
+        layer_tints.append(float_row(tint))
+        receivers.append(receiver_ids.setdefault((mask, tint), len(receiver_ids)))
+        terrain_mask |= mask
+    assert int(nodes["Landscape/DarkLight"].props["range_item_cull_mask"]) & terrain_mask == terrain_mask
+    static_lights, baked = export_world_lights(exts, nodes, ambient, terrain_mask)
+    light_scale = 256
+    ambient_channel = round((1 - ambient) * light_scale) + light_scale
+    ambient_terrain = ambient_channel * ((1 << 20) + (1 << 10) + 1)
+    colors = terrain_light_grid(report, area, profile, ambient, baked, light_scale)
+    left, top, width, height = (report[key] for key in ("min_x", "min_y", "width", "height"))
+    cave = nodes["Parallax/Background6/Caves"]
+    cave_light = nodes[f"{cave.path}/BackgroundLight1"]
+    assert cave.props["light_mask"] == cave_light.props["range_item_cull_mask"]
+    assert 1 + float(cave_light.props["energy"]) <= CAVE_LIGHT_TEXTURE_GAIN
+    water = nodes["FX/Water/Sprite2D"]
+    assert water.props["z_index"] == nodes["Tileset/Back"].props["z_index"] == "-1"
+    assert not (int(water.props.get("light_mask", "1")) & int(nodes["Landscape/DarkLight"].props["range_item_cull_mask"]))
+    # Pixel snapping rounds the centered 1x1 CanvasTexture's origin from -0.5 to 0.
+    assert "2d/snap/snap_2d_transforms_to_pixel=true" in (RES / "project.godot").read_text(encoding="utf-8")
+    x, y = godot.world_pos(water, nodes)
+    w, h = godot.vec(water, "scale")
+    material_id = sub_id(water.props["material"])
+    body = dict(sections(SCENE.read_text(encoding="utf-8")))[f'sub_resource type="ShaderMaterial" id="{material_id}"']
+    tint = tuple(map(float, re.search(r"^shader_parameter/water_tint = Color\(([^)]+)\)", body, re.M)[1].split(",")[:3]))
+    # Preserve Godot's hue in the dark cave by applying the display curve to
+    # its luminance. A curve per channel exaggerates the blue in the water.
+    luminance = sum(channel * weight for channel, weight in zip(tint, (0.2126, 0.7152, 0.0722)))
+    dark_water_gain = 0.40 * 0.85 * luminance ** (AMBIENT_GAMMA - 1)
+    amount = re.search(r"^shader_parameter/tint_amount = (\S+)", body, re.M)[1]
+    player_exts, _, player = godot.parse(RES / PLAYER)
+    sprite = player["PlayerSprite"]
+    self_light = player[f"{sprite.path}/SelfLight"]
+    head_light = player[f"{sprite.path}/HeadLight"]
+    assert sprite.props["light_mask"] == self_light.props["range_item_cull_mask"]
+    assert int(sprite.props["light_mask"]) & int(head_light.props["range_item_cull_mask"])
+    level_script = (RES / "scripts/Levels/water_level.gd").read_text(encoding="utf-8")
+    reduction = re.search(r"self_light1\.energy -= (\S+)", level_script)[1]
+    sprite_light = float(self_light.props["energy"]) + ambient - float(reduction)
+    sprite_light_y = godot.vec(sprite, "position")[1] + godot.vec(self_light, "position")[1]
+    head_script = (RES / godot.res_path(sprite.props["script"], player_exts)).read_text(encoding="utf-8")
+    head_pulse = head_script.split("func _on_head_light_timer_timeout()", 1)[1].split("\nfunc ", 1)[0]
+    head_min, head_max, head_step = (float(re.search(pattern, head_pulse)[1]) for pattern in (
+        r"head_light\.energy < ([\d.]+):", r"head_light\.energy > ([\d.]+):", r"head_light\.energy \+= ([\d.]+)",
+    ))
+    head_ticks = round(60 * float(player["Timers/headLightTimer"].props["wait_time"]))
+    head_x, head_y = godot.vec(head_light, "position")
+    head_color = tuple(map(float, head_light.props["color"][6:-1].split(",")))
+    with Image.open(RES / ROUND_GRADIENT) as image:
+        light_half_width = image.width / 2
+    self_radius = light_half_width * float(self_light.props.get("texture_scale", 1))
+    head_radius = light_half_width * float(head_light.props.get("texture_scale", 1))
+    chip_exts, _, chip_nodes = godot.parse(RES / CHIP)
+    chip_sprite = chip_nodes["AnimatedSprite2D"]
+    chip_light = chip_nodes["SelfLight"]
+    chip_mask = int(chip_sprite.props["light_mask"])
+    assert chip_mask & int(chip_light.props["range_item_cull_mask"])
+    assert chip_mask & int(nodes["Landscape/DarkLight"].props["range_item_cull_mask"])
+    assert chip_mask & int(player[f"{sprite.path}/ChargeLight"].props["range_item_cull_mask"])
+    assert godot.res_path(chip_light.props["texture"], chip_exts) == ROUND_GRADIENT
+    assert godot.vec(chip_sprite, "position") == godot.vec(chip_light, "position")
+    chip_script = (RES / godot.res_path(chip_nodes["."].props["script"], chip_exts)).read_text(encoding="utf-8")
+    chip_reduction = re.search(r"self_light\.energy \+= GameManager\.ambient_level - (\S+)", chip_script)[1]
+    chip_energy = float(chip_light.props["energy"]) + ambient - float(chip_reduction)
+    chip_scale = float(chip_light.props["texture_scale"])
+    write_header("lights", f'''#include "../source/camera.h"
+
+constexpr WorldRect WATER_DARK_LIGHT_BOUNDS = {float_row(area)};
+constexpr float WATER_AMBIENT_ENERGY = {cpp_float(ambient)};
+constexpr unsigned char waterDarkLightProfile[] = {row(map(str, profile))};
+constexpr float WATER_CAVE_LIGHT_ENERGY = {cpp_float(float(cave_light.props["energy"]))};
+constexpr unsigned WATER_CAVE_LIGHT_MASK = {cave.props["light_mask"]};
+constexpr float WATER_CAVE_TEXTURE_GAIN = {cpp_float(CAVE_LIGHT_TEXTURE_GAIN)};
+constexpr float WATER_PLAYER_LIGHT_ENERGY = {cpp_float(sprite_light)};
+constexpr float WATER_PLAYER_LIGHT_Y = {cpp_float(sprite_light_y)};
+constexpr float WATER_PLAYER_LIGHT_RADIUS = {cpp_float(self_radius)};
+constexpr unsigned WATER_PLAYER_LIGHT_MASK = {sprite.props["light_mask"]};
+constexpr float WATER_HEAD_LIGHT_X = {cpp_float(head_x)};
+constexpr float WATER_HEAD_LIGHT_Y = {cpp_float(head_y + godot.vec(sprite, "position")[1])};
+constexpr float WATER_HEAD_LIGHT_RADIUS = {cpp_float(head_radius)};
+constexpr float WATER_HEAD_LIGHT_RGB[] = {float_row(c * head_color[3] for c in head_color[:3])};
+constexpr float WATER_HEAD_LIGHT_START = {cpp_float(float(head_light.props["energy"]) + ambient)};
+constexpr float WATER_HEAD_LIGHT_MIN = {cpp_float(head_min)};
+constexpr float WATER_HEAD_LIGHT_MAX = {cpp_float(head_max)};
+constexpr float WATER_HEAD_LIGHT_STEP = {cpp_float(head_step)};
+constexpr int WATER_HEAD_LIGHT_TICKS = {head_ticks};
+constexpr unsigned WATER_CHIP_LIGHT_MASK = {chip_mask};
+constexpr unsigned waterTerrainMasks[] = {row(nodes[f"Tileset/{name}"].props["light_mask"] for name in LAYERS)};
+constexpr int WATER_TERRAIN_RECEIVERS = {len(receiver_ids)};
+constexpr int waterTerrainReceivers[] = {row(map(str, receivers))};
+constexpr float waterTerrainModulation[][3] = {row(layer_tints)};
+constexpr WorldRect WATER_SCREEN_TINT_BOUNDS = {float_row((x, y, x + w, y + h))};
+constexpr float waterScreenTint[] = {float_row(channel ** AMBIENT_GAMMA for channel in tint)};
+constexpr float waterDarkScreenTint[] = {float_row(channel * dark_water_gain for channel in tint)};
+constexpr float WATER_SCREEN_TINT_AMOUNT = {cpp_float(float(amount))};
+constexpr int WATER_LIGHT_TILE_X = {left}, WATER_LIGHT_TILE_Y = {top};
+constexpr int WATER_LIGHT_TILE_WIDTH = {width}, WATER_LIGHT_TILE_HEIGHT = {height};
+constexpr int WATER_LIGHT_FIXED_SCALE = {light_scale};
+constexpr unsigned int WATER_AMBIENT_TERRAIN = 0x{ambient_terrain:08X};
+// RGB, 10 bits per signed (biased) channel, before moving lights and clamping.
+constexpr unsigned int waterTerrainLight[] = {{
+{rows(", ".join(colors[i:i + 12]) for i in range(0, len(colors), 12))}
+}};
+
+{static_lights}
+{export_charge_light(nodes, player_exts, player, ambient)}
+// The chip sprite receives its own short-range light in scenes/Items/chip.tscn.
+constexpr float WATER_CHIP_LIGHT_ENERGY = {cpp_float(chip_energy)};
+constexpr float WATER_CHIP_LIGHT_RADIUS = WATER_CHARGE_LIGHT_TEXTURE_SIZE * {cpp_float(chip_scale)} * 0.5f;
+''')
+
+
+def export_buster_lights(nodes, ambient):
+    shots = ("standard_shot", "charge_shot_lvl1", "charge_shot_lvl2", "charge_shot_lvl3")
+    gradients, profiles = {}, []
+    terrain_masks = [int(nodes[f"Tileset/{name}"].props["light_mask"]) for name in LAYERS]
+    terrain_receivers = None
+    for number, name in enumerate(shots):
+        shot_exts, _, shot = godot.parse(RES / f"scenes/FX/Shots/{name}.tscn")
+        sprite = shot["AnimatedSprite2D"]
+        script = (RES / godot.res_path(shot["."].props["script"], shot_exts)).read_text(encoding="utf-8")
+        anchor_x, anchor_y = godot.vec(sprite, "position")
+        lights = []
+        for node_name, script_name in (("WorldLight", "world_light"), ("SelfLight", "self_light")):
+            light = shot[node_name]
+            mask = int(light.props["range_item_cull_mask"])
+            if node_name == "WorldLight":
+                receivers = [bool(mask & layer) for layer in terrain_masks]
+                assert terrain_receivers is None or receivers == terrain_receivers
+                terrain_receivers = receivers
+            else:
+                assert mask & 2 and not any(mask & layer for layer in terrain_masks)
+            path = godot.res_path(light.props["texture"], shot_exts)
+            if path not in gradients:
+                with Image.open(RES / path) as source:
+                    width, height = source.size
+                    size = (64, 32) if width > height else (32, 32)
+                    gradient = source.convert("RGBA").resize(size, Image.Resampling.BILINEAR)
+                    values = [round((r + g + b) * a / (3 * 255)) for r, g, b, a in gradient.getdata()]
+                gradients[path] = len(gradients), width, height, size, values
+            gradient_id, width, height, _, _ = gradients[path]
+            sx, sy = godot.vec(light, "scale", (1, 1))
+            scale = float(light.props.get("texture_scale", "1"))
+            x, y = godot.vec(light, "position")
+            left_x = x
+            if number == 1 or number == 3:
+                positions = re.findall(rf"^\s*{script_name}\.position\.x = (-?\d+(?:\.\d+)?)", script, re.M)
+                left_x = float(positions[0])
+                if number == 1:
+                    x = float(positions[1])
+            rgb = tuple(map(float, light.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(",")))
+            energies = re.findall(rf"^\s*{script_name}\.energy = (\d+(?:\.\d+)?) \+ GameManager\.ambient_level", script, re.M)
+            first, second = (float(value) + ambient for value in energies)
+            pulse = (first, second) if number == 3 else (second, first)
+            lights.append(row([float_row((x - anchor_x, left_x - anchor_x, y - anchor_y, width * sx * scale / 2,
+                                          height * sy * scale / 2)), float_row(c * rgb[3] for c in rgb[:3]),
+                               float_row((float(light.props["energy"]) + ambient, *pulse)), str(gradient_id)]))
+        timer = shot["alternateBeamTimer" if number == 3 else "lightFlickerTimer"]
+        period = max(1, round(60 * float(timer.props["wait_time"])))
+        profiles.append(row([*lights, str(period)]))
+    assert terrain_receivers is not None
+    arrays = []
+    gradient_rows = []
+    for gradient_id, _, _, size, values in gradients.values():
+        name = f"waterBusterGradient{gradient_id}"
+        arrays.append(f'constexpr unsigned char {name}[] = {{\n{rows(", ".join(map(str, values[i:i + size[0]])) for i in range(0, len(values), size[0]))}\n}};')
+        gradient_rows.append(row([name, *map(str, size)]))
+    write_header("buster_lights", f'''struct WaterBusterLightDef
+{{
+    struct {{ float x, leftX, y, radiusX, radiusY; }} geometry;
+    float color[3];
+    struct {{ float initial, low, high; }} energy;
+    int gradient;
+}};
+struct WaterBusterShotLights {{ WaterBusterLightDef world, self; int period; }};
+struct WaterBusterGradient {{ const unsigned char* samples; int width, height; }};
+{chr(10).join(arrays)}
+constexpr WaterBusterGradient waterBusterGradients[] = {{
+{rows(gradient_rows)}
+}};
+constexpr bool waterBusterWorldLayers[] = {row(str(value).lower() for value in terrain_receivers)};
+constexpr WaterBusterShotLights waterBusterShotLights[] = {{
+{rows(profiles)}
 }};
 ''')
 
@@ -503,16 +914,264 @@ constexpr DialogLine waterIntroLines[] = {{
 ''')
 
 
+def gimmick_table(type_name, name, values):
+    return f"constexpr {type_name} {name}[] = {{\n{rows(values)}\n}};"
+
+
+def gimmick_rect(node, nodes, sizes):
+    w, h = sizes[sub_id(node.props["shape"])]
+    transform = world_matrix(node, nodes)
+    return bounds([transform.point(x, y) for x in (-w / 2, w / 2) for y in (-h / 2, h / 2)])
+
+
+def gimmick_spawn(node, nodes):
+    transform = world_matrix(node, nodes)
+    sx = math.hypot(transform.a, transform.b)
+    sy = (transform.a * transform.d - transform.b * transform.c) / sx
+    return row([float_row(transform.point(0, 0)), cpp_float(math.atan2(transform.b, transform.a)),
+                float_row((sx, sy))])
+
+
+def gimmick_sprite(atlas, node, exts):
+    file = godot.res_path(node.props["texture"], exts)
+    with Image.open(RES / file) as image:
+        return atlas.add(image.convert("RGBA"))
+
+
+def gimmick_enabler(nodes):
+    node = nodes["VisibleOnScreenEnabler2D"]
+    x, y, w, h = map(float, node.props["rect"][6:-1].split(","))
+    m = world_matrix(node, nodes)
+    return bounds([m.point(px, py) for px in (x, x + w) for py in (y, y + h)])
+
+
+def gimmick_lamp(instance, nodes, scene, exts, ambient):
+    beam = scene["PointLight2D"]
+    props = {**beam.props, **(nodes[f"{instance.path}/{beam.path}"].props
+                             if f"{instance.path}/{beam.path}" in nodes else {})}
+    texture = godot.res_path(props["texture"], exts)
+    with Image.open(RES / texture) as image:
+        width, height = image.size
+        size = (32, 32)
+        rgba = image.convert("RGBA").resize(size, Image.Resampling.BILINEAR)
+        gradient = [round((r + g + b) * a / (3 * 255)) for r, g, b, a in rgba.getdata()]
+    scale = float(props.get("texture_scale", 1))
+    offset = tuple(map(float, props["offset"][8:-1].split(",")))
+    rgb = tuple(map(float, props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(",")))
+    energy = float(props["energy"]) + ambient
+    position = tuple(map(float, props.get("position", "Vector2(0, 0)")[8:-1].split(",")))
+    visible = [str(nodes.get(f"{instance.path}/{part}", scene[part]).props.get("visible") != "false").lower()
+               for part in ("AnimatedSprite2D", "Sprite2D")]
+    mask = props["range_item_cull_mask"]
+    return row([gimmick_spawn(instance, nodes), float_row(position),
+                float_row(offset), float_row((width * scale / 2, height * scale / 2)),
+                float_row(c * rgb[3] * energy for c in rgb[:3]), mask, *visible]), gradient, size, mask
+
+
+def gimmick_particles(atlas, scene_path, placements, exts, _, scene, level_nodes):
+    root = scene["."]
+    sections_by_name = dict(sections((RES / scene_path).read_text(encoding="utf-8")))
+    material_id = sub_id(root.props["process_material"])
+    material = sections_by_name[f'sub_resource type="ParticleProcessMaterial" id="{material_id}"']
+    gravity = float(re.search(r"^gravity = Vector3\(0, ([^,]+),", material, re.M)[1])
+    scale = tuple(float(match[1]) if (match := re.search(rf"^scale_{side} = (.+)$", material, re.M))
+                  else 1.0 for side in ("min", "max"))
+    rects = []
+    if "texture" in root.props:
+        frames = int(re.search(r"^particles_anim_h_frames = (\d+)$", "\n".join(sections_by_name.values()), re.M)[1])
+        with Image.open(RES / godot.res_path(root.props["texture"], exts)) as image:
+            assert image.width % frames == 0
+            width = image.width // frames
+            rects.extend(atlas.add(image.crop((i * width, 0, (i + 1) * width, image.height)).convert("RGBA"))
+                         for i in range(frames))
+    else:
+        # Godot's untextured GPUParticles2D uses a white pixel.
+        rects.append(atlas.add(Image.new("RGBA", (1, 1), "white")))
+    gradient = next(body for name, body in sections_by_name.items() if name.startswith('sub_resource type="Gradient"'))
+    stops = list(map(float, re.search(r"^offsets = PackedFloat32Array\((.+)\)", gradient, re.M)[1].split(",")))
+    colors = list(map(float, re.search(r"^colors = PackedColorArray\((.+)\)", gradient, re.M)[1].split(",")))
+    ramp = [row([cpp_float(stop), row(str(round(c * 255)) for c in colors[4 * i:4 * i + 4])])
+            for i, stop in enumerate(stops)]
+    emitters = []
+    for node in placements:
+        props = {**root.props, **node.props}
+        values = (float(props["lifetime"]), float(props.get("speed_scale", 1)), gravity, *scale)
+        emitters.append(row([gimmick_spawn(node, level_nodes), *map(cpp_float, values), props["amount"]]))
+    return emitters, rects, ramp
+
+
+def export_breaking_earth(atlas, spawns):
+    spawn_rows = [float_row(pos) for _, (kind, _, pos) in spawns.items() if kind == "breakingunderwaterearth"]
+    _, _, scene = godot.parse(RES / BREAKING_EARTH)
+    sizes = rect_sizes(RES / BREAKING_EARTH)
+    shadow = scene["AnimatedSprite2D/Shadow"]
+    debris_paths = (
+        "Objects/BreakingUnderwaterEarth/earthParticle.png",
+        "Enemies/water_boss/rocksBrokenPart1.png",
+        "Enemies/water_boss/rocksBrokenPart4.png",
+    )
+    debris = []
+    for path in debris_paths:
+        with Image.open(RES / "assets/sprites" / path) as image:
+            debris.append(atlas.add(image.convert("RGBA")))
+    script = (RES / "scripts/Objects/breaking_underwater_earth.gd").read_text(encoding="utf-8")
+    commit = int(re.search(r"animated_sprite_2d\.frame < (\d+)", script)[1])
+    shadow_rgba = [round(float(c) * 255) for c in shadow.props["modulate"][6:-1].split(",")]
+    return f'''{gimmick_table("Point", "earthSpawns", spawn_rows)}
+constexpr collision::Rect EARTH_SOLID = {float_row(gimmick_rect(scene["CollisionShape2D"], scene, sizes))};
+constexpr collision::Rect EARTH_TRIGGER = {float_row(gimmick_rect(scene["ShapeCast2D"], scene, sizes))};
+constexpr collision::Rect EARTH_ENABLER = {float_row(gimmick_enabler(scene))};
+constexpr Point EARTH_SHADOW_OFFSET = {float_row(godot.vec(shadow, "position"))};
+constexpr unsigned char earthShadowRgba[] = {row(map(str, shadow_rgba))};
+constexpr int EARTH_COMMIT_FRAME = {commit};
+constexpr int earthDebris[] = {row(map(str, debris))};
+'''
+
+
+def export_gimmicks(tex3ds, exts, nodes, spawns):
+    paths = {
+        "spikes": ("FX/exploding_spikes", 12), "ships": ("Enemies/ship", 2),
+        "riders": ("Enemies/zontal_rider", 3), "lamps": ("FX/swinging_light", 29),
+        "drips": ("FX/water_level/dripping_water", 8), "bubbles": ("FX/water_level/landscape_bubbles", 20),
+    }
+    paths = {key: (f"scenes/{path}.tscn", count) for key, (path, count) in paths.items()}
+    placements = {key: instances(exts, nodes, path) for key, (path, _) in paths.items()}
+    assert all(len(placements[key]) == count for key, (_, count) in paths.items())
+    scenes = {key: godot.parse(RES / path) for key, (path, _) in paths.items()}
+    spikes, ships, riders, lamps = (scenes[key][2] for key in ("spikes", "ships", "riders", "lamps"))
+    atlas = BossAtlas(1024, 512)
+    clips = {
+        paths["ships"][0]: {"default": "SHIP_IDLE", "sinking": "SHIP_SINKING"},
+        paths["riders"][0]: {("SpriteFrames_wo0an", "default"): "BRACE_IDLE",
+                             "unbroken": "RIDER_IDLE", "broken": "RIDER_BROKEN"},
+        LEVEL: {("SpriteFrames_skmia", "default"): "LAMP_SWING"},
+        "scenes/FX/ship_bomb.tscn": {"default": "BOMB_IDLE"},
+        "scenes/FX/small_enemy_shot2.tscn": {"default": "BOLT_IDLE", "hitWall": "BOLT_IMPACT"},
+        "scenes/FX/boss_shot_flash.tscn": {"default": "BOLT_FLASH"},
+        BREAKING_EARTH: {"default": "EARTH_CRUMBLE"},
+    }
+    steps, animations = pack_animations(atlas, clips, cumulative_timing=clips)
+    assert len(animations) == sum(map(len, clips.values()))
+    geometry = []
+    for key, scene, names in (
+        ("spikes", spikes, {"SPIKE_DAMAGE": "InstantDeath/Damage/CollisionShape2D"}),
+        ("ships", ships, {"SHIP_DAMAGE": "Damage/CollisionShape2D"}),
+        ("riders", riders, {"BRACE_SOLID": "CollisionShape2D", "RIDER_DAMAGE": "AnimatedSprite2D/Damage/CollisionShape2D"}),
+    ):
+        sizes = rect_sizes(RES / paths[key][0])
+        for name, path in names.items():
+            area = gimmick_rect(scene[path], scene, sizes)
+            if name == "RIDER_DAMAGE":
+                x, y = godot.vec(scene["AnimatedSprite2D"], "position")
+                area = (area[0] - x, area[1] - y, area[2] - x, area[3] - y)
+            geometry.append(f"constexpr collision::Rect {name} = {float_row(area)};")
+    ship_sizes = rect_sizes(RES / paths["ships"][0])
+    pipe_names = ("pipes", "pipes2", "pipes3")
+    pipes = [row([float_row(godot.vec(ships[name], "position")),
+                  float_row(gimmick_rect(ships[f"{name}/PipesDamage/Pipes{i}Collision"], ships, ship_sizes))])
+             for i, name in enumerate(pipe_names, 1)]
+    polygon = list(map(float, ships["CollisionPolygon2D"].props["polygon"][19:-1].split(",")))
+    # The hull polygon is represented by bounded AABB strips at the sloped ends.
+    hull = list(zip(polygon[::2], polygon[1::2]))
+    assert len(hull) == 8 and hull[2][0] < hull[3][0]
+    left, top, right, bottom = bounds(hull)
+    deck = (left, top, right, top + 1)
+    hull_strips = [(hull[2][0], top + 1, hull[3][0], bottom)]
+    for (x0, y0), (x1, y1) in ((hull[1], hull[2]), (hull[3], hull[4])):
+        for step in range(4):
+            t = step / 4
+            hull_strips.append((x0 + (x1 - x0) * t, top + 1, x0 + (x1 - x0) * (step + 1) / 4,
+                                y0 + (y1 - y0) * (t + 0.125)))
+    lamp_rows, gradient, size, masks = zip(*(gimmick_lamp(n, nodes, lamps, scenes["lamps"][0],
+                                                   float(nodes["AmbientLight"].props["energy"]))
+                                     for n in placements["lamps"]))
+    assert all(g == gradient[0] for g in gradient) and all(s == size[0] for s in size)
+    assert len(set(masks)) <= 2, "The Water beam grid supports two receiver masks"
+    sprite_rects = {
+        "SPIKE_RECT": gimmick_sprite(atlas, spikes["Sprite2D"], scenes["spikes"][0]),
+        "PIPE_RECT": gimmick_sprite(atlas, ships["pipes"], scenes["ships"][0]),
+        "LAMP_HEAD_RECT": gimmick_sprite(atlas, lamps["Sprite2D"], scenes["lamps"][0]),
+    }
+    debris_tables = []
+    for name, path, indices in (
+        ("spike", "FX/explodingSpikes/spikesBrokenPart", (1, 3)),
+        ("pipe", "Enemies/ship/brokenPart", range(1, 5)),
+        ("glass", "Enemies/zontal_rider/glassBrokenPart", range(1, 3)),
+        ("rider", "Enemies/zontal_rider/riderBrokenPart", range(1, 6)),
+        ("brace", "Enemies/zontal_rider/braceBrokenPart", range(1, 5)),
+    ):
+        rects = []
+        for i in indices:
+            with Image.open(RES / f"assets/sprites/{path}{i}.png") as image:
+                rects.append(atlas.add(image.convert("RGBA")))
+        debris_tables.append(f"constexpr int {name}Debris[] = {row(map(str, rects))};")
+    particle_tables = []
+    for key in ("drips", "bubbles"):
+        emitters, frames, ramp = gimmick_particles(atlas, paths[key][0], placements[key], *scenes[key], nodes)
+        particle_tables.extend((gimmick_table("Emitter", key, emitters),
+                                f"constexpr int {key}Frames[] = {row(map(str, frames))};",
+                                gimmick_table("ParticleColor", f"{key}Ramp", ramp)))
+    breaking_earth = export_breaking_earth(atlas, spawns)
+    atlas.layout(bounds=atlas.image.size)
+    width, height = (pow2(max(r[i] + r[i + 2] for r in atlas.rects)) for i in range(2))
+    assert all(0 <= x < x + w <= width and 0 <= y < y + h <= height for x, y, w, h in atlas.rects)
+    export_texture(tex3ds, "water_gimmicks", bake_display_curve(atlas.image.crop((0, 0, width, height))))
+    write_header("gimmicks_data", f'''struct ArtRect {{ int x, y, w, h; }};
+{gimmick_table("ArtRect", "artRects", (row(map(str, r)) for r in atlas.rects))}
+struct AnimStep {{ int rect, ticks, offsetX2, offsetY2; }};
+struct AnimDef {{ int start, count, loop; }};
+enum AnimId {{ {", ".join(name for name, *_ in animations)} }};
+constexpr AnimStep animSteps[] = {{
+{table_rows(steps)}
+}};
+{gimmick_table("AnimDef", "anims", (row(map(str, anim[1:])) for anim in animations))}
+
+struct Spawn {{ Point pos; float angle; Point scale; }};
+struct RiderSpawn {{ Spawn transform; float speedFactor; }};
+struct LampSpawn {{ Spawn transform; Point source, offset, radius; float rgb[3]; unsigned mask; bool bodyVisible, headVisible; }};
+struct Emitter {{ Spawn transform; float lifetime, speedScale, gravity, minScale, maxScale; int count; }};
+struct ParticleColor {{ float age; unsigned char rgba[4]; }};
+struct PipeDef {{ Point pos; collision::Rect damage; }};
+{gimmick_table("Spawn", "spikes", (gimmick_spawn(n, nodes) for n in placements["spikes"]))}
+{gimmick_table("Spawn", "ships", (gimmick_spawn(n, nodes) for n in placements["ships"]))}
+{gimmick_table("RiderSpawn", "riders", (row([gimmick_spawn(n, nodes), cpp_float(float(n.props.get("speed_factor", 1)))]) for n in placements["riders"]))}
+{gimmick_table("LampSpawn", "lamps", lamp_rows)}
+{gimmick_table("PipeDef", "pipes", pipes)}
+{gimmick_table("collision::Rect", "shipHull", map(float_row, hull_strips))}
+constexpr collision::Rect SHIP_DECK = {float_row(deck)};
+constexpr collision::Rect SHIP_ENABLER = {float_row(gimmick_enabler(ships))};
+constexpr collision::Rect RIDER_ENABLER = {float_row(gimmick_enabler(riders))};
+constexpr Point RIDER_START = {float_row(godot.vec(riders["AnimatedSprite2D"], "position"))};
+constexpr Point LAMP_HEAD = {float_row(godot.vec(lamps["Sprite2D"], "position"))};
+constexpr Point SHIP_RAY = {float_row(godot.vec(ships["RayCast2D"], "target_position"))};
+constexpr float RIDER_RAY_LEFT = {cpp_float(sum(godot.vec(riders["AnimatedSprite2D/RayCastLeft"], prop)[0] for prop in ("position", "target_position")))};
+constexpr float RIDER_RAY_RIGHT = {cpp_float(sum(godot.vec(riders["AnimatedSprite2D/RayCastRight"], prop)[0] for prop in ("position", "target_position")))};
+constexpr unsigned char lampGradient[] = {{
+{rows(", ".join(map(str, gradient[0][i:i + size[0][0]])) for i in range(0, len(gradient[0]), size[0][0]))}
+}};
+constexpr int LAMP_GRADIENT_WIDTH = {size[0][0]}, LAMP_GRADIENT_HEIGHT = {size[0][1]};
+{chr(10).join(geometry + [f"constexpr int {key} = {value};" for key, value in sprite_rects.items()])}
+{chr(10).join(debris_tables + particle_tables)}
+{breaking_earth}
+''')
+
+
 def main():
+    from water_enemy_assets import export_enemies, export_spawns
+
     tex3ds = stage.find_tex3ds(stage.find_devkitpro())
     for directory in (GENERATED, stage.BUILD_DIR, stage.ROMFS_DIR):
         directory.mkdir(parents=True, exist_ok=True)
     exts, _, nodes = godot.parse(SCENE)
-    data, report, spawn, water_cells = build_tiles(tex3ds, exts, nodes)
-    export_navigation(exts, nodes, data, report, spawn, water_cells)
+    data, report, spawn, water_cells, pixel_alpha = build_tiles(tex3ds, exts, nodes)
+    export_navigation(exts, nodes, data, report, spawn, water_cells, pixel_alpha)
     export_art(tex3ds, exts, nodes)
-    export_lights(tex3ds, exts, nodes)
+    export_lights(exts, nodes, report)
+    export_buster_lights(nodes, float(nodes["AmbientLight"].props["energy"]))
     export_dialog()
+    spawns = export_spawns(nodes, write_header)
+    export_gimmicks(tex3ds, exts, nodes, spawns)
+    export_enemies(tex3ds, export_texture, write_header, float(nodes["AmbientLight"].props["energy"]))
 
 
 if __name__ == "__main__":

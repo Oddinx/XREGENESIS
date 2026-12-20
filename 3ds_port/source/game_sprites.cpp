@@ -25,6 +25,7 @@
 #include "game_view.h"
 #include "gameplay_anims.h"
 #include "intro_progression.h"
+#include "lighting.h"
 #include "menu.h"
 #include "pause_menu.h"
 #include "pickups.h"
@@ -40,6 +41,9 @@
 #include "desert_gimmicks.h"
 #include "train_gimmicks.h"
 #include "air_gimmicks.h"
+#include "water_gimmicks.h"
+#include "water_enemies.h"
+#include "water_stage.h"
 #include "air_enemies.h"
 #include "train_enemies.h"
 #include "swamp_gimmicks.h"
@@ -126,7 +130,9 @@ static C2D_Image frameImage(int index)
 	sub->bottom = 1.0f - (float)(frame->y + frame->h) / (float)X_ATLAS_HEIGHT;
 
 	C2D_Image image;
-	image.tex = &s_sheetTexture;
+	image.tex = waterstage::playerTexture();
+	if (!image.tex)
+		image.tex = &s_sheetTexture;
 	image.subtex = sub;
 	return image;
 }
@@ -174,8 +180,18 @@ static const u32 WEAPON_TINTS[WEAPON_COUNT] = {
 
 constexpr float WEAPON_TINT_BLEND = 0.3f;
 
+static void drawPlayerPart(C2D_Image image, const C2D_DrawParams& params, const C2D_ImageTint* tint,
+                           const Player* litPlayer, bool idle)
+{
+	if (litPlayer)
+		waterstage::drawLitPlayerPart(image, params, *litPlayer, idle);
+	else
+		C2D_DrawImage(image, &params, tint);
+}
+
 static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_DrawParams& base,
-                             const C2D_ImageTint* tint, C3D_Tex& texture, int atlasX = 0, int atlasY = 0)
+                             const C2D_ImageTint* tint, C3D_Tex& texture, const Player* litPlayer,
+                             bool idle, int atlasX = 0, int atlasY = 0)
 {
 	const float dy = overlay.dy2 * 0.5f;
 	const int cut = clip > 0 ? (int)fmaxf(0.0f, ceilf(clip - dy)) : 0;
@@ -197,7 +213,7 @@ static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_
 	params.pos.w = overlay.w * facing;
 	params.pos.h = sub.height;
 	params.center = { centerX, centerY };
-	C2D_DrawImage({ &texture, &sub }, &params, tint);
+	drawPlayerPart({ &texture, &sub }, params, tint, litPlayer, idle);
 }
 
 /* Draw the current frame of the current animation.
@@ -205,7 +221,7 @@ static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_
  * The bottom of each cropped frame rests at player->y + frame->offsetY,
  * matching Godot's AtlasTexture.margin and PlayerSprite adjusted_vert_animations.
  * The flip mirrors the sprite horizontally. */
-void drawSprite(int animIndex, int frameIndex, const Player* player)
+void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight)
 {
 	const XAnim* anim = &x_anims[animIndex];
 	int index = anim->frameStart + frameIndex;
@@ -239,23 +255,47 @@ void drawSprite(int animIndex, int frameIndex, const Player* player)
 	C2D_ImageTint tint;
 	const C2D_ImageTint* tintPtr = NULL;
 	const WeaponId weapon = gameState.currentWeapon;
-	if (gameStateWeaponUsesAmmo(weapon))
+	const Player* litPlayer = waterLight ? player : nullptr;
+	const bool idle = waterLight && strcmp(anim->name, "idle") == 0;
+	if (waterLight)
+	{
+		lighting::beginWaterScaledTint();
+		C2D_SetTintMode(C2D_TintMult);
+	}
+	else if (lightTint)
+	{
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintMult);
+		C2D_PlainImageTint(&tint, lightTint, 1.0f);
+		tintPtr = &tint;
+	}
+	else if (gameStateWeaponUsesAmmo(weapon))
 	{
 		C2D_SetTintMode(C2D_TintSolid);
 		C2D_PlainImageTint(&tint, WEAPON_TINTS[weapon], WEAPON_TINT_BLEND);
 		tintPtr = &tint;
 	}
 
-	C2D_DrawImage(image, &params, tintPtr);
+	drawPlayerPart(image, params, tintPtr, litPlayer, idle);
 	// PlayerSprite draws the second Buster upgrade above the first.
 	if (gameState.upgradesUnlocked & UPGRADE_BUSTER)
-		drawArmorOverlay(x_buster[index], clip, params, tintPtr, s_sheetTexture);
+		drawArmorOverlay(x_buster[index], clip, params, tintPtr, *image.tex, litPlayer, idle);
 	if (gameState.upgradesUnlocked & UPGRADE_BUSTER2)
-		drawArmorOverlay(x_buster2[index], clip, params, tintPtr, s_sheetTexture);
+		drawArmorOverlay(x_buster2[index], clip, params, tintPtr, *image.tex, litPlayer, idle);
 	if (gameState.upgradesUnlocked & UPGRADE_ARM)
 	{
 		const FxFrame& gloves = fx_frames[FX_AIR_GLOVES_FRAME];
-		drawArmorOverlay(x_gloves[index], clip, params, tintPtr, s_airFxTexture, gloves.x, gloves.y);
+		drawArmorOverlay(x_gloves[index], clip, params, tintPtr, s_airFxTexture, litPlayer, idle, gloves.x, gloves.y);
+	}
+	if (waterLight)
+	{
+		lighting::endWaterScaledTint();
+		C2D_SetTintMode(C2D_TintSolid);
+	}
+	else if (lightTint)
+	{
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintSolid);
 	}
 }
 
@@ -536,6 +576,8 @@ void drawEffects(void)
 			case DEBRIS_TRAIN_ENEMIES: image = train::enemies::image(chunk->rect); break;
 			case DEBRIS_TRAIN_BOSS: image = train::boss::image(chunk->rect); break;
 			case DEBRIS_AIR_GIMMICKS: image = air::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_WATER_GIMMICKS: image = water::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_WATER_ENEMIES: image = water::enemies::debrisImage(chunk->rect); break;
 			case DEBRIS_AIR_ENEMIES: image = air::enemies::image(chunk->rect); break;
 			case DEBRIS_AIR_BOSS: image = air::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;

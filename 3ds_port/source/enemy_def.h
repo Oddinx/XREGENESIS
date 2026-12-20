@@ -148,4 +148,6 @@ struct EnemyDef
 	void (*damageShotPart)(Enemy& e, int part, int damage); // updates HP and leaves death handling to the system
 	bool weakToDesert;        // WEAPON_DESERT deals double damage
 	bool weakToSpace;         // WEAPON_SPACE doubles damage and destroys the closed Air Cannon
+	bool weakToTrain;
+	bool (*isExposed)(const Enemy& e);                    // null = hittable whenever alive
 };

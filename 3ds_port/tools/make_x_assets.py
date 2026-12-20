@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ambient_palette import bake_ambient
+from ambient_palette import bake_ambient, bake_display_curve
 from extract_player_sprites import parse_sprite_frames_section, split_sections
 
 try:
@@ -82,6 +82,8 @@ ATLAS_SIZE = 512
 ATLAS_NAME = "x_sheet"
 ATLAS_PNG = BUILD_DIR / f"{ATLAS_NAME}_{ATLAS_SIZE}.png"
 ATLAS_T3X = ROMFS_DIR / f"{ATLAS_NAME}.t3x"
+WATER_ATLAS_PNG = BUILD_DIR / "water_x_sheet.png"
+WATER_ATLAS_T3X = ROMFS_DIR / "water_x_sheet.t3x"
 HEADER = GENERATED_DIR / "x_anims.h"
 
 # The GPU texture format the sheet is packed into: 5 bits per colour channel
@@ -158,10 +160,11 @@ def build_atlas() -> Path:
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     bake_ambient(canvas).save(ATLAS_PNG)
+    bake_display_curve(canvas).save(WATER_ATLAS_PNG)
     return ATLAS_PNG
 
 
-def pack_texture(png: Path, tex3ds: Path) -> None:
+def pack_texture(png: Path, tex3ds: Path, output: Path) -> None:
     """Convert the atlas into the texture the 3DS reads at run time."""
     ROMFS_DIR.mkdir(parents=True, exist_ok=True)
     command = [
@@ -169,7 +172,7 @@ def pack_texture(png: Path, tex3ds: Path) -> None:
         "-f",
         "rgba5551",
         "-o",
-        str(ATLAS_T3X),
+        str(output),
         str(png),
     ]
     print("+ " + " ".join(command))
@@ -441,8 +444,10 @@ def main() -> int:
     print(f"tex3ds:    {tex3ds}")
 
     atlas = build_atlas()
-    pack_texture(atlas, tex3ds)
+    pack_texture(atlas, tex3ds, ATLAS_T3X)
+    pack_texture(WATER_ATLAS_PNG, tex3ds, WATER_ATLAS_T3X)
     verify_texture(ATLAS_T3X)
+    verify_texture(WATER_ATLAS_T3X)
 
     frames, animations = build_table(payload)
     write_header(frames, animations)
