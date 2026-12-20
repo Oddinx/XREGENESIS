@@ -47,13 +47,14 @@ C2D_TextBuf loadPauseText(PauseText& text)
 		"FIRE WPN", "SWAMP WPN", "CHIPS", "LIGHTS", "STAGE SELECT", "EXIT TO HBL"
 	};
 	// Parse the static labels once using the shared system font.
-	C2D_TextBuf buffer = C2D_TextBufNew(1024);
+	constexpr int WARP_LABEL_LENGTH = 40;
+	C2D_TextBuf buffer = C2D_TextBufNew(512 + WARP_COUNT * WARP_LABEL_LENGTH);
 	if (!buffer)
 		return nullptr;
 	C2D_TextParse(&text.title, buffer, "PAUSED");
 	for (int i = 0; i < PAUSE_OPTION_COUNT; ++i)
 		C2D_TextParse(&text.options[i], buffer, labels[i]);
-	static char labelsWarp[WARP_COUNT][40];
+	static char labelsWarp[WARP_COUNT][WARP_LABEL_LENGTH];
 	for (int i = 0; i < WARP_COUNT; ++i)
 	{
 		snprintf(labelsWarp[i], sizeof(labelsWarp[i]), "WARP: < %s >",

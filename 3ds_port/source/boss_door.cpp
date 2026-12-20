@@ -13,12 +13,15 @@ constexpr int OPEN_SOUND_FRAME = 21;
 BossDoorCrossing::Transition BossDoorCrossing::step(const BossDoorDef& door, const Player& player,
                                                    bool& open, bool& passed)
 {
-	const bool approaching = player.hp > 0 && collision::overlap(collision::playerRect(player), door.trigger);
+	const collision::Rect body = collision::playerRect(player);
+	const bool approaching = player.hp > 0 && collision::overlap(body, door.trigger);
+	const bool beforeDoor = door.vertical ? (body.top + body.bottom) * 0.5f < door.y : player.x < door.x;
 	Transition transition = Transition::None;
 	if (!open && !passed && approaching)
 	{
 		open = true;
-		direction = player.x < door.x ? 1 : -1;
+		direction = beforeDoor ? 1 : -1;
+		vertical = door.vertical;
 		ticks = 0;
 		activeId = door.crossingId;
 		transition = Transition::Open;
@@ -28,7 +31,7 @@ BossDoorCrossing::Transition BossDoorCrossing::step(const BossDoorDef& door, con
 		open = false;
 		if (activeId == door.crossingId)
 			*this = {};
-		passed = player.x > door.x;
+		passed = door.vertical ? !beforeDoor : player.x > door.x;
 		transition = Transition::Close;
 	}
 	if (open && activeId == door.crossingId && direction)

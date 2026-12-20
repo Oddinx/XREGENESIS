@@ -33,6 +33,8 @@ const char* playerAnimationName(const Player* p)
 		return (gameState.upgradesUnlocked & UPGRADE_CHEST) ? "upgradedDamage" : "normalDamage";
 	if (p->state == PLAYER_DEAD)
 		return "dying";
+	if (p->punchTicks || p->punchRecovery)
+		return "punch";
 	if (p->state == PLAYER_LADDER)
 	{
 		if (p->ladderPose == LADDER_TOP_UP)

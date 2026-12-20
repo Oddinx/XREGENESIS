@@ -18,14 +18,14 @@ def scene_light(resources, exts, nodes, name, *, energy_offset=0.0):
 
 
 def bake_sprite_frames(frames, nodes, name, lights, *, ambient_energy, placement=(0, 0),
-                       modulate=None):
-    """Bake a subtractive directional light and additive point lights into centered art."""
+                       modulate=None, origin=None):
+    """Bake a subtractive directional light and additive point lights into sprite art."""
     sprite = nodes[name]
-    assert sprite.props.get("centered", "true") == "true"
+    centered = sprite.props.get("centered", "true") == "true"
     mask = int(sprite.props.get("light_mask", 1))
     lights = [(pos, sample) for light_mask, pos, sample in lights if mask & light_mask]
     sx, sy = godot.vec(sprite, "scale", (1, 1))
-    x, y = godot.world_pos(sprite, nodes)
+    x, y = godot.world_pos(sprite, nodes) if origin is None else origin
     ox, oy = godot.vec(sprite, "offset")
     if modulate is None:
         color = sprite.props.get("modulate", "Color(1, 1, 1, 1)")
@@ -36,8 +36,8 @@ def bake_sprite_frames(frames, nodes, name, lights, *, ambient_energy, placement
     for frame in frames:
         lit = frame.copy()
         pixels = lit.load()
-        left = x + placement[0] + (ox + 0.5 - lit.width / 2) * sx
-        top = y + placement[1] + (oy + 0.5 - lit.height / 2) * sy
+        left = x + placement[0] + (ox + 0.5 - (lit.width / 2 if centered else 0)) * sx
+        top = y + placement[1] + (oy + 0.5 - (lit.height / 2 if centered else 0)) * sy
         for py in range(lit.height):
             for px in range(lit.width):
                 r, g, b, a = pixels[px, py]

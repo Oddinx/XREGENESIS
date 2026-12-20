@@ -103,7 +103,7 @@ def health_frame():
     return frame
 
 
-def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulative_timing=()):
+def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulative_timing=(), transform=None):
     images = {}
     steps = []
     animations = []
@@ -134,10 +134,10 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                     found.add(key)
                     start = len(steps)
                     elapsed_ticks = emitted_ticks = 0
-                    for duration, texture in re.findall(
+                    for frame_index, (duration, texture) in enumerate(re.findall(
                         r'"duration": ([\d.]+),\s*"texture": (?:SubResource\("([^"]+)"\)|null)',
                         frames,
-                    ):
+                    )):
                         index = -1
                         center_x2 = center_y2 = 0
                         if texture:
@@ -149,6 +149,8 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                             if x < 0 or y < 0 or x + w > image.width or y + h > image.height:
                                 raise ValueError(f"Sprite region outside {asset}")
                             frame = image.crop((x, y, x + w, y + h))
+                            if transform is not None:
+                                frame = transform(path, key, frame_index, frame)
                             if trim:
                                 bounds = frame.getchannel("A").getbbox()
                                 if bounds is not None:

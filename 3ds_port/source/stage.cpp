@@ -18,6 +18,8 @@
 #include "snow_tile_animations.h"
 #include "desert_tile_animations.h"
 #include "train_tile_animations.h"
+#include "air_tile_animations.h"
+#include "water_tile_animations.h"
 #include "tex_loader.h"
 
 /* The grids of the layers of the map. */
@@ -56,6 +58,8 @@ static constexpr int SWAMP_TILE_ANIM_COUNT = sizeof(swampTileAnimations) / sizeo
 static constexpr int SNOW_TILE_ANIM_COUNT = sizeof(snowTileAnimations) / sizeof(snowTileAnimations[0]);
 static constexpr int DESERT_TILE_ANIM_COUNT = sizeof(desertTileAnimations) / sizeof(desertTileAnimations[0]);
 static constexpr int TRAIN_TILE_ANIM_COUNT = sizeof(trainTileAnimations) / sizeof(trainTileAnimations[0]);
+static constexpr int AIR_TILE_ANIM_COUNT = sizeof(airTileAnimations) / sizeof(airTileAnimations[0]);
+static constexpr int WATER_TILE_ANIM_COUNT = sizeof(waterTileAnimations) / sizeof(waterTileAnimations[0]);
 static constexpr int MAX_EXISTING_TILE_ANIMATIONS = INTRO_TILE_ANIM_COUNT > FIRE_TILE_ANIM_COUNT
                                                   ? INTRO_TILE_ANIM_COUNT : FIRE_TILE_ANIM_COUNT;
 static constexpr int MAX_WITH_SWAMP = SWAMP_TILE_ANIM_COUNT > MAX_EXISTING_TILE_ANIMATIONS
@@ -64,8 +68,12 @@ static constexpr int MAX_WITH_SNOW = SNOW_TILE_ANIM_COUNT > MAX_WITH_SWAMP
                                     ? SNOW_TILE_ANIM_COUNT : MAX_WITH_SWAMP;
 static constexpr int MAX_WITH_DESERT = DESERT_TILE_ANIM_COUNT > MAX_WITH_SNOW
                                      ? DESERT_TILE_ANIM_COUNT : MAX_WITH_SNOW;
-static constexpr int MAX_TILE_ANIMATIONS = TRAIN_TILE_ANIM_COUNT > MAX_WITH_DESERT
-                                         ? TRAIN_TILE_ANIM_COUNT : MAX_WITH_DESERT;
+static constexpr int MAX_WITH_TRAIN = TRAIN_TILE_ANIM_COUNT > MAX_WITH_DESERT
+                                   ? TRAIN_TILE_ANIM_COUNT : MAX_WITH_DESERT;
+static constexpr int MAX_WITH_AIR = AIR_TILE_ANIM_COUNT > MAX_WITH_TRAIN
+                                   ? AIR_TILE_ANIM_COUNT : MAX_WITH_TRAIN;
+static constexpr int MAX_TILE_ANIMATIONS = WATER_TILE_ANIM_COUNT > MAX_WITH_AIR
+                                         ? WATER_TILE_ANIM_COUNT : MAX_WITH_AIR;
 static StageTilePlayback s_tilePlayback[MAX_TILE_ANIMATIONS];
 static const StageTileFrame* s_animFrames = stageTileFrames;
 static const StageTileAnimation* s_animTable = stageTileAnimations;
@@ -175,6 +183,18 @@ static void chooseTileAnimations(const char* mapPath)
 		s_animFrames = trainTileFrames;
 		s_animTable = trainTileAnimations;
 		s_animCount = TRAIN_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "air_stage") != NULL)
+	{
+		s_animFrames = airTileFrames;
+		s_animTable = airTileAnimations;
+		s_animCount = AIR_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "water_stage") != NULL)
+	{
+		s_animFrames = waterTileFrames;
+		s_animTable = waterTileAnimations;
+		s_animCount = WATER_TILE_ANIM_COUNT;
 	}
 	else
 	{

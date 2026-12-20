@@ -350,7 +350,8 @@ void enemiesTraceBuster(BusterSweep& sweep)
 		bool hasArmor = def.armorBox && def.armorBox(e, armor);
 		if (s_set->armorFirst && hasArmor)
 			test(armor, true);
-		test(def.hurtBox(e), def.bodyArmored && def.bodyArmored(e));
+		const bool bypassArmor = def.weakToSpace && sweep.weapon == WEAPON_SPACE;
+		test(def.hurtBox(e), !bypassArmor && def.bodyArmored && def.bodyArmored(e));
 		if (!s_set->armorFirst && hasArmor)
 			test(armor, true);
 	}
@@ -383,6 +384,22 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 			if (enemyDef(enemyPool[index]).weakToDesert)
 				damage *= 2;
 			return enemyHit(enemyPool[index], damage, sweep.part);
+		case WEAPON_AIR:
+			// Cannon Driver is the ported enemy with weakness_to_air.
+			if (enemyPool[index].type == ENEMY_CANNON_DRIVER)
+				damage *= 2;
+			return enemyHit(enemyPool[index], damage, sweep.part);
+		case WEAPON_TRAIN:
+			return s_set->trainWeaponHits && enemyHit(enemyPool[index], damage, sweep.part);
+		case WEAPON_SPACE:
+		{
+			Enemy& enemy = enemyPool[index];
+			const EnemyDef& def = enemyDef(enemy);
+			if (!def.weakToSpace)
+				return false;
+			const bool closed = def.bodyArmored && def.bodyArmored(enemy);
+			return enemyHit(enemy, closed ? enemy.hp : damage * 2, sweep.part);
+		}
 		default:
 			return false;
 	}
@@ -438,6 +455,8 @@ void enemySystemDraw(const C2D_Image* images, float ox, float oy, unsigned tick)
 			def.drawUnculled(e, ctx);
 		if (def.drawExtra)
 			def.drawExtra(e, ctx);
+		if (s_set->drawOverride && s_set->drawOverride(e, ctx))
+			continue;
 		if (def.draw)
 			def.draw(e, ctx);
 		else if (s_set->drawDefault)

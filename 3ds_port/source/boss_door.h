@@ -8,12 +8,19 @@ struct BossDoorDef
 	float x;
 	collision::Rect trigger;
 	bool closeSound;
+	bool vertical;
+	float y;
+
+	constexpr BossDoorDef(int id, float x, collision::Rect trigger, bool closeSound,
+	                      bool vertical = false, float y = 0.0f)
+		: crossingId(id), x(x), trigger(trigger), closeSound(closeSound), vertical(vertical), y(y) {}
 };
 
 // One crossing per stage. Distinct IDs let each door release only its own crossing.
 struct BossDoorCrossing
 {
 	bool active(int* direction, bool* walking) const;
+	bool isVertical() const { return vertical; }
 
 	template <typename Play, typename Advance>
 	void update(const BossDoorDef& door, const Player& player, bool& open, bool& passed,
@@ -41,6 +48,7 @@ private:
 	int direction = 0;
 	int ticks = 0;
 	int activeId = -1;
+	bool vertical = false;
 };
 
 bool bossDoorSolid(bool open, int frame);

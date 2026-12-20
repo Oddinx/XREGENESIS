@@ -9,27 +9,32 @@
 namespace bossHud {
 namespace {
 
-constexpr int WARNING_TICKS = 236;
-constexpr int FIRST_PULSE = 12;
-constexpr int SECOND_PULSE = 94;
-constexpr int THIRD_PULSE = 180;
 constexpr int BAR_FILL_TICKS = 154; // One pip per 0.04 s.
 constexpr int FIGHT_MUSIC_LEAD = 66;
 constexpr int PIPS_PER_LAYER = 32;
 constexpr int WARNING_FRAME_COUNT = sizeof(bossWarningFrames) / sizeof(*bossWarningFrames);
-constexpr int LAST_WARNING_FRAME = WARNING_FRAME_COUNT - 1;
 C3D_Tex s_warningTexture;
 Tex3DS_SubTexture s_warningRects[WARNING_FRAME_COUNT];
 
-int warningFrameIndex(int ticks)
+template <size_t N>
+size_t currentKey(const BossWarningKey (&keys)[N], int ticks)
 {
-	constexpr int FRAME_KEYS[] = { 0, 2, 4, 6, 8, 10, 12, 197, 200, 202, 204, 206, 208 };
-	constexpr int LAST_KEY = sizeof(FRAME_KEYS) / sizeof(*FRAME_KEYS) - 1;
-	static_assert(LAST_KEY == 2 * LAST_WARNING_FRAME, "Warning reveal and erase must match the atlas");
-	int frame = 0;
-	while (frame < LAST_KEY && ticks >= FRAME_KEYS[frame + 1])
-		++frame;
-	return frame <= LAST_WARNING_FRAME ? frame : LAST_KEY - frame;
+	size_t key = 0;
+	while (key + 1 < N && ticks >= keys[key + 1].tick)
+		++key;
+	return key;
+}
+
+template <size_t N>
+float opacityAt(const BossWarningKey (&keys)[N], int ticks)
+{
+	const size_t index = currentKey(keys, ticks);
+	const BossWarningKey& key = keys[index];
+	if (ticks <= key.tick || index + 1 == N)
+		return key.value / 255.0f;
+	const BossWarningKey& next = keys[index + 1];
+	const float t = (float)(ticks - key.tick) / (next.tick - key.tick);
+	return (key.value + (next.value - key.value) * t) / 255.0f;
 }
 
 void drawWarningCel(int index, float centerX, float centerY, float depth, const C2D_ImageTint& tint)
@@ -71,9 +76,10 @@ void freeWarning()
 
 bool updateWarning(int ticks)
 {
-	if (ticks == FIRST_PULSE || ticks == SECOND_PULSE || ticks == THIRD_PULSE)
-		audioPlaySfx(SFX_WARNING);
-	return ticks >= WARNING_TICKS;
+	for (int pulse : warningPulseTicks)
+		if (ticks == pulse)
+			audioPlaySfx(SFX_WARNING);
+	return ticks >= WARNING_SPAWN_TICK;
 }
 
 bool updateBarFill(int ticks, int maxHp, int& shownHp)
@@ -89,30 +95,19 @@ bool updateBarFill(int ticks, int maxHp, int& shownHp)
 
 void drawWarning(int ticks, float x, float y, float width, float height)
 {
-	// The face and the offset shadow have separate opacity tracks in warning_label.tscn.
-	constexpr int KEYS[] = { 0, FIRST_PULSE, 54, SECOND_PULSE, 138, THIRD_PULSE, 228 };
-	constexpr int FACE_ALPHA[] = { 220, 220, 50, 220, 50, 220, 0 };
-	constexpr int SHADOW_ALPHA[] = { 183, 183, 100, 183, 100, 183, 0 };
-	if (!s_warningTexture.data || ticks < 0 || ticks >= KEYS[6])
+	if (!s_warningTexture.data || ticks < 0 || ticks >= WARNING_END_TICK)
 		return;
-	int key = 0;
-	while (ticks >= KEYS[key + 1])
-		++key;
-	const float t = (float)(ticks - KEYS[key]) / (KEYS[key + 1] - KEYS[key]);
-	const auto opacity = [key, t](const int* values) {
-		return (u8)roundf(values[key] + (values[key + 1] - values[key]) * t);
-	};
-	const u8 alpha = opacity(FACE_ALPHA);
-	const int shadow = ticks >= 14 ? LAST_WARNING_FRAME : ticks >= 4 ? (ticks - 2) / 2 : 0;
-	const float cx = x + width * 0.5f + 1.0f;
-	const float cy = y + height * 0.5f - 5.0f;
-	C2D_DrawRectSolid(x, y, 0.3f, width, height, C2D_Color32(140, 12, 12, alpha * 49 / 255));
+	const float alpha = opacityAt(warningFaceAlpha, ticks);
+	C2D_DrawRectSolid(x, y, 0.3f, width, height, C2D_Color32(140, 12, 12, (u8)roundf(alpha * 49)));
+	const float cx = x + width * 0.5f + WARNING_FACE_X;
+	const float cy = y + height * 0.5f + WARNING_FACE_Y;
 	C2D_SetTintMode(C2D_TintSolid);
 	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, opacity(SHADOW_ALPHA)), 1.0f);
-	drawWarningCel(shadow, cx + 1.0f, cy + 1.0f, 0.31f, tint);
-	C2D_PlainImageTint(&tint, C2D_Color32(255, 255, 255, alpha), 0.0f);
-	drawWarningCel(warningFrameIndex(ticks), cx, cy, 0.32f, tint);
+	C2D_PlainImageTint(&tint, C2D_Color32f(0.0f, 0.0f, 0.0f, opacityAt(warningShadowAlpha, ticks)), 1.0f);
+	drawWarningCel(warningShadowFrames[currentKey(warningShadowFrames, ticks)].value,
+	               cx + WARNING_SHADOW_X, cy + WARNING_SHADOW_Y, 0.31f, tint);
+	C2D_AlphaImageTint(&tint, alpha);
+	drawWarningCel(warningFaceFrames[currentKey(warningFaceFrames, ticks)].value, cx, cy, 0.32f, tint);
 }
 
 void drawBar(int shownHp, float viewX, float viewY, float viewWidth,

@@ -37,6 +37,17 @@ struct CopterState
 	bool searchedForLane;
 };
 
+struct AirCannonState
+{
+	float spawnY, rotation, aimAngle;
+	int openTicks;
+};
+
+struct JammingerState
+{
+	float spawnX, spawnY, retreatX, retreatY;
+};
+
 constexpr int ASPIS_SEGMENT_COUNT = 4;
 struct AspisState
 {
@@ -51,12 +62,13 @@ union EnemyScratch
 	CannonState cannon;
 	HoganState hogan;
 	CopterState copter;
+	AirCannonState airCannon;
+	JammingerState jamminger;
 	AspisState aspis;
 	struct { float x, y; } origin;
 };
 
-static_assert(sizeof(StormerState) >= sizeof(HoganState) && sizeof(StormerState) >= sizeof(CannonState) &&
-              sizeof(StormerState) >= sizeof(AspisState) && sizeof(StormerState) >= sizeof(CopterState),
+static_assert(sizeof(StormerState) == sizeof(EnemyScratch),
               "the first union member must be the largest so a zeroed enemy zeroes all of it");
 
 struct Enemy
@@ -135,4 +147,5 @@ struct EnemyDef
 	void (*traceShotParts)(const Enemy& e, BusterSweep& sweep, int index);
 	void (*damageShotPart)(Enemy& e, int part, int damage); // updates HP and leaves death handling to the system
 	bool weakToDesert;        // WEAPON_DESERT deals double damage
+	bool weakToSpace;         // WEAPON_SPACE doubles damage and destroys the closed Air Cannon
 };

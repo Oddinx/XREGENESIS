@@ -19,6 +19,7 @@
 #include "boss_snow.h"
 #include "boss_desert.h"
 #include "boss_train.h"
+#include "boss_air.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
@@ -27,6 +28,11 @@
 #include "train_tile_lights.h"
 #include "train_enemies.h"
 #include "train_stage.h"
+#include "air_gimmicks.h"
+#include "air_enemies.h"
+#include "air_pillar_flames.h"
+#include "air_stage.h"
+#include "air_progression.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "fire_entities.h"
@@ -60,6 +66,8 @@
 #include "weapons.h"
 #include "upgrade_pod.h"
 #include "lighting.h"
+#include "water_progression.h"
+#include "water_stage.h"
 
 using namespace gameflow;
 using namespace pausemenu;
@@ -158,6 +166,7 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 	const StageId stageId = stageManagerCurrent();
 	const bool intro = stageId == STAGE_INTRO;
 	const bool trainLights = stageId == STAGE_TRAIN && gameState.lightsEnabled;
+	const bool airLights = stageId == STAGE_AIR && gameState.lightsEnabled;
 	const bool spikeLights = isFire() && gameState.lightsEnabled;
 	const IntroBridgeLightLayer* tileLights = trainLights ? trainTileLightLayers :
 		(intro && gameState.lightsEnabled ? introBridgeLightLayers : nullptr);
@@ -172,6 +181,8 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		const IntroBridgeTileLight* end = nullptr;
 		const FireSpikeGlowTile* spike = nullptr;
 		const FireSpikeGlowTile* lastSpike = nullptr;
+		const AirPillarFlame* flame = nullptr;
+		const AirPillarFlame* lastFlame = nullptr;
 		if (tileLights && layer < lightLayerCount && tileLights[layer].count)
 		{
 			light = tileLights[layer].tiles;
@@ -181,6 +192,11 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		{
 			spike = std::begin(fireSpikeGlowTiles);
 			lastSpike = std::end(fireSpikeGlowTiles);
+		}
+		if (airLights && layer == AIR_PILLAR_FLAME_LAYER)
+		{
+			flame = std::begin(airPillarFlames);
+			lastFlame = std::end(airPillarFlames);
 		}
 		const bool shaded = layerBrightness != 255 || map->red != 255 || map->green != 255 || map->blue != 255;
 		C2D_ImageTint tint;
@@ -205,11 +221,12 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 			if (indexY < 0 || indexY >= stage->height)
 				continue;
 			const int rowOffset = indexY * stage->width;
-			if (light != end || spike != lastSpike)
+			if (light != end || spike != lastSpike || flame != lastFlame)
 			{
 				const unsigned firstCell = rowOffset + std::max(0, firstX - stage->originX);
 				light = firstLitCell(light, end, firstCell);
 				spike = firstLitCell(spike, lastSpike, firstCell);
+				flame = firstLitCell(flame, lastFlame, firstCell);
 			}
 
 			for (tileX = firstX; tileX <= lastX; ++tileX)
@@ -250,6 +267,12 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 					number = spike->tile;
 					tileTint = nullptr; // This tile already contains the ambient and red light.
 					++spike;
+				}
+				if (flame != lastFlame && flame->cell == cell)
+				{
+					number = flame->tile;
+					tileTint = nullptr; // The pillar tile already includes the Back layer tint.
+					++flame;
 				}
 				C2D_DrawImage(stageTileImage(number), &params, tileTint);
 				tilesDrawn++;
@@ -354,6 +377,21 @@ static void drawStageBackground(u8 desertBrightness, u8 desertTerrainBrightness)
 		train::drawElectricSparks(ox, oy);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_AIR)
+	{
+		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
+		drawStageLayers(0, AIR_MID_LAYER);
+		air::drawPlatform(ox, oy);
+		air::drawDoors(ox, oy);
+		air::drawWallPanels(ox, oy);
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_WATER)
+	{
+		drawStageLayers(0, WATER_MID_LAYER);
+		waterstage::drawDoors(VIEW_X - camPixelX, VIEW_Y - camPixelY);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(0, FIRE_FOREGROUND_FIRST_LAYER - 1);
@@ -410,6 +448,24 @@ static void drawStageForeground(const Player& player, u8 desertBrightness, u8 de
 		train::drawParallax(true);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_AIR)
+	{
+		const float ox = (float)(VIEW_X - camPixelX), oy = (float)(VIEW_Y - camPixelY);
+		air::drawPlacedPickups(ox, oy);
+		air::gimmicks::drawSmallRotors(ox, oy);
+		drawStageLayers(AIR_FRONT_LAYER, AIR_FRONT_LAYER);
+		air::drawForeground();
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_WATER)
+	{
+		const float ox = VIEW_X - camPixelX, oy = VIEW_Y - camPixelY;
+		waterstage::drawWaterBubbles(ox, oy);
+		drawStageLayers(WATER_FRONT_LAYER, WATER_FRONT_LAYER);
+		waterstage::drawWaterSurface(ox, oy);
+		drawStageLayers(WATER_OVERLAY_LAYER, WATER_OVERLAY_LAYER, WATER_OVERLAY_ALPHA);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(FIRE_FOREGROUND_FIRST_LAYER, STAGE_LAYER_COUNT - 1);
@@ -451,6 +507,8 @@ void renderFrame(const FrameInfo& info)
 	const bool snowStage = stageManagerCurrent() == STAGE_SNOW;
 	const bool desertStage = stageManagerCurrent() == STAGE_DESERT;
 	const bool trainStage = stageManagerCurrent() == STAGE_TRAIN;
+	const bool airStage = stageManagerCurrent() == STAGE_AIR;
+	const bool waterStage = stageManagerCurrent() == STAGE_WATER;
 	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
 	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
 	const bool desertArena = desertStage && desert::boss::usesArenaHud();
@@ -479,6 +537,10 @@ void renderFrame(const FrameInfo& info)
 	}
 	else if (trainStage)
 		train::drawParallax(false);
+	else if (airStage)
+		air::drawParallax();
+	else if (waterStage)
+		waterstage::drawParallax();
 	drawStageBackground(255 - backgroundShade, desertTerrainBrightness);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
@@ -521,6 +583,14 @@ void renderFrame(const FrameInfo& info)
 		train::gimmicks::draw(offsetX, offsetY);
 		upgradePodDraw(offsetX, offsetY);
 	}
+	else if (airStage)
+	{
+		collectiblesDraw(gameplayImages, offsetX, offsetY);
+		air::gimmicks::draw(offsetX, offsetY, player);
+		upgradePodDraw(offsetX, offsetY);
+	}
+	else if (waterStage)
+		collectiblesDraw(gameplayImages, offsetX, offsetY);
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
@@ -543,6 +613,8 @@ void renderFrame(const FrameInfo& info)
 		desert::enemies::draw(gameplayImages, offsetX, offsetY, 255 - backgroundShade);
 	else if (trainStage)
 		train::enemies::draw(gameplayImages, offsetX, offsetY);
+	else if (airStage)
+		air::enemies::draw(gameplayImages, offsetX, offsetY);
 	pickupsDraw(gameplayImages, offsetX, offsetY);
 	if (introStage)
 	{
@@ -560,6 +632,8 @@ void renderFrame(const FrameInfo& info)
 		desert::boss::draw(offsetX, offsetY);
 	else if (trainStage)
 		train::boss::draw(offsetX, offsetY);
+	else if (airStage)
+		air::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -570,7 +644,7 @@ void renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage || snowStage || desertStage || trainStage)
+	if (swampStage || snowStage || desertStage || trainStage || airStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
@@ -579,7 +653,14 @@ void renderFrame(const FrameInfo& info)
 		desert::boss::drawBlastEffects(offsetX, offsetY);
 	bossDeathDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	/* Lights affect the world only: composed before the HUD, dialogue and pause menu. */
-	lightingComposite();
+	if (waterStage && gameState.lightsEnabled)
+	{
+		waterstage::submitLights(player, offsetX, offsetY);
+		C2D_SceneBegin(top);
+		lighting::applyToScreen();
+	}
+	else
+		lightingComposite();
 	if (fireStage)
 	{
 		feDrawFlames((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
@@ -636,6 +717,8 @@ void renderFrame(const FrameInfo& info)
 		desert::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	else if (trainStage)
 		train::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (airStage)
+		air::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

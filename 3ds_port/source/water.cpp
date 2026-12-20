@@ -24,14 +24,15 @@ Contact findContact(const Player& player)
 	{
 		const Zone& zone = s_water.zones[i];
 		const collision::Rect& surface = zone.surface;
+		const collision::Rect& basin = zone.basin;
 		if (!result.surface && collision::overlap(body, surface))
 			result.surface = &zone;
 
 		// Submerge after the head clears the band. On ascent, stay submerged
 		// until the feet clear it, as in Godot's AboveLine and BelowLine signals.
 		const bool belowSurface = s_water.contact.submerged == &zone
-		                          ? body.bottom > surface.top : body.top >= surface.bottom;
-		if (belowSurface && body.top < zone.bottom && body.right > surface.left && body.left < surface.right)
+		                          ? body.bottom > surface.top : body.top >= basin.top;
+		if (belowSurface && body.top < basin.bottom && body.right > basin.left && body.left < basin.right)
 		{
 			// Keep the current zone while it still overlaps to avoid a false re-entry.
 			if (!result.submerged || s_water.contact.submerged == &zone)

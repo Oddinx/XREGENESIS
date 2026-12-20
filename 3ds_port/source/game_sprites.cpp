@@ -14,6 +14,7 @@
 #include "boss_intro.h"
 #include "boss_desert.h"
 #include "boss_train.h"
+#include "boss_air.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
@@ -38,6 +39,8 @@
 #include "desert_enemies.h"
 #include "desert_gimmicks.h"
 #include "train_gimmicks.h"
+#include "air_gimmicks.h"
+#include "air_enemies.h"
 #include "train_enemies.h"
 #include "swamp_gimmicks.h"
 #include "swamp_enemies.h"
@@ -68,6 +71,8 @@ static C3D_Tex s_desertFxTexture;
 static bool s_desertFxLoaded;
 static C3D_Tex s_trainFxTexture;
 static bool s_trainFxLoaded;
+static C3D_Tex s_airFxTexture;
+static bool s_airFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -169,19 +174,20 @@ static const u32 WEAPON_TINTS[WEAPON_COUNT] = {
 
 constexpr float WEAPON_TINT_BLEND = 0.3f;
 
-static void drawBusterOverlay(const XBusterOverlay& overlay, int clip, const C2D_DrawParams& base,
-                              const C2D_ImageTint* tint)
+static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_DrawParams& base,
+                             const C2D_ImageTint* tint, C3D_Tex& texture, int atlasX = 0, int atlasY = 0)
 {
 	const float dy = overlay.dy2 * 0.5f;
 	const int cut = clip > 0 ? (int)fmaxf(0.0f, ceilf(clip - dy)) : 0;
 	if (!overlay.w || cut >= overlay.h)
 		return;
 
+	const int x = atlasX + overlay.x, y = atlasY + overlay.y;
 	const Tex3DS_SubTexture sub = {
 		overlay.w, (u16)(overlay.h - cut),
-		(float)overlay.x / X_ATLAS_WIDTH, 1.0f - (float)(overlay.y + cut) / X_ATLAS_HEIGHT,
-		(float)(overlay.x + overlay.w) / X_ATLAS_WIDTH,
-		1.0f - (float)(overlay.y + overlay.h) / X_ATLAS_HEIGHT
+		(float)x / texture.width, 1.0f - (float)(y + cut) / texture.height,
+		(float)(x + overlay.w) / texture.width,
+		1.0f - (float)(y + overlay.h) / texture.height
 	};
 	const float facing = base.pos.w < 0.0f ? -1.0f : 1.0f;
 	const float centerX = overlay.w * 0.5f, centerY = sub.height * 0.5f;
@@ -191,7 +197,7 @@ static void drawBusterOverlay(const XBusterOverlay& overlay, int clip, const C2D
 	params.pos.w = overlay.w * facing;
 	params.pos.h = sub.height;
 	params.center = { centerX, centerY };
-	C2D_DrawImage({ &s_sheetTexture, &sub }, &params, tint);
+	C2D_DrawImage({ &texture, &sub }, &params, tint);
 }
 
 /* Draw the current frame of the current animation.
@@ -243,9 +249,14 @@ void drawSprite(int animIndex, int frameIndex, const Player* player)
 	C2D_DrawImage(image, &params, tintPtr);
 	// PlayerSprite draws the second Buster upgrade above the first.
 	if (gameState.upgradesUnlocked & UPGRADE_BUSTER)
-		drawBusterOverlay(x_buster[index], clip, params, tintPtr);
+		drawArmorOverlay(x_buster[index], clip, params, tintPtr, s_sheetTexture);
 	if (gameState.upgradesUnlocked & UPGRADE_BUSTER2)
-		drawBusterOverlay(x_buster2[index], clip, params, tintPtr);
+		drawArmorOverlay(x_buster2[index], clip, params, tintPtr, s_sheetTexture);
+	if (gameState.upgradesUnlocked & UPGRADE_ARM)
+	{
+		const FxFrame& gloves = fx_frames[FX_AIR_GLOVES_FRAME];
+		drawArmorOverlay(x_gloves[index], clip, params, tintPtr, s_airFxTexture, gloves.x, gloves.y);
+	}
 }
 
 /* Build the image that shows a single frame of the sheet of the effects. */
@@ -254,6 +265,7 @@ static C2D_Image fxFrameImage(int index)
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
 	static const struct { int first, size; C3D_Tex* texture; } atlases[] = {
+		{ FX_AIR_FIRST_FRAME, FX_AIR_ATLAS_SIZE, &s_airFxTexture },
 		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
 		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_SIZE, &s_desertFxTexture },
 		{ FX_SNOW_FIRST_FRAME, FX_SNOW_ATLAS_SIZE, &s_snowFxTexture },
@@ -434,7 +446,7 @@ void drawShots(void)
 			continue;
 		}
 		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
-		           1.0f, angle);
+		           1.0f - shot->fade, angle);
 		if (shot->kind == SHOT_CHARGE_BEAM && shot->flying)
 		{
 			// Stretch the one-pixel strips from BlastBeam instead of storing a 633 px frame.
@@ -523,6 +535,9 @@ void drawEffects(void)
 			case DEBRIS_TRAIN_GIMMICKS: image = train::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_TRAIN_ENEMIES: image = train::enemies::image(chunk->rect); break;
 			case DEBRIS_TRAIN_BOSS: image = train::boss::image(chunk->rect); break;
+			case DEBRIS_AIR_GIMMICKS: image = air::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_AIR_ENEMIES: image = air::enemies::image(chunk->rect); break;
+			case DEBRIS_AIR_BOSS: image = air::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;
 		}
@@ -744,6 +759,9 @@ bool spritesLoad()
 	s_trainFxLoaded = texLoad("romfs:/train_weapon_fx.t3x", s_trainFxTexture, TextureMemory::Ram);
 	if (!s_trainFxLoaded)
 		return false;
+	s_airFxLoaded = texLoad("romfs:/air_weapon_fx.t3x", s_airFxTexture, TextureMemory::Ram);
+	if (!s_airFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -757,6 +775,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_airFxLoaded)
+		C3D_TexDelete(&s_airFxTexture);
+	s_airFxLoaded = false;
 	if (s_trainFxLoaded)
 		C3D_TexDelete(&s_trainFxTexture);
 	s_trainFxLoaded = false;

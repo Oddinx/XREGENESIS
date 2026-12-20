@@ -72,6 +72,9 @@ DESERT_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zi
 TRAIN_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("8e7e00", "c4ad2b", "fbdc3e", "7d7572", "a79f9c", "dad6d4", "181818")
 ))
+AIR_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("990161", "ec76ba", "eda6e1", "00c6f7", "93e1ff", "cbf0ff", "181818")
+))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
 
@@ -292,7 +295,7 @@ WEAPON_LABEL_STYLES = {
 }
 
 
-def build_scene_labels(scene):
+def build_scene_labels(scene, *, anchor="mt"):
     """Bake the label material and clipped colour bands onto the 3DS sprite atlas."""
     _, _, nodes = godot.parse(scene)
     resources = dict(sections(scene.read_text(encoding="utf-8")))
@@ -315,7 +318,7 @@ def build_scene_labels(scene):
         mask = Image.new("L", (width, font_size + 2 * pad))
         draw = ImageDraw.Draw(mask)
         draw.fontmode = "1"
-        draw.text((width // 2, pad), text, font=font, anchor="mt", fill=255)
+        draw.text((width // 2, pad), text, font=font, anchor=anchor, fill=255)
 
         x0, y0, x1, y1 = mask.getbbox()
         face = particle_values(props["theme_override_colors/font_color"])
@@ -343,8 +346,8 @@ def build_scene_labels(scene):
             ink_draw.line((x0, y, x1 - 1, y), fill=color)
         result.paste(ink, mask=mask)
 
-        # Godot clips these children to the label. Use the label origin for
-        # their offsets so the gold and rose each cover the intended rows.
+        # Godot clips these children to the label. Their offsets are relative
+        # to the line box, including the space above the visible glyphs.
         for child in ("ColorRect", "ColorRect2"):
             band_node = nodes.get(f"{path}/{child}")
             if not band_node:
@@ -373,13 +376,15 @@ def build_obtain(weapon, palette, tex3ds):
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
     has_demo = weapon != "fire"
-    scene_labels = weapon in ("desert", "train")
+    scene_labels = weapon in ("desert", "train", "air")
     has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
         pieces.extend(demo)
     if scene_labels:
-        labels = build_scene_labels(scene)
+        # Air uses the font ascender as the label anchor. This puts the glyphs
+        # below the first ColorRect and aligns the second one with their middle.
+        labels = build_scene_labels(scene, anchor="ma" if weapon == "air" else "mt")
         pieces.extend(image for image, _ in labels)
     elif has_labels:
         obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])
@@ -498,6 +503,7 @@ def main() -> int:
     build_obtain("snow", SNOW_PALETTE, tex3ds)
     build_obtain("desert", DESERT_PALETTE, tex3ds)
     build_obtain("train", TRAIN_PALETTE, tex3ds)
+    build_obtain("air", AIR_PALETTE, tex3ds)
     return 0
 
 

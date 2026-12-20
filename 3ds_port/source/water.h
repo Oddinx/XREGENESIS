@@ -7,8 +7,14 @@ namespace water {
 struct Zone
 {
 	collision::Rect surface; // World-space band that the player overlaps while wading.
-	float bottom;             // World-space Y of the lower boundary.
-	float fallScale;          // Scales gravity, terminal fall speed and wall-slide speed.
+	collision::Rect basin;   // Submerged bounds, which can differ from the splash sensor.
+	float fallScale;         // Scales gravity, terminal fall speed and wall-slide speed.
+
+	constexpr Zone(collision::Rect surface, collision::Rect basin, float fallScale)
+		: surface(surface), basin(basin), fallScale(fallScale) {}
+
+	constexpr Zone(collision::Rect surface, float bottom, float fallScale)
+		: Zone(surface, { surface.left, surface.bottom, surface.right, bottom }, fallScale) {}
 };
 
 struct Contact

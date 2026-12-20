@@ -23,3 +23,15 @@ void lightingPushDynamicLight(float x, float y, float radius, u32 color);
 
 /* Darkens the viewport and adds the lights.  Call after the world, before the HUD. */
 void lightingComposite();
+
+// Offscreen multiplicative lighting for stages that opt in.
+namespace lighting {
+
+bool init();
+void exit();
+void beginFrame(u8 ambR, u8 ambG, u8 ambB);
+void addLight(float screenX, float screenY, float radius, u8 r, u8 g, u8 b, u8 intensity);
+// The caller rebinds its scene target before compositing.
+void applyToScreen();
+
+}

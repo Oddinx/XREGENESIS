@@ -31,6 +31,11 @@ enum EnemyShotKind : unsigned char
 	SHOT_TRAIN_SCRAP,
 	SHOT_TRAIN_LOW,
 	SHOT_TRAIN_HIGH,
+	SHOT_AIR_SWORD,
+	SHOT_AIR_IMPACT,
+	SHOT_AIR_WIND,
+	SHOT_AIR_FLASH_HIGH,
+	SHOT_AIR_FLASH_LOW,
 	// Preserve the contiguous Swamp and Snow tail checked by their shot tables.
 	SHOT_DESERT_TAIL,
 	SHOT_DESERT_BIG,

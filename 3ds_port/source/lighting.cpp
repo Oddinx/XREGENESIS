@@ -159,3 +159,109 @@ void lightingComposite()
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
+
+namespace lighting {
+namespace {
+
+constexpr int MAP_WIDTH = 128;
+constexpr int MAP_HEIGHT = 64;
+constexpr float SCALE_X = float(MAP_WIDTH) / TOP_WIDTH;
+constexpr float SCALE_Y = float(MAP_HEIGHT) / TOP_HEIGHT;
+
+C3D_RenderTarget* s_target;
+C3D_Tex s_lightmap;
+C3D_Tex s_gradient;
+bool s_mapLoaded;
+bool s_gradientLoaded;
+bool s_frameActive;
+int s_drawn;
+// C2D uses a top-left projection on the unlinked target. Its top edge
+// lands at texture v=1, which maps back to screen y=0 on the composite.
+constexpr Tex3DS_SubTexture MAP_UV = { MAP_WIDTH, MAP_HEIGHT, 0, 1, 1, 0 };
+Tex3DS_SubTexture s_gradientUv;
+
+void bilinear(C3D_Tex& texture)
+{
+	C3D_TexSetFilter(&texture, GPU_LINEAR, GPU_LINEAR);
+	C3D_TexSetWrap(&texture, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+}
+
+}
+
+bool init()
+{
+	if (s_target)
+		return true;
+	s_mapLoaded = C3D_TexInitVRAM(&s_lightmap, MAP_WIDTH, MAP_HEIGHT, GPU_RGB565);
+	if (s_mapLoaded)
+		s_target = C3D_RenderTargetCreateFromTex(&s_lightmap, GPU_TEXFACE_2D, 0, -1);
+	if (!s_target || !(s_gradientLoaded = texLoad("romfs:/light_round_gradient.t3x", s_gradient, TextureMemory::Ram)))
+	{
+		exit();
+		return false;
+	}
+	bilinear(s_lightmap);
+	bilinear(s_gradient);
+	s_gradientUv = { s_gradient.width, s_gradient.height, 0, 1, 1, 0 };
+	return true;
+}
+
+void exit()
+{
+	if (s_target)
+		C3D_RenderTargetDelete(s_target);
+	if (s_mapLoaded)
+		C3D_TexDelete(&s_lightmap);
+	if (s_gradientLoaded)
+		C3D_TexDelete(&s_gradient);
+	s_target = nullptr;
+	s_mapLoaded = s_gradientLoaded = s_frameActive = false;
+}
+
+void beginFrame(u8 ambR, u8 ambG, u8 ambB)
+{
+	if (!s_target)
+		return;
+	s_drawn = 0;
+	s_frameActive = true;
+	C2D_SceneBegin(s_target);
+	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+	// Clear on the GPU command list so no synchronous memory fill is needed.
+	C2D_DrawRectSolid(0, 0, 0, MAP_WIDTH, MAP_HEIGHT, C2D_Color32(ambR, ambG, ambB, 255));
+	C2D_Flush();
+	C2D_SetTintMode(C2D_TintMult);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+}
+
+void addLight(float x, float y, float radius, u8 r, u8 g, u8 b, u8 intensity)
+{
+	if (!s_frameActive || !intensity || radius <= 0 || s_drawn >= MAX_DRAWN)
+		return;
+	radius = radius > MAX_RADIUS ? MAX_RADIUS : radius;
+	if (x + radius <= 0 || x - radius >= TOP_WIDTH || y + radius <= 0 || y - radius >= TOP_HEIGHT)
+		return;
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, C2D_Color32(r, g, b, intensity), 1.0f);
+	const float centerX = x * SCALE_X, centerY = y * SCALE_Y;
+	const float radiusX = radius * SCALE_X, radiusY = radius * SCALE_Y;
+	C2D_DrawImageAt({ &s_gradient, &s_gradientUv }, centerX - radiusX, centerY - radiusY, 0, &tint,
+	                2 * radiusX / s_gradientUv.width, 2 * radiusY / s_gradientUv.height);
+	++s_drawn;
+}
+
+void applyToScreen()
+{
+	if (!s_frameActive)
+		return;
+	s_frameActive = false;
+	C2D_SetTintMode(C2D_TintSolid);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
+	C2D_DrawImageAt({ &s_lightmap, &MAP_UV }, 0, 0, 0, nullptr, 1.0f / SCALE_X, 1.0f / SCALE_Y);
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+}

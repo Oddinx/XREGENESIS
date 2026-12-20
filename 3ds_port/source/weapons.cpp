@@ -12,6 +12,7 @@
 #include "snow_gimmicks.h"
 #include "desert_gimmicks.h"
 #include "train_gimmicks.h"
+#include "air_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -24,6 +25,7 @@
 #include "boss_snow.h"
 #include "boss_desert.h"
 #include "boss_train.h"
+#include "boss_air.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -39,7 +41,7 @@ constexpr int FULL_CHARGE_DAMAGE = 8;
 constexpr unsigned BOSS_TARGETS =
 	(1u << BUSTER_BEE_BLADER) | (1u << BUSTER_VILE) | (1u << BUSTER_INTRO_BOSS) |
 	(1u << BUSTER_FIRE_BOSS) | (1u << BUSTER_SWAMP_BOSS) | (1u << BUSTER_SNOW_BOSS) |
-	(1u << BUSTER_DESERT_BOSS) | (1u << BUSTER_TRAIN_BOSS);
+	(1u << BUSTER_DESERT_BOSS) | (1u << BUSTER_TRAIN_BOSS) | (1u << BUSTER_AIR_BOSS);
 
 static bool isBossTarget(BusterTarget kind, int slot)
 {
@@ -87,6 +89,7 @@ int specialCooldownFrames()
 	return busterUpgraded() ? UPGRADED_SPECIAL_COOLDOWN : SPECIAL_SHOT_COOLDOWN_FRAMES;
 }
 int s_specialCooldown;
+int s_airCooldown;
 int s_frame;
 bool s_targetsEnabled = true;
 WeaponDemoCollision s_demoSolid, s_demoTarget;
@@ -109,18 +112,19 @@ struct WeaponOps
 	void (*shoot)(Player* player, const PlayerInput* input, int charge);
 	bool (*update)(PlayerShot& shot, const Player* player, float dt);
 	bool (*canCharge)(); // Defaults to the Helmet upgrade rule.
+	const int* tapCooldown; // Null uses defaultSpecialShotTimer.
 };
 
 const WeaponOps WEAPON_OPS[WEAPON_COUNT] = {
-	/* WEAPON_BUSTER */ { chargeBeamReset, busterShoot, busterUpdateShot, [] { return true; } },
-	/* WEAPON_AIR    */ {},
-	/* WEAPON_FIRE   */ { fireReset, fireShoot, fireUpdateShot, fireCanCharge },
-	/* WEAPON_TRAIN  */ { trainWeaponReset, trainShoot, trainUpdateShot, nullptr },
+	/* WEAPON_BUSTER */ { chargeBeamReset, busterShoot, busterUpdateShot, [] { return true; }, nullptr },
+	/* WEAPON_AIR    */ { airWeaponReset, airShoot, airUpdateShot, nullptr, &s_airCooldown },
+	/* WEAPON_FIRE   */ { fireReset, fireShoot, fireUpdateShot, fireCanCharge, nullptr },
+	/* WEAPON_TRAIN  */ { trainWeaponReset, trainShoot, trainUpdateShot, nullptr, nullptr },
 	/* WEAPON_WATER  */ {},
-	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr },
-	/* WEAPON_DESERT */ { desertWeaponReset, desertShoot, desertUpdateShot, nullptr },
+	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr, nullptr },
+	/* WEAPON_DESERT */ { desertWeaponReset, desertShoot, desertUpdateShot, nullptr, nullptr },
 	/* WEAPON_SPACE  */ {},
-	/* WEAPON_SWAMP  */ { swampWeaponReset, swampShoot, swampUpdateShot, swampCanCharge },
+	/* WEAPON_SWAMP  */ { swampWeaponReset, swampShoot, swampUpdateShot, swampCanCharge, nullptr },
 };
 
 /* The pictures of the shots, the numbers are the names in the table of the animations of the
@@ -318,6 +322,7 @@ void weaponsReset(void)
 	s_chargeTimer3 = 0;
 	s_cooldown = 0;
 	s_specialCooldown = 0;
+	s_airCooldown = 0;
 	s_muzzleFlash = {};
 
 	for (i = 0; i < (int)(sizeof(SHOT_NAMES) / sizeof(SHOT_NAMES[0])); ++i)
@@ -466,8 +471,10 @@ static bool swampBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) 
 static bool snowBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { snow::boss::hit(s.index, damage, weapon); return false; }
 static bool desertApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return desert::gimmicks::hit(s.index, damage, weapon); }
 static bool trainApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return train::gimmicks::hit(s.index, damage, weapon); }
+static bool airApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { return air::gimmicks::hit(s.index, damage, weapon); }
 static bool desertBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { desert::boss::hit(s.index, damage, weapon); return false; }
 static bool trainBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { train::boss::hit(s.index, damage, weapon); return false; }
+static bool airBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { air::boss::hit(s.index, damage, weapon); return false; }
 
 static int enemyShotDamageAt(int index, const PlayerShot& shot)
 {
@@ -493,6 +500,8 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_DESERT_BOSS */ { desert::boss::trace, desert::boss::hp, desertBossApplyAt, nullptr, desert::boss::shotDamage },
 	/* BUSTER_TRAIN_GIMMICK */ { train::gimmicks::trace, train::gimmicks::hp, trainApplyAt, nullptr, nullptr },
 	/* BUSTER_TRAIN_BOSS */ { train::boss::trace, train::boss::hp, trainBossApplyAt, nullptr, train::boss::shotDamage },
+	/* BUSTER_AIR_GIMMICK */ { air::gimmicks::trace, air::gimmicks::hp, airApplyAt, nullptr, nullptr },
+	/* BUSTER_AIR_BOSS */ { air::boss::trace, air::boss::hp, airBossApplyAt, nullptr, air::boss::shotDamage },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -512,10 +521,13 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 		feRefreshSolids();
 	if (sweep.target == BUSTER_SWAMP_GIMMICK)
 		shot.swampHits |= (uint8_t)(1u << sweep.index);
-	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK)
+	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
+	    sweep.target == BUSTER_AIR_GIMMICK)
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.trainBossHits |= 1u << sweep.index;
+	if (sweep.target == BUSTER_AIR_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
+		shot.airBossHit = true;
 	// ShieldContacts already tracks overlap and lets the shield hit again on reentry.
 	if (sweep.part && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.multipartEnemyHits |= 1u << sweep.index;
@@ -573,7 +585,7 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
 		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
 		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits,
-		                      shot.multipartEnemyHits, 0, shot.trainBossHits };
+		                      shot.multipartEnemyHits, 0, shot.trainBossHits, nullptr, shot.airBossHit };
 		for (int i = 0; i < skipCount; ++i)
 		{
 			sweep.skipTarget[i] = skipTarget[i];
@@ -864,9 +876,10 @@ void weaponsAdvanceShots(const Player* player, float dt)
 static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 {
 	const WeaponId weapon = gameState.currentWeapon;
+	const WeaponOps& ops = WEAPON_OPS[weapon];
 	if (gameStateWeaponUsesAmmo(weapon))
 	{
-		if (charge == 0 && s_specialCooldown > 0)
+		if (charge == 0 && (ops.tapCooldown ? *ops.tapCooldown : s_specialCooldown) > 0)
 			return;
 		if (gameStateWeaponAmmo(weapon) <= 0)
 		{
@@ -876,7 +889,7 @@ static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 			return;
 		}
 	}
-	if (const auto shoot = WEAPON_OPS[weapon].shoot)
+	if (const auto shoot = ops.shoot)
 		shoot(p, input, charge);
 }
 
@@ -922,6 +935,8 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 		s_cooldown--;
 	if (s_specialCooldown > 0)
 		s_specialCooldown--;
+	if (s_airCooldown > 0)
+		s_airCooldown--;
 
 	if (controlsLocked)
 	{
@@ -989,7 +1004,7 @@ void weaponsDemoReset(WeaponDemoCollision solid, WeaponDemoCollision target, Wea
 {
 	memset(s_shots, 0, sizeof(s_shots));
 	s_chargeLevel = s_chargeTimer = s_chargeTimer2 = s_chargeTimer3 = 0;
-	s_cooldown = s_specialCooldown = 0;
+	s_cooldown = s_specialCooldown = s_airCooldown = 0;
 	s_muzzleFlash = {};
 	s_targetsEnabled = false;
 	s_demoSolid = solid;

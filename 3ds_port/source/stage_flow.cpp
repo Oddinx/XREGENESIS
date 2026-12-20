@@ -2,6 +2,13 @@
 #include <array>
 #include <limits>
 
+#include "air_progression.h"
+#include "air_gimmicks.h"
+#include "air_enemies.h"
+#include "air_stage.h"
+#include "water_stage.h"
+#include "water_progression.h"
+#include "boss_air.h"
 #include "audio.h"
 #include "boss_beeblader.h"
 #include "boss_death.h"
@@ -455,6 +462,65 @@ void updateTrainPrePlayer(Player& player, int, u32, const StageFrame& frame)
 	}
 }
 
+int startAirStage()
+{
+	beeBladerReset(true);
+	vileReset();
+	introBossReset(true);
+	fireBossReset();
+	air::start();
+	return gameview::idleAnimation;
+}
+
+int startWaterStage()
+{
+	beeBladerReset(true);
+	vileReset();
+	introBossReset(true);
+	fireBossReset();
+	waterstage::start();
+	return gameview::idleAnimation;
+}
+
+void resetAirStage(Player& player, int checkpoint, int warp)
+{
+	air::reset(player, checkpoint, warp);
+	upgradePodReset();
+	air::gimmicks::reset(player);
+	air::enemies::reset(checkpoint);
+	air::boss::reset();
+}
+
+void updateAirBoss(Player& player, int checkpoint, const StageFrame& frame)
+{
+	air::boss::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
+}
+
+void damageFromAir(Player* player)
+{
+	air::gimmicks::damagePlayer(player);
+	air::enemies::damagePlayer(player);
+	air::boss::damagePlayer(*player);
+}
+
+void updateAirPostPlayer(Player& player)
+{
+	air::boss::pushPlayer(player, STEP_TIME);
+	air::updatePostPlayer(player);
+}
+
+void updateAirPrePlayer(Player& player, int, u32, const StageFrame& frame)
+{
+	air::updatePrePlayer(player, frame.worldFrozen);
+	air::gimmicks::update(player, frame.worldFrozen, frame.controlsLocked);
+	air::boss::updateDialogue();
+	if (frame.freezePlayer)
+	{
+		stageAdvanceTileAnimations();
+		air::updateAmbient(player, STEP_TIME);
+	}
+}
+
 void updateSwampPrePlayer(Player& player, int, u32 down, const StageFrame& frame)
 {
 	if (swamp::boss::titleActive())
@@ -629,6 +695,20 @@ bool startTrainReward()
 	return true;
 }
 
+void unlockAirWeapon()
+{
+	if (bossDeathFinished() && air::boss::newWeaponObtain())
+		gameStateDefeatBoss(MAV_AIR);
+}
+
+bool startAirReward()
+{
+	if (!weaponobtain::load(WEAPON_AIR))
+		return false;
+	weaponobtain::start();
+	return true;
+}
+
 const char* introOutroAnim()
 {
 	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
@@ -649,6 +729,9 @@ constexpr water::Zone DESERT_WATER_ZONES[] = {
 };
 constexpr StageWater DESERT_WATER = {
 	DESERT_WATER_ZONES, sizeof(DESERT_WATER_ZONES) / sizeof(*DESERT_WATER_ZONES), desert::updateWaterEffects,
+};
+constexpr StageWater WATER_STAGE_WATER = {
+	waterZones, WATER_ZONE_COUNT, waterstage::updateWaterEffects,
 };
 
 struct StageHooks
@@ -736,6 +819,25 @@ const StageHooks STAGES[] = {
 		train::reachedCheckpoint, trainOverrideInput, train::boss::locksControls, train::doorActive, updateTrainPrePlayer,
 		train::constrainPlayer, updateTrainBoss, unlockTrainWeapon, train::enemies::update, damageFromTrain, nullptr, train::updateAmbient,
 		nullptr, startTrainReward, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr,
+	},
+	{ // STAGE_AIR
+		MENU_EVENT_LAUNCH_AIR, AIR_WARP_TARGETS, AIR_WARP_COUNT,
+		airKillRects, (int)(sizeof(airKillRects) / sizeof(*airKillRects)), nullptr,
+		startAirStage, resetAirStage, [](int checkpoint, int) { air::afterReset(checkpoint); },
+		air::reachedCheckpoint, air::boss::overrideInput, air::boss::locksControls, air::doorActive, updateAirPrePlayer,
+		air::constrainPlayer, updateAirBoss, unlockAirWeapon, air::enemies::update, damageFromAir, nullptr, air::updateAmbient,
+		nullptr, startAirReward, nullptr, air::freezePlayer, updateAirPostPlayer, air::boss::freezesWorld, nullptr,
+	},
+	{ // STAGE_WATER
+		MENU_EVENT_LAUNCH_WATER, WATER_WARP_TARGETS, WATER_WARP_COUNT,
+		waterKillRects, sizeof(waterKillRects) / sizeof(*waterKillRects), nullptr,
+		startWaterStage, waterstage::reset, waterstage::afterReset, waterstage::reachedCheckpoint,
+		nullptr, nullptr, waterstage::doorActive,
+		[](Player& player, int, u32, const StageFrame& frame) { waterstage::updateDoors(player, frame.worldFrozen); },
+		waterstage::constrainPlayer,
+		nullptr, nullptr, nullptr, nullptr, nullptr, waterstage::updateAmbient,
+		nullptr, nullptr, nullptr, waterstage::freezePlayer, [](Player& player) { collectiblesUpdate(&player); },
+		nullptr, &WATER_STAGE_WATER,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -866,6 +968,10 @@ void constrainStagePlayer(Player& player)
 			desert::walkThroughDoor(player, s_door.direction, STEP_TIME);
 		else if (stageManagerCurrent() == STAGE_TRAIN)
 			train::walkThroughDoor(player, s_door.direction, STEP_TIME);
+		else if (stageManagerCurrent() == STAGE_AIR)
+			air::walkThroughDoor(player, s_door.direction, STEP_TIME);
+		else if (stageManagerCurrent() == STAGE_WATER)
+			waterstage::walkThroughDoor(player, s_door.direction, STEP_TIME);
 		else
 			player.x += s_door.direction * 20.0f * STEP_TIME;
 	}
@@ -905,6 +1011,7 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 	const StageHooks& stage = currentStage();
 	const StageId stageId = stageManagerCurrent();
 	const bool trainWarningAtStart = stageId == STAGE_TRAIN && train::boss::warningActive();
+	const bool airWarningAtStart = stageId == STAGE_AIR && air::boss::warningActive();
 	if (player.hp > 0 && stage.reachedCheckpoint(player, activeCheckpoint))
 		++activeCheckpoint;
 	if (stage.updateBosses)
@@ -919,7 +1026,7 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 		if (stage.updateEnemies)
 			stage.updateEnemies(&player, STEP_TIME, activeCheckpoint);
 		vfxUpdateExplosions();
-		weaponsUpdate(&player, &input, STEP_TIME, frame.controlsLocked);
+		weaponsUpdate(&player, &input, STEP_TIME, frame.controlsLocked || player.punchTicks || player.punchRecovery);
 		if (stage.damagePlayer && !frame.controlsLocked)
 			stage.damagePlayer(&player);
 		if (stage.damagePlayerRegardlessOfControlLock)
@@ -935,7 +1042,9 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 		if (stage.updatePostPlayer)
 			stage.updatePostPlayer(player);
 	}
-	else if (stageId == STAGE_TRAIN && (trainWarningAtStart || train::boss::warningActive()) && !dialogActive())
+	else if (!dialogActive() &&
+	         ((stageId == STAGE_TRAIN && (trainWarningAtStart || train::boss::warningActive())) ||
+	          (stageId == STAGE_AIR && (airWarningAtStart || air::boss::warningActive()))))
 	{
 		// The warning locks X's input in Godot, but existing shots still run their physics.
 		weaponsAdvanceShots(&player, STEP_TIME);
@@ -957,10 +1066,13 @@ StageFinish finishStage(u32 down)
 	{
 		const bool rewardAllowed = (stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain()) &&
 		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain()) &&
-		                           (stageManagerCurrent() != STAGE_TRAIN || train::boss::newWeaponObtain());
+		                           (stageManagerCurrent() != STAGE_TRAIN || train::boss::newWeaponObtain()) &&
+		                           (stageManagerCurrent() != STAGE_AIR || air::boss::newWeaponObtain());
 		// A completed run from the previous port phase may have the clear flag alone.
 		if (stageManagerCurrent() == STAGE_TRAIN && gameStateBossDefeated(MAV_TRAIN))
 			gameStateDefeatBoss(MAV_TRAIN);
+		if (stageManagerCurrent() == STAGE_AIR && gameStateBossDefeated(MAV_AIR))
+			gameStateDefeatBoss(MAV_AIR);
 		stageManagerUnload();
 		return rewardAllowed && stage.startReward && stage.startReward()
 		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;

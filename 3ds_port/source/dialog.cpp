@@ -49,6 +49,7 @@ u32 speakerColor(int speaker)
 		case DLG_TUNDRION: return C2D_Color32(110, 185, 225, 255);
 		case DLG_SUBTERRA: return C2D_Color32(230, 190, 95, 255);
 		case DLG_RAIL_RACCOON: return C2D_Color32(220, 114, 105, 255);
+		case DLG_SKYBLADE: return C2D_Color32(87, 174, 171, 255);
 		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
 		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
 		default: return C2D_Color32(69, 126, 255, 255);
@@ -76,6 +77,16 @@ int mugshotRect(int speaker)
 			return t >= 128 && t < 141 ? DLG_RECT_RAIL_3 : DLG_RECT_RAIL_2;
 		}
 		case DLG_CAIN: return talk ? DLG_RECT_CAIN_TALK : DLG_RECT_CAIN_IDLE;
+		case DLG_SKYBLADE:
+		{
+			// skybladeMugshot.tres: alternating talk cels at 6 FPS and an idle blink at 8 FPS.
+			if (typing())
+				return DLG_RECT_SKYBLADE_0 + ((s_ticks / 10) % 2 == 0);
+			const int t = s_ticks % 119;
+			if (t < 98)
+				return DLG_RECT_SKYBLADE_0;
+			return t >= 104 && t < 113 ? DLG_RECT_SKYBLADE_3 : DLG_RECT_SKYBLADE_2;
+		}
 		case DLG_ZERO:
 		{
 			int t = s_ticks % (ZERO_TICKS[0] + ZERO_TICKS[1] + ZERO_TICKS[2] + ZERO_TICKS[3] + ZERO_TICKS[4]);

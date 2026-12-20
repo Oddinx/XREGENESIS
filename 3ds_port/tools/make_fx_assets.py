@@ -40,6 +40,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import audit_godot_stage as godot
 from ambient_palette import bake_ambient
 
 try:
@@ -212,6 +213,25 @@ DESERT_SOURCES = (
     },
 )
 
+AIR_SHOT_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_air_shot.tscn",
+        "animations": (("initialShot", "airStart"), ("default", "air")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_air_shot.tscn",
+        "animations": (("initialShot", "airChargedStart"), ("default", "airCharged")),
+    },
+)
+
+AIR_SOURCES = AIR_SHOT_SOURCES + (
+    {
+        "scene": "scenes/FX/punch_spark.tscn",
+        "animations": (("default", "punchSpark"),),
+        "keep_blank_frames": True,
+    },
+)
+
 TRAIN_SOURCES = (
     {
         "scene": "scenes/FX/Shots/standard_train_shot.tscn",
@@ -328,7 +348,7 @@ def extract_balanced(text: str, start: int) -> str | None:
     return None
 
 
-def parse_scene(path: Path, sprite_frames_id: str | None = None) -> dict:
+def parse_scene(path: Path, sprite_frames_id: str | None = None, keep_blank_frames=False) -> dict:
     """Return the animations of a Godot scene that uses an atlas texture.
 
     ``sprite_frames_id`` names one ``SpriteFrames`` sub resource of the scene;
@@ -395,12 +415,14 @@ def parse_scene(path: Path, sprite_frames_id: str | None = None) -> dict:
         if raw is None:
             continue
 
-        for anim in split_animations(raw):
+        for anim in split_animations(raw, keep_blank_frames):
             frames = []
             texture = None
             for index, ref in enumerate(anim["frames"]):
                 rect = regions.get(ref)
                 if rect is None:
+                    if ref is None:
+                        frames.append({"duration": anim["durations"][index]})
                     continue
                 atlas_id = region_texture.get(ref)
                 if atlas_id and atlas_id in textures:
@@ -416,6 +438,9 @@ def parse_scene(path: Path, sprite_frames_id: str | None = None) -> dict:
                         else 1.0,
                     }
                 )
+            # The final blank holds until the Godot node is freed. There is nothing left to draw.
+            while frames and "w" not in frames[-1]:
+                frames.pop()
             if not frames or texture is None:
                 continue
             animations.append(
@@ -431,7 +456,7 @@ def parse_scene(path: Path, sprite_frames_id: str | None = None) -> dict:
     return {"animations": animations}
 
 
-def split_animations(raw: str) -> list[dict]:
+def split_animations(raw: str, keep_blank_frames=False) -> list[dict]:
     """Split the ``animations`` array of a SpriteFrames resource."""
     result: list[dict] = []
     # Every animation looks like {"frames": [...], "loop": 0, "name": &"x",
@@ -447,6 +472,10 @@ def split_animations(raw: str) -> list[dict]:
         if not (loop_match and name_match and speed_match):
             continue
         refs = re.findall(r'SubResource\(\s*"([^"]+)"\s*\)', frames_text)
+        if keep_blank_frames:
+            refs = [ref or None for ref in re.findall(
+                r'"texture":\s*(?:SubResource\(\s*"([^"]+)"\s*\)|null)', frames_text
+            )]
         durations = [
             float(value)
             for value in re.findall(r'"duration":\s*([0-9.]+)', frames_text)
@@ -506,7 +535,7 @@ def build_animation_list(sources=SOURCES) -> tuple[list[dict], list[dict]]:
         scene_path = RESOURCES / source["scene"].replace("/", os.sep)
         if not scene_path.is_file():
             raise SystemExit(f"{scene_path} is missing.")
-        parsed = parse_scene(scene_path, source.get("sprite_frames"))
+        parsed = parse_scene(scene_path, source.get("sprite_frames"), source.get("keep_blank_frames", False))
         by_name = {anim["name"]: anim for anim in parsed["animations"]}
 
         for wanted, new_name in source["animations"]:
@@ -523,6 +552,10 @@ def build_animation_list(sources=SOURCES) -> tuple[list[dict], list[dict]]:
             for frame in anim["frames"]:
                 speed = anim["speed"] if anim["speed"] > 0 else 1.0
                 milliseconds = int(round(frame["duration"] / speed * 1000.0))
+                if "w" not in frame:
+                    frames.append({"image": Image.new("RGBA", (1, 1)), "w": 1, "h": 1,
+                                   "duration": milliseconds})
+                    continue
                 frames.append(
                     {
                         "texture": texture,
@@ -558,23 +591,53 @@ def build_atlas(frames: list[dict], placed: dict[int, tuple[int, int]], size: in
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     cache: dict[Path, Image.Image] = {}
     for index, frame in enumerate(frames):
-        if "image" in frame:
-            canvas.paste(frame["image"], placed[index])
-            continue
-        sheet = cache.get(frame["texture"])
-        if sheet is None:
-            sheet = Image.open(frame["texture"]).convert("RGBA")
-            cache[frame["texture"]] = sheet
-        piece = sheet.crop(
-            (
-                frame["sx"],
-                frame["sy"],
-                frame["sx"] + frame["w"],
-                frame["sy"] + frame["h"],
-            )
-        )
-        canvas.paste(piece, placed[index])
+        canvas.paste(frame_image(frame, cache), placed[index])
     return canvas
+
+
+def frame_image(frame, cache):
+    if "image" in frame:
+        return frame["image"]
+    texture = frame["texture"]
+    if texture not in cache:
+        with Image.open(texture) as sheet:
+            cache[texture] = sheet.convert("RGBA")
+    x, y = frame["sx"], frame["sy"]
+    return cache[texture].crop((x, y, x + frame["w"], y + frame["h"]))
+
+
+def bake_air_shot_colors(frames, animations):
+    from sprite_lighting import bake_sprite_frames, scene_light
+
+    by_name = {anim["name"]: anim for anim in animations}
+    cache = {}
+    for source in AIR_SHOT_SOURCES:
+        textures, _, nodes = godot.parse(RESOURCES / source["scene"])
+        sprite = nodes["AnimatedSprite2D"]
+        modulate = tuple(map(float, sprite.props["modulate"][6:-1].split(",")))
+        # Keep effective opacity in C++ so RGBA5551 can retain the silhouette.
+        rgb_modulate = (*modulate[:3], 1.0)
+        self_light = nodes["SelfLight"]
+        has_self_light = int(sprite.props["light_mask"]) & int(self_light.props["range_item_cull_mask"])
+        light_states = []
+        if has_self_light:
+            # The shot script flickers SelfLight between 0.2 and 1.7. Air's ambient level is 0.2.
+            scene_energy = float(self_light.props["energy"])
+            for suffix, energy in (("Low", 0.4), ("High", 1.9)):
+                light_states.append((suffix, scene_light(RESOURCES, textures, nodes, "SelfLight",
+                                                        energy_offset=energy - scene_energy)))
+        for _, name in source["animations"]:
+            anim = by_name[name]
+            base = frames[anim["start"]:anim["start"] + anim["count"]]
+            images = [frame_image(frame, cache) for frame in base]
+            for frame, image in zip(base, bake_sprite_frames(images, nodes, "AnimatedSprite2D", [],
+                                                              ambient_energy=0, modulate=rgb_modulate)):
+                frame["image"] = image
+            for suffix, light in light_states:
+                animations.append({**anim, "name": name + suffix, "start": len(frames)})
+                lit = bake_sprite_frames(images, nodes, "AnimatedSprite2D", [light],
+                                         ambient_energy=0, modulate=rgb_modulate)
+                frames.extend({**frame, "image": image} for frame, image in zip(base, lit))
 
 
 def padded_light_mask(alpha: Image.Image) -> Image.Image:
@@ -943,6 +1006,40 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(train_frames)
     animations.extend(train_anims)
+
+    air_frames, air_anims = build_animation_list(AIR_SOURCES)
+    bake_air_shot_colors(air_frames, air_anims)
+    light_frames["FX_AIR_FIRST_FRAME"] = len(frames)
+    light_frames["FX_AIR_ATLAS_SIZE"] = air_size = 512
+    # PunchParticles in player.tscn uses five horizontal frames and a 3x time scale.
+    particle_start = len(air_frames)
+    with Image.open(RESOURCES / "assets/sprites/FX/punchParticles.png") as src:
+        particle_sheet = src.convert("RGBA")
+    particle_count = 5
+    width = particle_sheet.width // particle_count
+    for i in range(particle_count):
+        frame = particle_sheet.crop((i * width, 0, (i + 1) * width, particle_sheet.height))
+        air_frames.append({"image": frame, "w": frame.width, "h": frame.height, "duration": 18})
+    air_anims.append({"name": "punchParticle", "start": particle_start, "count": particle_count,
+                      "loop": 0, "speed": 1000.0 / 18.0})
+    gloves_index = len(air_frames)
+    light_frames["FX_AIR_GLOVES_FRAME"] = len(frames) + gloves_index
+    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Gloves.png") as src:
+        gloves = src.convert("RGBA")
+    air_frames.append({"image": bake_ambient(gloves), "w": gloves.width, "h": gloves.height, "duration": 0})
+    air_rects = pack_frames(air_frames, air_size - 1)
+    assert air_rects is not None, "Air FX and gloves must fit in the 512x512 atlas"
+    for index, frame in enumerate(air_frames):
+        x, y = air_rects[index]
+        assert 0 <= x < x + frame["w"] < air_size and 0 <= y < y + frame["h"] < air_size
+        frame["x"], frame["y"] = x, y
+    air_png = BUILD_DIR / "air_weapon_fx.png"
+    build_atlas(air_frames, air_rects, air_size).save(air_png)
+    pack_texture(air_png, tex3ds, ROMFS_DIR / "air_weapon_fx.t3x", "rgba5551")
+    for anim in air_anims:
+        anim["start"] += len(frames)
+    frames.extend(air_frames)
+    animations.extend(air_anims)
     write_header(frames, animations, size, light_frames)
     (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
 

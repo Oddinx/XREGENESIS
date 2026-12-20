@@ -259,7 +259,7 @@ static Vfx* freeVfx()
 }
 
 void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
-              float life)
+              float life, bool fade, float gravity)
 {
 	if (anim < 0 && anim != VFX_SWAMP_BUBBLE)
 		return;
@@ -275,7 +275,7 @@ void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
 		}
 	}
 
-	*v = { 1, anim, x, y, vx, vy, life, 0.0f, 0, flip, life, 0.0f, 0, 0 };
+	*v = { 1, anim, x, y, vx, vy, life, 0.0f, 0, flip, fade ? life : 0.0f, gravity, 0, 0 };
 }
 
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
@@ -342,9 +342,8 @@ void vfxUpdate(float dt)
 		v->x += v->vx * dt;
 		v->y += v->vy * dt;
 		v->life -= dt;
-		if (v->anim == VFX_PARTICLE || vfxIsDust(v->anim))
-			v->vy += v->gravity * dt;
-		else
+		v->vy += v->gravity * dt;
+		if (v->anim >= 0)
 			vfxAdvance(v->anim, &v->frame, &v->frameTimer, dt);
 
 		if (v->life <= 0.0f)

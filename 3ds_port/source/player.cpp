@@ -28,6 +28,7 @@
 #include "vfx.h"
 
 #include "player_internal.h"
+#include "player_punch.h"
 #include "ladder.h"
 
 void playerReset(Player* p)
@@ -74,7 +75,7 @@ void playerHeal(Player* p, int amount)
 
 bool playerDamage(Player* p, int dmg, float sourceX)
 {
-	if (gameState.debugInvincible || p->invulnTimer > 0 || p->hp <= 0 || dmg <= 0)
+	if (gameState.debugInvincible || p->invulnTimer > 0 || p->punchTicks || p->punchRecovery || p->hp <= 0 || dmg <= 0)
 		return false;
 
 	if (gameState.upgradesUnlocked & UPGRADE_CHEST)
@@ -121,6 +122,7 @@ void playerKill(Player* p, float sourceX)
 	if (gameState.debugInvincible || p->hp <= 0)
 		return;
 	p->invulnTimer = 0;
+	p->punchTicks = p->punchRecovery = 0;
 	playerDamage(p, p->maxHp, sourceX);
 }
 
@@ -616,6 +618,7 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 		p->invulnTimer--;
 	if (controlsLocked)
 	{
+		p->punchTicks = p->punchRecovery = 0;
 		p->ladder = 0;
 		p->vx = 0.0f;
 		p->vy = wasOnGround ? 0.0f : fminf(p->vy + PLAYER_GRAVITY * dt, PLAYER_MAX_FALL_SPEED);
@@ -645,6 +648,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 		dir = -1;
 
 	tickTimers(p, input, dir);
+	if (playerUpdatePunch(*p, *input, dt, wasOnGround, prevFeetY))
+		return;
 	if (ladderUpdate(*p, *input, dt))
 	{
 		if (!p->ladder)

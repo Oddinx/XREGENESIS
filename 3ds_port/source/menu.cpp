@@ -13,6 +13,8 @@ constexpr int FADE_STEP = 16;
 constexpr float CX = MENU_SCREEN_W / 2.0f;
 constexpr float CY = MENU_SCREEN_H / 2.0f;
 constexpr int CENTER_CELL = 0;
+constexpr int AIR_CELL = 1 + MAV_AIR;
+constexpr int WATER_CELL = 1 + MAV_WATER;
 constexpr int FIRE_CELL = 2;
 constexpr int TRAIN_CELL = 1 + MAV_TRAIN;
 constexpr int SWAMP_CELL = 1 + MAV_SWAMP;
@@ -225,6 +227,18 @@ MenuEvent menuUpdate(u32 down, int dx, int dy)
 			s_pending = MENU_EVENT_LAUNCH_INTRO;
 			s_fadingOut = true;
 		}
+		else if (s_cell == AIR_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_AIR;
+			s_fadingOut = true;
+		}
+		else if (s_cell == WATER_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_WATER;
+			s_fadingOut = true;
+		}
 		else if (s_cell == FIRE_CELL)
 		{
 			audioPlaySfx(SFX_MENU_CONFIRM);
@@ -320,7 +334,7 @@ void menuDraw()
 		if (text)
 		{
 			drawText(s_textNames[s_cell], CX, CY + 50, 0.55f, s_cell == CENTER_CELL ? yellow : white, true);
-			if (s_cell != CENTER_CELL && s_cell != FIRE_CELL && s_cell != TRAIN_CELL &&
+			if (s_cell != CENTER_CELL && s_cell != AIR_CELL && s_cell != WATER_CELL && s_cell != FIRE_CELL && s_cell != TRAIN_CELL &&
 			    s_cell != SWAMP_CELL && s_cell != SNOW_CELL && s_cell != DESERT_CELL)
 				drawText(s_textSoon, CX, CY + 62, 0.45f, red, true);
 			if (s_cell != CENTER_CELL && gameStateBossDefeated(s_cell - 1))

@@ -27,6 +27,8 @@ def write_dialogs():
         "DESERT_POD_UNLOCKED": "Desert_Level/upgrade_unlocked.tres",
         "TRAIN_POD_LOCKED": "Train_Level/upgrade_locked.tres",
         "TRAIN_POD_UNLOCKED": "Train_Level/upgrade_unlocked.tres",
+        "AIR_POD_LOCKED": "Air_Level/upgrade_locked.tres",
+        "AIR_POD_UNLOCKED": "Air_Level/upgrade_unlocked.tres",
     }
     with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as src:
         english = {row["key"]: row["en"] for row in csv.DictReader(src)}

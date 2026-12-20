@@ -293,7 +293,9 @@ void audioSetBgm(int track)
 	s_bgmFile = -1;
 	if (track < 0)
 		return;
-	s_bgmFile = openPcm(track == TRAIN_BGM_TRACK ? TRAIN_BGM_PATH
+	s_bgmFile = openPcm(track == WATER_BGM_TRACK ? WATER_BGM_PATH
+	                 : track == AIR_BGM_TRACK ? AIR_BGM_PATH
+	                 : track == TRAIN_BGM_TRACK ? TRAIN_BGM_PATH
 	                 : track == DESERT_BGM_TRACK ? DESERT_BGM_PATH
 	                 : track == 12 ? SNOW_BGM_PATH : track == 11 ? SWAMP_BGM_PATH : track == 10 ? WEAPON_OBTAIN_BGM_PATH : track == 9 ? PRE_BOSS_BGM_PATH : track == 8 ? BOSS_DEFEATED_BGM_PATH : track == 7 ? FIRE_BOSS_BGM_PATH : track == 6 ? FIRE_BGM_PATH : track == 5 ? STAGE_SELECT_BGM_PATH : track == 4 ? TITLE_BGM_PATH : track == 3 ? DIALOG_BGM_PATH : track == 2 ? INTRO_BOSS_BGM_PATH : track == 1 ? BOSS_BGM_PATH : INTRO_BGM_PATH, s_bgmBytes);
 	s_bgmLoop = track != 8;

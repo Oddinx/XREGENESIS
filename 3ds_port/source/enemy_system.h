@@ -36,6 +36,8 @@ struct StageEnemySet
 	bool flameLoop;            // flameBox enemies drive the fire loop sound (Fire)
 	bool (*spawnAllowed)(const EnemySpawn&);
 	float hitFlashBlend;      // zero keeps the stage's existing tint
+	bool trainWeaponHits;     // enable WEAPON_TRAIN through the shared target
+	bool (*drawOverride)(const Enemy& e, const EnemyDrawCtx& ctx); // true if the stage drew the sprite
 };
 
 extern Enemy enemyPool[MAX_ENEMIES];

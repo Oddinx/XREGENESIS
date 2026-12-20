@@ -15,6 +15,7 @@ extern int s_chargeTimer;       /* the frames the button is held */
 extern int s_chargeTimer2;      /* the frames the button is held after the first level */
 extern int s_cooldown;          /* canShootAgainTimer */
 extern int s_specialCooldown;   /* defaultSpecialShotTimer */
+extern int s_airCooldown;       /* airShotTimer */
 extern int s_frame;             /* the number of the update, used to defer a newborn shot */
 
 /* False while the shots belong to the weapon obtain screen, which has no stage to hit. */
@@ -95,6 +96,10 @@ bool desertUpdateShot(PlayerShot& shot, const Player*, float dt);
 void trainWeaponReset();
 void trainShoot(Player* player, const PlayerInput*, int charge);
 bool trainUpdateShot(PlayerShot& shot, const Player*, float dt);
+
+void airWeaponReset();
+void airShoot(Player* player, const PlayerInput*, int charge);
+bool airUpdateShot(PlayerShot& shot, const Player*, float dt);
 
 void chargeBeamReset();
 void chargeBeamShoot(Player* player);

@@ -80,6 +80,16 @@ SFX = (
     ("DESERT_BOSS_BLAST", "shot", 0.60, 0.85),
     ("TRAIN_ELECTRICAL", "electrical2", 0.71, 0.554),
     ("CHARGE_BEAM", "chargeShotLvl3", 0.63, 2.144),
+    ("AIR_JET_START", "jetStartup", 0.53, 1.978),
+    ("AIR_BOSS_WIND", "windSFX", 0.55, 1.252),
+    ("AIR_BOSS_LEAP", "enemyLeap", 0.55, 0.554),
+    ("AIR_BOSS_LAND", "suitLand2", 0.55, 0.889),
+    ("AIR_BOSS_FLY_LOW_RIGHT", "enemySound12", 0.55, 0.425),
+    ("AIR_BOSS_FLY_LOW_LEFT", "enemySound12", 0.55, 0.425),
+    ("AIR_BOSS_FLY_HIGH_RIGHT", "enemySound12", 0.55, 0.425),
+    ("AIR_BOSS_FLY_HIGH_LEFT", "enemySound12", 0.55, 0.425),
+    ("AIR_BOSS_IMPACT", "enemySound11", 0.55, 0.686),
+    ("X_PUNCH", "xPunch", 0.55, 0.470),
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),
@@ -91,6 +101,11 @@ SFX = (
     ("CHIP_COLLECT", "chipCollect", 0.70, 0.59),
 )
 OPTIONAL_SFX = {"LAND", "CHARGE_START", "CHARGE_LOOP"}
+SFX_PITCH = {
+    "AIR_BOSS_FLY_LOW_RIGHT": 0.5,
+    "AIR_BOSS_FLY_LOW_LEFT": 0.4,
+    "AIR_BOSS_FLY_HIGH_LEFT": 0.9,
+}
 
 
 def smooth_loop_join(path, loop_offset_bytes=0):
@@ -183,6 +198,10 @@ constexpr int DESERT_BGM_TRACK = 13;
 constexpr const char* DESERT_BGM_PATH = "romfs:/audio/desert_bgm.pcm";
 constexpr int TRAIN_BGM_TRACK = 14;
 constexpr const char* TRAIN_BGM_PATH = "romfs:/audio/train_bgm.pcm";
+constexpr int AIR_BGM_TRACK = 15;
+constexpr const char* AIR_BGM_PATH = "romfs:/audio/air_bgm.pcm";
+constexpr int WATER_BGM_TRACK = 16;
+constexpr const char* WATER_BGM_PATH = "romfs:/audio/water_bgm.pcm";
 constexpr size_t FIRE_BOSS_BGM_LOOP_OFFSET_BYTES = {boss_loop_offset_bytes};
 constexpr size_t FIRE_BGM_LOOP_OFFSET_BYTES = {fire_loop_offset_bytes};
 constexpr size_t SWAMP_BGM_LOOP_OFFSET_BYTES = {swamp_loop_offset_bytes};
@@ -282,6 +301,13 @@ def main():
     if train_loop_bytes >= train_size:
         train_loop_bytes = 0
     print(f"Train BGM: {train_size:,} bytes (loop offset {train_loop_sec:.2f}s = {train_loop_bytes:,} bytes)")
+    air = ASSETS / "music/Air.ogg"
+    air_size, _ = convert(ffmpeg, air, OUTPUT / "air_bgm.pcm", "anull", air.with_suffix(".ogg.import"), looping=True)
+    print(f"Air BGM: {air_size:,} bytes")
+    water = ASSETS / "music/Water.ogg"
+    water_size, _ = convert(ffmpeg, water, OUTPUT / "water_bgm.pcm", "anull",
+                            water.with_suffix(".ogg.import"), looping=True)
+    print(f"Water BGM: {water_size:,} bytes")
     fb = ASSETS / "music/BossBattle.ogg"
     fb_import = fb.with_suffix(".ogg.import")
     fb_loop_bytes = round(float(import_value(fb_import, "loop_offset")) * SAMPLE_RATE) * SAMPLE_BYTES
@@ -322,8 +348,11 @@ def main():
                                       settings, looping=True)
         else:
             fade = 0.012
-            size, converted = convert(ffmpeg, source, target,
-                                      f"atrim=end={end},afade=t=out:st={end - fade:.3f}:d={fade}")
+            audio_filter = f"atrim=end={end},afade=t=out:st={end - fade:.3f}:d={fade}"
+            if name in SFX_PITCH:
+                rate = round(SAMPLE_RATE * SFX_PITCH[name])
+                audio_filter += f",aresample={SAMPLE_RATE},asetrate={rate}"
+            size, converted = convert(ffmpeg, source, target, audio_filter)
         sfx_bytes += size
         converted_count += int(converted)
         rows.append(f'    {{ SFX_{name}, "romfs:/audio/{target.name}", {gain:.2f}f }},')

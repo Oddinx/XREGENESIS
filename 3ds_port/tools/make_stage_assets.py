@@ -509,7 +509,8 @@ def add_solid_rects(collision, shapes, shape_numbers, rects, width, origin_x, or
                 collision[offset] = number
 
 
-def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cells, spawn, *, solid_rects=()):
+def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cells, spawn, *,
+                solid_rects=(), merge_collision_polygons=False, collision_cells=None):
     """Return the bytes of the stage file and a short report."""
     # The map reaches from the smallest to the biggest place of a cell of
     # every layer that is drawn.
@@ -538,11 +539,15 @@ def build_stage(cells_by_layer, tileset: Tileset, canvas, numbers, animated_cell
     shapeNumbers: dict[tuple[int, ...], int] = {}
     collision = [0] * cells
 
-    for cell in cells_by_layer["Mid"]:
+    for cell in cells_by_layer["Mid"] if collision_cells is None else collision_cells:
         points = tileset.polygons.get((cell[2], cell[3], cell[4]))
         if not points:
             continue
         mask = rasterize_shape(turn_points(points[0], cell[5]))
+        if merge_collision_polygons:
+            for polygon in points[1:]:
+                extra = rasterize_shape(turn_points(polygon, cell[5]))
+                mask = [a | b for a, b in zip(mask, extra)]
         if not any(mask):
             continue
         key = tuple(mask)

@@ -72,6 +72,11 @@ def main():
     for i, (name, image) in enumerate(mugs):
         put(name, image, (i % 8) * 32, 112 + (i // 8) * 32)
 
+    with Image.open(SOURCE / "skybladeMugshot.png") as src:
+        skyblade = src.convert("RGBA")
+    for i in range(4):
+        put(f"SKYBLADE_{i}", skyblade.crop((i * 32, 0, (i + 1) * 32, 32)), 64 + i * 32, 72)
+
     font = ImageFont.truetype(str(FONT), FONT_SIZE)
     ascent = font.getmetrics()[0]
     glyphs = []

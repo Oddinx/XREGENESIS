@@ -14,6 +14,8 @@
  *   STAGE_SNOW:  snow_tiles.t3x + snow_stage.bin, snow_bg.t3x, snow_bg_detail.t3x
  *   STAGE_DESERT: desert_tiles.t3x + desert_stage.bin, desert_bg.t3x, desert_bg_detail.t3x
  *   STAGE_TRAIN: train_tiles.t3x + train_stage.bin, train_bg.t3x, train_bg_detail.t3x
+ *   STAGE_AIR: air_tiles.t3x + air_stage.bin and Air parallax/prop atlases
+ *   STAGE_WATER: water_tiles.t3x + water_stage.bin, parallax and lightmap
  */
 #pragma once
 
@@ -28,6 +30,8 @@ enum StageId
 	STAGE_SNOW,
 	STAGE_DESERT,
 	STAGE_TRAIN,
+	STAGE_AIR,
+	STAGE_WATER,
 	STAGE_COUNT
 };
 

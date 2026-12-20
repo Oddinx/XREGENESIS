@@ -1,6 +1,12 @@
 #include <3ds.h>
 #include <citro3d.h>
 
+#include "air_art.h"
+#include "air_progression.h"
+#include "air_enemies.h"
+#include "air_gimmicks.h"
+#include "air_stage.h"
+#include "boss_air.h"
 #include "stage_manager.h"
 #include "stage.h"
 #include "props.h"
@@ -19,6 +25,7 @@
 #include "train_progression.h"
 #include "train_stage.h"
 #include "game_state.h"
+#include "player_punch.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
 #include "enemy_catalog.h"
@@ -35,6 +42,8 @@
 #include "weapons.h"
 #include "lighting.h"
 #include "water.h"
+#include "water_art.h"
+#include "water_stage.h"
 
 namespace {
 
@@ -65,6 +74,11 @@ constexpr UpgradePodDef TRAIN_POD = {
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(TRAIN_POD_LOCKED), upgradePodDialog(TRAIN_POD_UNLOCKED),
 	1.0f, "upgradingBuster", "upgradeBuster2", nullptr, weaponsBusterPodDemo,
 };
+constexpr UpgradePodDef AIR_POD = {
+	AIR_POD_X, AIR_POD_Y, false, UPGRADE_ARM, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(AIR_POD_LOCKED), upgradePodDialog(AIR_POD_UNLOCKED),
+	1.0f, "upgradingNormal", "upgradeGloves", nullptr, playerPunchPodDemo,
+};
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
 } // namespace
@@ -74,6 +88,10 @@ static C3D_Tex s_bgTexture;
 static C3D_Tex s_bgAnimTexture;
 static C3D_Tex s_trainMountainTexture;
 static C3D_Tex s_extraEnemiesTexture;
+static C3D_Tex s_airTextures[sizeof(airTextures) / sizeof(*airTextures)];
+static unsigned s_airTexturesLoaded;
+static C3D_Tex s_waterTextures[sizeof(waterTexturePaths) / sizeof(*waterTexturePaths)];
+static unsigned s_waterTexturesLoaded;
 static bool s_bgLoaded;
 static bool s_bgAnimLoaded;
 static bool s_trainMountainLoaded;
@@ -161,6 +179,37 @@ static bool loadTrain()
 	       snow::enemies::load() && desert::enemies::load() && train::enemies::load() && train::boss::load();
 }
 
+static bool loadAir()
+{
+	if (!stageLoadFrom("romfs:/air_stage.bin", "romfs:/air_tiles.t3x", true))
+		return false;
+	for (const AirTexture& tex : airTextures)
+	{
+		if (!texLoad(tex.path, s_airTextures[s_airTexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_airTexturesLoaded;
+	}
+	// Reuse the existing enemy and projectile atlases without entering their stages.
+	return upgradePodLoad(AIR_POD) && upgradePodSolids(s_podSolids) &&
+	       air::load(s_airTextures) && air::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       swamp::enemies::load() && snow::enemies::load() && train::enemies::load() &&
+	       air::enemies::load() && air::boss::load();
+}
+
+static bool loadWater()
+{
+	if (!stageLoadFrom("romfs:/water_stage.bin", "romfs:/water_tiles.t3x", true))
+		return false;
+	for (const char* path : waterTexturePaths)
+	{
+		if (!texLoad(path, s_waterTextures[s_waterTexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_waterTexturesLoaded;
+	}
+	return waterstage::load(s_waterTextures) && lighting::init();
+}
+
 bool stageManagerLoad(StageId id)
 {
 	stageManagerUnload();
@@ -173,6 +222,8 @@ bool stageManagerLoad(StageId id)
 		case STAGE_SNOW: ok = loadSnow(); break;
 		case STAGE_DESERT: ok = loadDesert(); break;
 		case STAGE_TRAIN: ok = loadTrain(); break;
+		case STAGE_AIR: ok = loadAir(); break;
+		case STAGE_WATER: ok = loadWater(); break;
 		default: break;
 	}
 	if (!ok)
@@ -186,7 +237,7 @@ bool stageManagerLoad(StageId id)
 		stageManagerUnload();
 		return false;
 	}
-	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN)
+	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN || id == STAGE_AIR)
 		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }
@@ -195,7 +246,13 @@ void stageManagerUnload()
 {
 	water::clear();
 	lightingExit();
+	lighting::exit();
+	waterstage::exit();
+	while (s_waterTexturesLoaded)
+		C3D_TexDelete(&s_waterTextures[--s_waterTexturesLoaded]);
 	// Each module's exit is null-safe, so a partial load can be unwound too.
+	air::boss::exit();
+	air::enemies::exit();
 	introBossExit();
 	vileExit();
 	fireBossExit();
@@ -218,6 +275,10 @@ void stageManagerUnload()
 	train::enemies::exit();
 	train::gimmicks::exit();
 	train::exit();
+	air::gimmicks::exit();
+	air::exit();
+	while (s_airTexturesLoaded)
+		C3D_TexDelete(&s_airTextures[--s_airTexturesLoaded]);
 	if (s_trainMountainLoaded)
 	{
 		C3D_TexDelete(&s_trainMountainTexture);

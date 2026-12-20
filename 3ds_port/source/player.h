@@ -9,6 +9,8 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 /* The hitbox of X.  The original uses a rectangle of 14 by 14 pixels for the
  * upper body and a polygon of 14 by 16 pixels for the legs, which together
  * form a box of 14 by 30 pixels.  The position of X is the middle of his
@@ -163,6 +165,11 @@ typedef struct
 	int ladderPose;
 	int ladderTicks;
 	float ladderFromY;
+	float punchStartY;
+	int punchTicks, punchRecovery, punchCooldown;
+	bool punchSpent;
+	uint32_t punchContacts[8];
+	int punchContactCount;
 
 	PlayerState state;
 } Player;
@@ -181,6 +188,7 @@ typedef struct
 	int dashHeld;
 	int shotPressed;
 	int shotHeld;
+	int secondaryHeld;
 } PlayerInput;
 
 /* Put X on the floor of the room. */
