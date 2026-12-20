@@ -70,10 +70,12 @@ typedef enum
 	SHOT_TRAIN_CHARGED,
 	SHOT_CHARGE_BEAM,
 	SHOT_AIR,
-	SHOT_AIR_CHARGED
+	SHOT_AIR_CHARGED,
+	SHOT_WATER,
+	SHOT_WATER_CHARGED
 } ShotKind;
 
-enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS, BUSTER_TRAIN_GIMMICK, BUSTER_TRAIN_BOSS, BUSTER_AIR_GIMMICK, BUSTER_AIR_BOSS, BUSTER_WATER_GIMMICK };
+enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS, BUSTER_TRAIN_GIMMICK, BUSTER_TRAIN_BOSS, BUSTER_AIR_GIMMICK, BUSTER_AIR_BOSS, BUSTER_WATER_GIMMICK, BUSTER_WATER_BOSS, BUSTER_WATER_BOSS_ROCK };
 
 constexpr int DESERT_SHOT_HIT_WORDS = 3; // One bit per Desert wall or rack.
 
@@ -129,6 +131,7 @@ typedef struct
 	uint32_t multipartEnemyHits; // A projectile can hit only one part of each enemy.
 	uint32_t trainBossHits; // Piercing shots damage each boss or scrap wall once.
 	bool airBossHit;
+	bool waterBossHit;
 } PlayerShot;
 
 struct MuzzleFlash
@@ -167,6 +170,7 @@ struct BusterSweep
 	uint32_t trainBossHits;
 	BusterHoming* homing;
 	bool airBossHit;
+	bool waterBossHit;
 
 	void test(float left, float top, float right, float bottom,
 	          BusterTarget kind, int slot, bool armor, int hitPart = 0);
@@ -202,6 +206,7 @@ void weaponsDemoSnowVolley(float x, float y);
 void weaponsDemoDesertShot(float x, float y);
 void weaponsDemoTrainShot(float x, float y);
 void weaponsDemoAirShot(float x, float y);
+void weaponsDemoWaterShot(float x, float y);
 void weaponsDemoUpdate(float dt);
 bool weaponsBusterPodDemo(Player& player, int ticks, const char*& pose);
 

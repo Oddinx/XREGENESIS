@@ -1,6 +1,7 @@
 #include <cmath>
 
 #include "props.h"
+#include "water.h"
 #include "water_enemy_internal.h"
 
 namespace water::enemies {
@@ -27,21 +28,22 @@ void update(Enemy& e, const Player&, float dt)
 			e.vy = SPEED;
 		}
 	}
-	else if (e.anim.id != JELLY_START_RISE || e.anim.frame == 4)
+	else if (e.anim.id == JELLY_START_RISE)
 	{
-		if (worldColumnSolid(x, y - 28, y - 8))
-		{
-			e.flag = true;
-			e.vy = 0.0f;
-			animPlay(e.anim, JELLY_START_FALL);
-		}
-		else
-		{
+		if (e.anim.frame == 4)
 			animPlay(e.anim, JELLY_RISE);
-			const int phase = 5 - std::abs(7 - e.anim.frame);
-			const float speed = SPEED * RISE_FACTOR[phase > 0 ? phase : 0];
-			e.vy += (-speed - e.vy) * 0.2f;
-		}
+	}
+	else if (water::surfaceRayHits(e.x, e.y - 9.0f, e.y - 28.0f) || worldColumnSolid(x, y - 28, y - 8))
+	{
+		e.flag = true;
+		e.vy = 0.0f;
+		animPlay(e.anim, JELLY_START_FALL);
+	}
+	else
+	{
+		const int phase = 5 - std::abs(7 - e.anim.frame);
+		const float speed = SPEED * RISE_FACTOR[phase > 0 ? phase : 0];
+		e.vy += (-speed - e.vy) * 0.2f;
 	}
 	const float ny = e.y + e.vy * dt;
 	// Check the leading edge so narrow passages do not pin a jellyfish on the opposite edge.

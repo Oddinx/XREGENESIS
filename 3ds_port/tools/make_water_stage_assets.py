@@ -35,6 +35,7 @@ SMALL_LIGHT = "scenes/FX/small_light.tscn"
 ROUND_GRADIENT = "assets/sprites/Gradients/roundGradient.png"
 PLAYER = "scenes/Player/player.tscn"
 CHIP = "scenes/Items/chip.tscn"
+UPGRADE_POD = "scenes/Objects/upgrade_pod.tscn"
 BREAKING_EARTH = "scenes/Objects/breaking_underwater_earth.tscn"
 CAVE_LIGHT_TEXTURE_GAIN = 3
 CHECKPOINTS = (
@@ -205,33 +206,35 @@ def hazards_and_walls(exts, nodes, sizes, report):
     prefix = hazard.path + "/"
     shapes = {path for path in base if path.startswith("Damage/CollisionShape2D")}
     shapes.update(path[len(prefix):] for path in nodes if path.startswith(prefix + "Damage/CollisionShape2D"))
-    kills = [shape_rect(hazard, path, base, base_sizes, nodes, sizes) for path in sorted(shapes)
-             if nodes.get(prefix + path, base.get(path)).props.get("disabled") != "true"]
+    # The scene assigns these shapes to the spikes group, which uses normal damage.
+    spikes = [shape_rect(hazard, path, base, base_sizes, nodes, sizes) for path in sorted(shapes)
+              if nodes.get(prefix + path, base.get(path)).props.get("disabled") != "true"]
     bottom = (report["min_y"] + report["height"]) * stage.TILE_SIZE
-    kills.append((-32768, bottom, 32768, bottom + 256))
+    kills = [(-32768, bottom, 32768, bottom + 256)]
     walls = [shape_rect(nodes[node.parent], node.name, {}, {}, nodes, sizes)
              for node in nodes.values() if node.name == "NonJumpableWallCollision"
              and node.props.get("disabled") != "true"]
-    return kills, walls
+    return kills, spikes, walls
 
 
-def export_warps(data, report, spawn, shutters, kills, walls, origin_x):
+def export_warps(data, report, spawn, shutters, kills, walls, origin_x, pod):
     boss = next(door for door in shutters if door[0] == "Door2")
     # A body one pixel clear of the underside of the horizontal shutter.
     targets = [("START", 0, *spawn)]
     targets.extend((f"CHECKPOINT {i}", i, x + origin_x, y)
                    for i, (_, _, x, y) in enumerate(CHECKPOINTS, 1))
     targets.append(("BOSS ENTRY", 4, round(boss[1]), math.ceil(boss[3][3] + 31)))
+    pod_x, pod_y = pod
+    targets.append(("UPGRADE POD", 3, round(pod_x - 90), round(pod_y + 2)))
+    door_solids = [door[3] for door in shutters]
     warps = []
     for label, checkpoint, x, y in targets:
-        closed = [d[3] for d in shutters if not (checkpoint >= 2 and d[0] == "MidDoor")
-                  and not (checkpoint == 4 and d[0] == "Door")]
         for lift in range(13):
             feet = y - lift
             if blocked_spawn(data, report, x, feet):
                 continue
             if any(x - 7 < right and x + 7 > left and feet - 30 < bottom and feet > top
-                   for left, top, right, bottom in kills + walls + closed):
+                   for left, top, right, bottom in kills + walls + door_solids):
                 continue
             warps.append((label, checkpoint, x, feet))
             break
@@ -283,9 +286,12 @@ def export_water_zones(lines, nodes, sizes, water_cells):
 def export_navigation(exts, nodes, data, report, spawn, water_cells, pixel_alpha):
     sizes = rect_sizes(SCENE)
     shutters = door_placements(exts, nodes, sizes)
-    kills, walls = hazards_and_walls(exts, nodes, sizes, report)
+    kills, spikes, walls = hazards_and_walls(exts, nodes, sizes, report)
     _, _, player = godot.parse(RES / PLAYER)
     origin_x = int(godot.vec(player["PlayerSprite"], "position")[0])
+    pod, = instances(exts, nodes, UPGRADE_POD)
+    pod_position = godot.world_pos(pod, nodes)
+    assert godot.vec(pod, "scale", (1, 1)) == (1, 1)
     zones = [row(map(float_row, (godot.rect_world(node, "activation_rect", nodes),
                                  godot.rect_world(node, "limit_rect", nodes))))
              for node in nodes.values() if node.parent == "CameraZones"]
@@ -309,6 +315,8 @@ def export_navigation(exts, nodes, data, report, spawn, water_cells, pixel_alpha
 #include "water_art.h"
 
 constexpr float WATER_PLAYER_ORIGIN_X = {cpp_float(origin_x)};
+constexpr float WATER_POD_X = {cpp_float(pod_position[0])};
+constexpr float WATER_POD_Y = {cpp_float(pod_position[1])};
 constexpr int WATER_MID_LAYER = {LAYERS.index("Mid")};
 constexpr int WATER_BACK_LAYER = {LAYERS.index("Back")};
 constexpr int WATER_BACK2_LAYER = {LAYERS.index("Back2")};
@@ -322,6 +330,9 @@ constexpr CameraZone waterCameraZones[] = {{
 }};
 constexpr WorldRect waterKillRects[] = {{
 {rows(map(float_row, kills))}
+}};
+constexpr WorldRect waterSpikeRects[] = {{
+{rows(map(float_row, spikes))}
 }};
 constexpr WorldRect waterNonJumpableWalls[] = {{
 {rows(map(float_row, walls))}
@@ -358,7 +369,7 @@ const water::Zone waterZones[WATER_ZONE_COUNT] = {{
 }};
 constexpr float waterEffectSurfaceY[WATER_ZONE_COUNT] = {surface_y};
 ''')
-    export_warps(data, report, spawn, shutters, kills, walls, origin_x)
+    export_warps(data, report, spawn, shutters, kills + spikes, walls, origin_x, pod_position)
 
 
 def water_effect_art(exts, nodes):
@@ -1111,6 +1122,13 @@ def export_gimmicks(tex3ds, exts, nodes, spawns):
         particle_tables.extend((gimmick_table("Emitter", key, emitters),
                                 f"constexpr int {key}Frames[] = {row(map(str, frames))};",
                                 gimmick_table("ParticleColor", f"{key}Ramp", ramp)))
+        if key == "bubbles":
+            fish_exts, _, fish = godot.parse(RES / "scenes/Enemies/prop_fish.tscn")
+            landscape_exts, _, landscape = scenes[key]
+            assert godot.res_path(fish["BubbleParticles"].props["texture"], fish_exts) == godot.res_path(
+                landscape["."].props["texture"], landscape_exts)
+            assert len(frames) == 10
+            write_header("bubble_frames", f"constexpr int waterBubbleFrames[] = {row(map(str, frames))};\n")
     breaking_earth = export_breaking_earth(atlas, spawns)
     atlas.layout(bounds=atlas.image.size)
     width, height = (pow2(max(r[i] + r[i + 2] for r in atlas.rects)) for i in range(2))

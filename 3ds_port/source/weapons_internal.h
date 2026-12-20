@@ -48,7 +48,8 @@ void stopShot(PlayerShot* s, float x, float life);
 bool hitTargets(PlayerShot& shot, float fromX, float toX);
 
 void traceWeaponTargets(BusterSweep& sweep);
-void hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage);
+bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage,
+                     bool useTargetBossDamage = true); // True for an unarmored boss hit.
 
 /* Forget the charge and stop its sound. */
 void cancelCharge();
@@ -100,6 +101,10 @@ bool trainUpdateShot(PlayerShot& shot, const Player*, float dt);
 void airWeaponReset();
 void airShoot(Player* player, const PlayerInput*, int charge);
 bool airUpdateShot(PlayerShot& shot, const Player*, float dt);
+
+void waterWeaponReset();
+void waterShoot(Player* player, const PlayerInput*, int charge);
+bool waterUpdateShot(PlayerShot& shot, const Player*, float dt);
 
 void chargeBeamReset();
 void chargeBeamShoot(Player* player);

@@ -20,6 +20,7 @@
 #include "boss_desert.h"
 #include "boss_train.h"
 #include "boss_air.h"
+#include "boss_water.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
@@ -675,6 +676,7 @@ u64 renderFrame(const FrameInfo& info)
 		water::gimmicks::drawBubbles(offsetX, offsetY);
 		water::gimmicks::draw(offsetX, offsetY);
 		waterstage::drawCollectibles(gameplayImages, offsetX, offsetY);
+		upgradePodDraw(offsetX, offsetY);
 	}
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
@@ -735,6 +737,8 @@ u64 renderFrame(const FrameInfo& info)
 		train::boss::draw(offsetX, offsetY);
 	else if (airStage)
 		air::boss::draw(offsetX, offsetY);
+	else if (waterStage)
+		water::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -745,13 +749,15 @@ u64 renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage || snowStage || desertStage || trainStage || airStage)
+	if (swampStage || snowStage || desertStage || trainStage || airStage || waterStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
 	drawStageForeground(player, 255 - caveShade, desertTerrainBrightness);
 	if (desertStage)
 		desert::boss::drawBlastEffects(offsetX, offsetY);
+	else if (waterStage)
+		water::boss::drawFlashes(offsetX, offsetY);
 	bossDeathDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	/* Lights affect the world only: composed before the HUD, dialogue and pause menu. */
 	if (!waterStage)
@@ -814,6 +820,8 @@ u64 renderFrame(const FrameInfo& info)
 		train::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	else if (airStage)
 		air::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (waterStage)
+		water::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

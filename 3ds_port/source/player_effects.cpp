@@ -9,6 +9,7 @@ static int s_dashSmokeAnim = -1;
 static int s_wallSmokeAnim = -1;
 static int s_wallSparkAnim = -1;
 static int s_airJumpAnim = -1;
+static int s_airDashAnim = -1;
 
 /* Look the pictures of the effects up once. */
 void playerEffectsInit(void)
@@ -20,6 +21,15 @@ void playerEffectsInit(void)
 	s_wallSmokeAnim = vfxFindAnim("wallSmoke");
 	s_wallSparkAnim = vfxFindAnim("wallSpark");
 	s_airJumpAnim = vfxFindAnim("airJump");
+	s_airDashAnim = vfxFindAnim("airDash");
+}
+
+void spawnAirDashSpark(const Player* p)
+{
+	playerEffectsInit();
+	// air_dash.gd offsets the effect by (8,-7) from the Godot origin, plus 20 x when flipped.
+	const float x = p->x - PLAYER_GODOT_X_OFFSET + (p->facing < 0 ? 28.0f : 8.0f);
+	vfxSpawn(s_airDashAnim, x, p->y - 7.0f, 0.0f, 0.0f, p->facing < 0, 6.0f / 28.0f);
 }
 
 void spawnAirJumpSpark(const Player* p)

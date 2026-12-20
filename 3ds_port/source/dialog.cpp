@@ -19,9 +19,15 @@ C3D_Tex s_texture;
 Tex3DS_SubTexture s_sub[DLG_RECT_COUNT + 95];
 
 const DialogLine* s_lines;
-int s_count, s_line, s_ticks;
+int s_count, s_line, s_ticks, s_openTicks;
 float s_progress;
 bool s_active, s_finished;
+DialogOpening s_opening;
+
+bool opening()
+{
+	return s_openTicks < s_opening.firstLineTick;
+}
 
 int lineLength()
 {
@@ -31,7 +37,7 @@ int lineLength()
 
 bool typing()
 {
-	return s_active && (int)s_progress < lineLength();
+	return s_active && !opening() && (int)s_progress < lineLength();
 }
 
 C2D_Image image(int id)
@@ -50,6 +56,7 @@ u32 speakerColor(int speaker)
 		case DLG_SUBTERRA: return C2D_Color32(230, 190, 95, 255);
 		case DLG_RAIL_RACCOON: return C2D_Color32(220, 114, 105, 255);
 		case DLG_SKYBLADE: return C2D_Color32(87, 174, 171, 255);
+		case DLG_HYDRO: return C2D_Color32(90, 205, 203, 255);
 		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
 		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
 		default: return C2D_Color32(69, 126, 255, 255);
@@ -86,6 +93,15 @@ int mugshotRect(int speaker)
 			if (t < 98)
 				return DLG_RECT_SKYBLADE_0;
 			return t >= 104 && t < 113 ? DLG_RECT_SKYBLADE_3 : DLG_RECT_SKYBLADE_2;
+		}
+		case DLG_HYDRO:
+		{
+			// hydrolotlMugshot.tres uses 7 fps for talk and a four-cel blink at 8 fps.
+			if (typing())
+				return DLG_RECT_HYDRO_0 + ((s_ticks * 7 / 60) % 2);
+			const int t = (s_ticks * 4) % 447;
+			return t < 360 ? DLG_RECT_HYDRO_0 :
+			       t >= 384 && t < 423 ? DLG_RECT_HYDRO_3 : DLG_RECT_HYDRO_2;
 		}
 		case DLG_ZERO:
 		{
@@ -210,15 +226,18 @@ void dialogReset()
 	s_lines = nullptr;
 	s_count = s_line = s_ticks = 0;
 	s_progress = 0.0f;
+	s_opening = {};
+	s_openTicks = 0;
 }
 
-void dialogStart(const DialogLine* lines, int count)
+void dialogStart(const DialogLine* lines, int count, DialogOpening animation)
 {
 	dialogReset();
 	if (!lines || count <= 0)
 		return;
 	s_lines = lines;
 	s_count = count;
+	s_opening = animation;
 	s_active = true;
 }
 
@@ -233,6 +252,8 @@ void dialogUpdate()
 {
 	if (!s_active)
 		return;
+	if (opening() && ++s_openTicks < s_opening.firstLineTick)
+		return;
 	if (typing())
 	{
 		if (s_ticks % TEXT_SFX_TICKS == 0)
@@ -246,6 +267,8 @@ bool dialogInput(u32 down)
 {
 	if (!s_active || !(down & (KEY_A | KEY_B)))
 		return false;
+	if (opening())
+		return true;
 	if (typing())
 	{
 		s_progress = (float)lineLength();
@@ -262,6 +285,17 @@ bool dialogInput(u32 down)
 	return true;
 }
 
+static void drawBox(float x, float y, float scale)
+{
+	C2D_DrawRectSolid(x + DIALOG_FILL_X * scale, y + DIALOG_FILL_Y * scale, 0.3f,
+	                  DIALOG_FILL_W * scale, DIALOG_FILL_H * scale, C2D_Color32(0, 0, 0, 185));
+	C2D_DrawImageAt(image(DLG_RECT_BOX_LEFT), x, y, 0.301f, nullptr, scale, scale);
+	drawStretched(DLG_RECT_BOX_MID, x + 100.0f * scale, y, (DIALOG_BOX_W - 200.0f) * scale,
+	              DIALOG_BOX_H * scale, 0.301f);
+	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), x + (DIALOG_BOX_W - 100.0f) * scale, y,
+	               0.301f, nullptr, scale, scale);
+}
+
 void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 {
 	if (!s_active)
@@ -269,12 +303,18 @@ void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 	const DialogLine& line = s_lines[s_line];
 	const float bw = DIALOG_BOX_W, bh = DIALOG_BOX_H;
 	const float bx = viewX + (viewWidth - bw) * 0.5f, by = viewY + viewHeight * 0.32f;
-
-	C2D_DrawRectSolid(bx + DIALOG_FILL_X, by + DIALOG_FILL_Y, 0.3f, DIALOG_FILL_W, DIALOG_FILL_H,
-	                  C2D_Color32(0, 0, 0, 185));
-	C2D_DrawImageAt(image(DLG_RECT_BOX_LEFT), bx, by, 0.301f);
-	drawStretched(DLG_RECT_BOX_MID, bx + 100.0f, by, bw - 200.0f, bh, 0.301f);
-	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), bx + bw - 100.0f, by, 0.301f);
+	if (opening())
+	{
+		if (s_openTicks <= s_opening.visibleTick)
+			return;
+		const float scale = s_openTicks >= s_opening.fullSizeTick ? 1.0f :
+		                    float(s_openTicks - s_opening.visibleTick) /
+		                    (s_opening.fullSizeTick - s_opening.visibleTick);
+		drawBox(bx + (1.0f - scale) * s_opening.startOffsetX,
+		        by + (1.0f - scale) * s_opening.startOffsetY, scale);
+		return;
+	}
+	drawBox(bx, by, 1.0f);
 
 	const bool portraitLeft = line.speaker == DLG_X || line.speaker == DLG_X_CLOSED;
 	const float fx = portraitLeft ? bx - 5.0f : bx + bw - 34.0f;

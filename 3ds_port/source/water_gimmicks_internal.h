@@ -60,6 +60,7 @@ void updateEarth(const Player& player, bool finalCheckpoint);
 int bindEarthSolids(collision::Rect* solids, float left, float right);
 void drawEarth(float ox, float oy);
 void launchBomb(Point pos, int type);
+float shipSoundGain(Point pos, float maxDistance, float attenuation);
 bool launchBolt(Point pos, int direction);
 void traceBombs(BusterSweep& sweep);
 void detonateBomb(Shot& shot);

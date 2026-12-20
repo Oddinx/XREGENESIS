@@ -31,5 +31,7 @@ void adjustFall(Player& player, float dt, bool wasOnGround);
 void update(Player& player);
 Contact contact();
 bool suppressesSmoke();
+// Godot's vertical rays detect entry into the WaterLine area, ignoring origins inside it.
+bool surfaceRayHits(float x, float fromY, float toY);
 
 } // namespace water

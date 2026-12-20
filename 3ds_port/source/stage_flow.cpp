@@ -11,6 +11,7 @@
 #include "water_enemies.h"
 #include "water_progression.h"
 #include "boss_air.h"
+#include "boss_water.h"
 #include "audio.h"
 #include "boss_beeblader.h"
 #include "boss_death.h"
@@ -489,11 +490,13 @@ constexpr int WATER_FINAL_CHECKPOINT = sizeof(waterCheckpoints) / sizeof(*waterC
 void resetWaterStage(Player& player, int checkpoint, int warp)
 {
 	waterstage::reset(player, checkpoint, warp);
+	upgradePodReset();
 	const bool finalCheckpoint = checkpoint == WATER_FINAL_CHECKPOINT;
-	water::gimmicks::reset(player, finalCheckpoint);
 	water::enemies::reset(checkpoint);
+	water::gimmicks::reset(player, finalCheckpoint);
 	if (finalCheckpoint)
 		water::gimmicks::freeShip();
+	water::boss::reset();
 }
 
 void updateWaterPrePlayer(Player& player, int checkpoint, u32, const StageFrame& frame)
@@ -508,10 +511,28 @@ void updateWaterEnemies(const Player* player, float dt, int checkpoint)
 	water::enemies::update(player, dt, checkpoint);
 }
 
+void updateWaterBoss(Player& player, int checkpoint, const StageFrame& frame)
+{
+	water::boss::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
+}
+
+bool freezeWaterPlayer()
+{
+	// The boss locks X and freezes the world while its own dialogue animation runs.
+	return waterstage::freezePlayer() && !water::boss::locksControls();
+}
+
 void damageFromWater(Player* player)
 {
 	water::gimmicks::damagePlayer(player);
 	water::enemies::damagePlayer(player);
+	water::boss::damagePlayer(*player);
+}
+
+void updateWaterPostPlayer(Player& player)
+{
+	water::boss::playRockImpact();
+	collectiblesUpdate(&player);
 }
 
 void resetAirStage(Player& player, int checkpoint, int warp)
@@ -741,6 +762,20 @@ bool startAirReward()
 	return true;
 }
 
+void unlockWaterWeapon()
+{
+	if (bossDeathFinished() && water::boss::newWeaponObtain())
+		gameStateDefeatBoss(MAV_WATER);
+}
+
+bool startWaterReward()
+{
+	if (!weaponobtain::load(WEAPON_WATER))
+		return false;
+	weaponobtain::start();
+	return true;
+}
+
 const char* introOutroAnim()
 {
 	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
@@ -864,11 +899,11 @@ const StageHooks STAGES[] = {
 		MENU_EVENT_LAUNCH_WATER, WATER_WARP_TARGETS, WATER_WARP_COUNT,
 		waterKillRects, sizeof(waterKillRects) / sizeof(*waterKillRects), nullptr,
 		startWaterStage, resetWaterStage, waterstage::afterReset, waterstage::reachedCheckpoint,
-		nullptr, nullptr, waterstage::doorActive, updateWaterPrePlayer,
+		water::boss::overrideInput, water::boss::locksControls, waterstage::doorActive, updateWaterPrePlayer,
 		waterstage::constrainPlayer,
-		nullptr, nullptr, updateWaterEnemies, damageFromWater, nullptr, waterstage::updateAmbient,
-		nullptr, nullptr, nullptr, waterstage::freezePlayer, [](Player& player) { collectiblesUpdate(&player); },
-		nullptr, &WATER_STAGE_WATER,
+		updateWaterBoss, unlockWaterWeapon, updateWaterEnemies, damageFromWater, nullptr, waterstage::updateAmbient,
+		nullptr, startWaterReward, nullptr, freezeWaterPlayer, updateWaterPostPlayer,
+		water::boss::freezesWorld, &WATER_STAGE_WATER,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -1098,12 +1133,15 @@ StageFinish finishStage(u32 down)
 		const bool rewardAllowed = (stageManagerCurrent() != STAGE_SNOW || snow::boss::newWeaponObtain()) &&
 		                           (stageManagerCurrent() != STAGE_DESERT || desert::boss::newWeaponObtain()) &&
 		                           (stageManagerCurrent() != STAGE_TRAIN || train::boss::newWeaponObtain()) &&
-		                           (stageManagerCurrent() != STAGE_AIR || air::boss::newWeaponObtain());
+		                           (stageManagerCurrent() != STAGE_AIR || air::boss::newWeaponObtain()) &&
+		                           (stageManagerCurrent() != STAGE_WATER || water::boss::newWeaponObtain());
 		// A completed run from the previous port phase may have the clear flag alone.
 		if (stageManagerCurrent() == STAGE_TRAIN && gameStateBossDefeated(MAV_TRAIN))
 			gameStateDefeatBoss(MAV_TRAIN);
 		if (stageManagerCurrent() == STAGE_AIR && gameStateBossDefeated(MAV_AIR))
 			gameStateDefeatBoss(MAV_AIR);
+		if (stageManagerCurrent() == STAGE_WATER && gameStateBossDefeated(MAV_WATER))
+			gameStateDefeatBoss(MAV_WATER);
 		stageManagerUnload();
 		return rewardAllowed && stage.startReward && stage.startReward()
 		           ? StageFinish::WeaponObtain : StageFinish::StageSelect;

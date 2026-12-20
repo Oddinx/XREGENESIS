@@ -164,6 +164,10 @@ SOURCES = (
             ("lvl2", "chargeAura2"),
         ),
     },
+    {
+        "scene": "scenes/FX/small_smoke.tscn",
+        "animations": (("default", "battonBoneSmoke"),),
+    },
 )
 
 SWAMP_SOURCES = (
@@ -222,6 +226,15 @@ AIR_SHOT_SOURCES = (
         "scene": "scenes/FX/Shots/charged_air_shot.tscn",
         "animations": (("initialShot", "airChargedStart"), ("default", "airCharged")),
     },
+)
+
+WATER_SOURCES = tuple(
+    {
+        "scene": f"scenes/FX/Shots/{kind}_water_shot.tscn",
+        "animations": (("initialShot", f"{prefix}Start"), ("default", prefix),
+                       ("shotHitAir", f"{prefix}Hit"), ("shotHitFloor", f"{prefix}Splash")),
+    }
+    for kind, prefix in (("standard", "hydro"), ("charged", "hydroCharged"))
 )
 
 AIR_SOURCES = AIR_SHOT_SOURCES + (
@@ -503,8 +516,9 @@ def resolve_texture(texture_path: str) -> Path:
 # --------------------------------------------------------------------------
 # The packing
 # --------------------------------------------------------------------------
-def pack_frames(frames: list[dict], size: int) -> dict[int, tuple[int, int]] | None:
-    """Place the frames on a square canvas with a simple shelf packer."""
+def pack_frames(frames: list[dict], size: int, height: int | None = None) -> dict[int, tuple[int, int]] | None:
+    """Place the frames on a canvas with a simple shelf packer."""
+    height = size if height is None else height
     order = sorted(range(len(frames)), key=lambda i: -frames[i]["h"])
     placed: dict[int, tuple[int, int]] = {}
     x = 0
@@ -512,13 +526,13 @@ def pack_frames(frames: list[dict], size: int) -> dict[int, tuple[int, int]] | N
     row_height = 0
     for index in order:
         frame = frames[index]
-        if frame["w"] > size or frame["h"] > size:
+        if frame["w"] > size or frame["h"] > height:
             return None
         if x + frame["w"] > size:
             x = 0
             y += row_height
             row_height = 0
-        if y + frame["h"] > size:
+        if y + frame["h"] > height:
             return None
         placed[index] = (x, y)
         x += frame["w"]
@@ -1040,6 +1054,39 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(air_frames)
     animations.extend(air_anims)
+
+    water_sources = (*WATER_SOURCES, {
+        "scene": "scenes/FX/air_dash.tscn",
+        "animations": (("default", "airDash"),),
+    })
+    water_frames, water_anims = build_animation_list(water_sources)
+    light_frames["FX_WATER_FIRST_FRAME"] = len(frames)
+    light_frames["FX_WATER_BOOTS_FRAME"] = len(frames) + len(water_frames)
+    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Boots.png") as src:
+        boots = bake_ambient(src.convert("RGBA"))
+    water_width, water_height = 512, 256
+    places = pack_frames(water_frames, water_width - boots.width - 1, water_height - 1)
+    assert places is not None, "Water shots and boots must fit in the 512x256 atlas"
+    light_frames["FX_WATER_ATLAS_WIDTH"] = water_width
+    light_frames["FX_WATER_ATLAS_HEIGHT"] = water_height
+    water_atlas = Image.new("RGBA", (water_width, water_height))
+    assert boots.width < water_width and boots.height < water_height
+    water_atlas.paste(boots, (0, 0))
+    water_images = {}
+    for index, frame in enumerate(water_frames):
+        x, y = places[index]
+        x += boots.width
+        assert x + frame["w"] < water_width and y + frame["h"] < water_height
+        frame["x"], frame["y"] = x, y
+        water_atlas.paste(frame_image(frame, water_images), (x, y))
+    water_frames.append({"x": 0, "y": 0, "w": boots.width, "h": boots.height, "duration": 0})
+    water_png = BUILD_DIR / "water_weapon_fx.png"
+    water_atlas.save(water_png)
+    pack_texture(water_png, tex3ds, ROMFS_DIR / "water_weapon_fx.t3x", "rgba5551")
+    for anim in water_anims:
+        anim["start"] += len(frames)
+    frames.extend(water_frames)
+    animations.extend(water_anims)
     write_header(frames, animations, size, light_frames)
     (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
 

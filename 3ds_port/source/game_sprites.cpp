@@ -15,6 +15,7 @@
 #include "boss_desert.h"
 #include "boss_train.h"
 #include "boss_air.h"
+#include "boss_water.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
@@ -77,6 +78,8 @@ static C3D_Tex s_trainFxTexture;
 static bool s_trainFxLoaded;
 static C3D_Tex s_airFxTexture;
 static bool s_airFxLoaded;
+static C3D_Tex s_waterFxTexture;
+static bool s_waterFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -287,6 +290,11 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 		const FxFrame& gloves = fx_frames[FX_AIR_GLOVES_FRAME];
 		drawArmorOverlay(x_gloves[index], clip, params, tintPtr, s_airFxTexture, litPlayer, idle, gloves.x, gloves.y);
 	}
+	if (gameState.upgradesUnlocked & UPGRADE_LEG)
+	{
+		const FxFrame& boots = fx_frames[FX_WATER_BOOTS_FRAME];
+		drawArmorOverlay(x_boots[index], clip, params, tintPtr, s_waterFxTexture, litPlayer, idle, boots.x, boots.y);
+	}
 	if (waterLight)
 	{
 		lighting::endWaterScaledTint();
@@ -304,19 +312,20 @@ static C2D_Image fxFrameImage(int index)
 {
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
-	static const struct { int first, size; C3D_Tex* texture; } atlases[] = {
-		{ FX_AIR_FIRST_FRAME, FX_AIR_ATLAS_SIZE, &s_airFxTexture },
-		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
-		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_SIZE, &s_desertFxTexture },
-		{ FX_SNOW_FIRST_FRAME, FX_SNOW_ATLAS_SIZE, &s_snowFxTexture },
-		{ FX_SWAMP_FIRST_FRAME, FX_SWAMP_ATLAS_SIZE, &s_swampFxTexture },
-		{ 0, FX_ATLAS_WIDTH, &s_fxTexture },
+	static const struct { int first, width, height; C3D_Tex* texture; } atlases[] = {
+		{ FX_WATER_FIRST_FRAME, FX_WATER_ATLAS_WIDTH, FX_WATER_ATLAS_HEIGHT, &s_waterFxTexture },
+		{ FX_AIR_FIRST_FRAME, FX_AIR_ATLAS_SIZE, FX_AIR_ATLAS_SIZE, &s_airFxTexture },
+		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
+		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_SIZE, FX_DESERT_ATLAS_SIZE, &s_desertFxTexture },
+		{ FX_SNOW_FIRST_FRAME, FX_SNOW_ATLAS_SIZE, FX_SNOW_ATLAS_SIZE, &s_snowFxTexture },
+		{ FX_SWAMP_FIRST_FRAME, FX_SWAMP_ATLAS_SIZE, FX_SWAMP_ATLAS_SIZE, &s_swampFxTexture },
+		{ 0, FX_ATLAS_WIDTH, FX_ATLAS_HEIGHT, &s_fxTexture },
 	};
 	int atlas = 0;
 	while (index < atlases[atlas].first)
 		++atlas;
-	const float width = atlases[atlas].size;
-	const float height = width;
+	const float width = atlases[atlas].width;
+	const float height = atlases[atlas].height;
 
 	sub->width  = frame->w;
 	sub->height = frame->h;
@@ -578,6 +587,7 @@ void drawEffects(void)
 			case DEBRIS_AIR_GIMMICKS: image = air::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_WATER_GIMMICKS: image = water::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_WATER_ENEMIES: image = water::enemies::debrisImage(chunk->rect); break;
+			case DEBRIS_WATER_BOSS: image = water::boss::image(chunk->rect); break;
 			case DEBRIS_AIR_ENEMIES: image = air::enemies::image(chunk->rect); break;
 			case DEBRIS_AIR_BOSS: image = air::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
@@ -804,6 +814,9 @@ bool spritesLoad()
 	s_airFxLoaded = texLoad("romfs:/air_weapon_fx.t3x", s_airFxTexture, TextureMemory::Ram);
 	if (!s_airFxLoaded)
 		return false;
+	s_waterFxLoaded = texLoad("romfs:/water_weapon_fx.t3x", s_waterFxTexture, TextureMemory::Ram);
+	if (!s_waterFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -817,6 +830,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_waterFxLoaded)
+		C3D_TexDelete(&s_waterFxTexture);
+	s_waterFxLoaded = false;
 	if (s_airFxLoaded)
 		C3D_TexDelete(&s_airFxTexture);
 	s_airFxLoaded = false;

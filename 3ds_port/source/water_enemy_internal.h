@@ -18,6 +18,7 @@ void drawClip(const SpriteAnim& anim, float x, float y, bool flip, const C2D_Ima
 void drawLitEnemyClip(const Enemy& e, float x, float y, bool flip, const EnemyDrawCtx& ctx);
 void drawCentered(C2D_Image image, float x, float y, float angle, const C2D_ImageTint* tint);
 void spawnBubble(float x, float y, float speed);
+void drawPropFishBubbles(float ox, float oy);
 void traceBox(BusterSweep& sweep, int index, const EnemyHurtBox& box);
 
 template <size_t N>

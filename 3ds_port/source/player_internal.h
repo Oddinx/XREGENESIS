@@ -45,6 +45,7 @@ void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY);
 /* Effects (player_effects.cpp) */
 void playerEffectsInit(void);
 void spawnDashSmoke(const Player* p);
+void spawnAirDashSpark(const Player* p);
 void spawnWallSmoke(Player* p);
 void spawnWallSpark(const Player* p, float y);
 void spawnAirJumpSpark(const Player* p);

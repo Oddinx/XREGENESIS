@@ -447,22 +447,60 @@ static void updateWallSlide(Player* p, const PlayerInput* input)
 	}
 }
 
+static bool canStartAirDash(const Player& player)
+{
+	if (player.onGround || player.dashJump || player.wallJumpWait ||
+	    !(gameState.upgradesUnlocked & UPGRADE_LEG))
+		return false;
+	// The two far wall rays in player.tscn check near the feet and the head.
+	constexpr float PROBE = 20.0f;
+	const float x = player.x + player.facing * PROBE;
+	const float left = fminf(player.x, x), right = fmaxf(player.x, x);
+	return !worldBoxSolid(left, player.y - 30.0f, right, player.y - 29.0f) &&
+	       !worldBoxSolid(left, player.y - 1.0f, right, player.y);
+}
+
 static void updateDash(Player* p, const PlayerInput* input, int dir)
 {
 	/* ---------------------------------------------------------------- */
 	/* 5. the dash                                                       */
 	/* ---------------------------------------------------------------- */
-	if (input->dashPressed && p->dashArmed && !p->dashing && p->onGround &&
-	    !p->jumping && !p->falling && p->dashEndTimer == 0 && !p->pushingOff)
+	constexpr int AIR_DASH_FRAMES = 22; // player.gd uses 0.36 s in the air.
+	if (input->dashPressed && p->dashArmed && !p->dashing && p->dashEndTimer == 0 && !p->pushingOff)
 	{
-		p->dashing = 1;
-		p->dashArmed = 0;
-		p->dashTimer = PLAYER_DASH_FRAMES;
-		p->dashAnimTimer = PLAYER_DASH_START_FRAMES;
-		p->vx = (float)p->facing * PLAYER_DASH_SPEED;
-		audioPlaySfx(SFX_DASH);
-		/* the dash leaves a cloud of smoke behind */
-		spawnDashSmoke(p);
+		const bool air = canStartAirDash(*p);
+		if (air || (p->onGround && !p->jumping && !p->falling))
+		{
+			p->dashing = 1;
+			p->dashArmed = 0;
+			p->dashTimer = air ? AIR_DASH_FRAMES : PLAYER_DASH_FRAMES;
+			p->dashAnimTimer = PLAYER_DASH_START_FRAMES;
+			p->vx = (float)p->facing * PLAYER_DASH_SPEED;
+			audioPlaySfx(SFX_DASH);
+			if (air)
+			{
+				p->dashJump = 1;
+				p->vy = 0.0f;
+				p->jumping = p->falling = p->wallSliding = 0;
+				spawnAirDashSpark(p);
+			}
+			else
+				spawnDashSmoke(p);
+		}
+	}
+
+	if (p->dashing && p->dashJump)
+	{
+		const bool wall = p->facing < 0 ? p->onLeftWall : p->onRightWall;
+		if (p->onGround || wall || p->dashTimer == 0 || !input->dashHeld ||
+		    (dir != 0 && dir != p->facing))
+		{
+			p->dashing = p->dashTimer = p->dashAnimTimer = 0;
+			p->dashJump = p->falling = !p->onGround;
+			if (wall || p->onGround)
+				p->vx = 0.0f;
+		}
+		return;
 	}
 
 	if (p->dashing)

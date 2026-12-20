@@ -102,4 +102,16 @@ bool suppressesSmoke()
 	return s_water.contact.submerged || s_water.contact.surface;
 }
 
+bool surfaceRayHits(float x, float fromY, float toY)
+{
+	for (unsigned i = 0; i < s_water.zoneCount; ++i)
+	{
+		const auto& band = s_water.zones[i].surface;
+		if (x >= band.left && x <= band.right &&
+		    ((fromY < band.top && toY >= band.top) || (fromY > band.bottom && toY <= band.bottom)))
+			return true;
+	}
+	return false;
+}
+
 } // namespace water

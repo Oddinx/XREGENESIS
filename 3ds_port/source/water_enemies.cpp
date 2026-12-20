@@ -7,6 +7,7 @@
 #include "water_enemies.h"
 #include "water_enemy_internal.h"
 #include "water_enemy_spawns.h"
+#include "water_gimmicks.h"
 
 namespace water::enemies {
 namespace {
@@ -38,6 +39,7 @@ const StageEnemySet SET = {
 	.shots = s_shots,
 	.hitFlashBlend = 0.6f,
 	.trainWeaponHits = true,
+	.hitTellyTarget = gimmicks::hitShipWithTelly,
 };
 
 void bindDefs()
@@ -124,6 +126,7 @@ void damagePlayer(Player* player)
 void draw(const C2D_Image* gameplayImages, float ox, float oy)
 {
 	enemySystemDraw(gameplayImages, ox, oy, 0);
+	drawPropFishBubbles(ox, oy);
 }
 
 C2D_Image debrisImage(int rect)

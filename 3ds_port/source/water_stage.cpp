@@ -40,10 +40,10 @@ constexpr float DARK_PLAYER_GAIN = 0.85f;
 
 struct Door
 {
-	bool open, passed, heldOpen;
+	bool open, passed;
 	SpriteAnim anim;
 
-	bool solid() const { return !heldOpen && bossDoorSolid(open, anim.frame); }
+	bool solid() const { return bossDoorSolid(open, anim.frame); }
 };
 
 Door s_doors[DOOR_COUNT];
@@ -230,11 +230,10 @@ void reset(Player& player, int checkpoint, int warp)
 	s_finalCheckpoint = checkpoint == FINAL_CHECKPOINT;
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
-		const bool heldOpen = (i == WATER_MID_DOOR && checkpoint >= 2) ||
-		                      (i == WATER_APPROACH_DOOR && s_finalCheckpoint);
-		const auto& door = waterDoors[i];
-		const int frame = heldOpen ? waterAnims[door.open].count - 1 : 0;
-		s_doors[i] = { heldOpen, heldOpen, heldOpen, { heldOpen ? door.open : door.idle, frame, 0 } };
+		// checkpoint_door() in Godot restores the closed collider and prevents reopening.
+		const bool passed = (i == WATER_MID_DOOR && (checkpoint == 2 || checkpoint == 3)) ||
+		                    (i == WATER_APPROACH_DOOR && s_finalCheckpoint);
+		s_doors[i] = { false, passed, { waterDoors[i].idle, 0, 0 } };
 	}
 	syncDoorSolids();
 	int slot = DOOR_COUNT;
@@ -298,8 +297,6 @@ void updateDoors(Player& player, bool worldFrozen)
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		Door& door = s_doors[i];
-		if (door.heldOpen)
-			continue;
 		const auto& placement = waterDoors[i];
 		s_crossing.update(placement.door, player, door.open, door.passed, door.anim.frame,
 		                  [&](bool open) { animPlay(door.anim, open ? placement.open : placement.close); },

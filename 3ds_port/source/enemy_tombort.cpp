@@ -1,4 +1,6 @@
-#include "props.h"
+#include <cmath>
+
+#include "stage.h"
 #include "swamp_enemy_internal.h"
 
 namespace swamp { namespace enemies {
@@ -7,6 +9,7 @@ namespace {
 constexpr float SPEED = 85.0f;
 constexpr float PATROL_RADIUS = 170.0f;
 constexpr float DIP_DEPTH = 50.0f;
+constexpr int FLOOR_RAY_LENGTH = 33;
 constexpr int TURN_WAIT_TICKS = 48;
 constexpr int SHOT_COOLDOWN = 120;
 constexpr int DETECT_LEFT = 1;
@@ -39,6 +42,12 @@ void detect(Enemy& e, const Player& player)
 		e.flag = true; // dip when the player enters the rear detector
 }
 
+bool seesFloor(const Enemy& e)
+{
+	const int x = (int)std::floor(e.x), y = (int)std::floor(e.y);
+	return stageColumnSolid(x, y, y + FLOOR_RAY_LENGTH + 1);
+}
+
 void patrol(Enemy& e)
 {
 	if ((e.x - e.scratch.origin.x) * e.dir >= PATROL_RADIUS)
@@ -50,8 +59,11 @@ void patrol(Enemy& e)
 	}
 	e.vx += (e.dir * SPEED - e.vx) * 0.1f;
 	const float dy = e.y - e.scratch.origin.y;
-	if (e.flag && (dy > DIP_DEPTH || worldBoxSolid(e.x, e.y, e.x + 1.0f, e.y + 33.0f)))
+	if (e.flag && (dy > DIP_DEPTH || seesFloor(e)))
+	{
 		e.flag = false;
+		return;
+	}
 	const float targetVy = e.flag ? SPEED / 3.0f : dy > 0.0f ? -SPEED / 3.0f : 0.0f;
 	e.vy += (targetVy - e.vy) * 0.1f;
 }
@@ -75,7 +87,9 @@ void update(Enemy& e, const Player& player, float dt)
 	}
 	else if (e.timer1 == 0)
 		patrol(e);
-	moveFlying(e, dt, 0.0f, 0.0f, 4.1231f, 4.1231f);
+	// The body has collision_mask = 0 in tombort.tscn. Only RayCastFloor probes terrain.
+	e.x += e.vx * dt;
+	e.y += e.vy * dt;
 	advance(e.anim);
 }
 

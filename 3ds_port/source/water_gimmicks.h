@@ -18,6 +18,9 @@ void freeShip();
 void explodeSpikes(const Player& player);
 
 void trace(BusterSweep& sweep);
+bool hitShipWithTelly(BusterSweep& sweep, int damage);
+float sinkingHullPush(float x, float y, float radius);
+bool circleTouchesStaticSpikes(float x, float y, float radius);
 int hp(int index);
 bool hit(int index, int damage);
 

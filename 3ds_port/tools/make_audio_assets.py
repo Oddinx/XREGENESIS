@@ -95,6 +95,11 @@ SFX = (
     ("WATER_BOMB_LOW", "heavyMachine1", 0.56, 1.78),
     ("WATER_EARTH_CRACK", "cracking", 0.63, 0.203),
     ("WATER_LIGHT_BEEP", "lightBeep", 0.55, 0.248469),
+    ("WATER_BOSS_DASH", "enemySound6", 0.56, 0.336),
+    ("WATER_BOSS_SLAM", "enemySound7", 0.63, 2.171),
+    ("WATER_BOSS_SHOT", "waterSound1", 0.45, 0.159),
+    ("WATER_BOSS_VOLLEY", "waterSound1", 0.45, 0.10),  # shootingTimer restarts the sample on each pair.
+    ("WATER_BOSS_STOMP_SHORT", "heavyMachine1", 0.56, 38 / 60),  # Ticks between stomps at 60 FPS.
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),

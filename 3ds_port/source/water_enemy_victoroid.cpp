@@ -1,6 +1,7 @@
 #include <algorithm>
 
 #include "audio.h"
+#include "enemy_system.h"
 #include "water_enemies.h"
 #include "water_enemy_internal.h"
 
@@ -64,6 +65,14 @@ EnemyHurtBox headBox(const Enemy& e)
 	return { e.x + (e.dir < 0 ? -21.0f : 23.0f), e.y - 16.0f, 10.0f, 10.0f };
 }
 
+void spawnDefeatExplosion(float x, float y, bool flip)
+{
+	vfxSpawnLitEnemyExplosion(x, y, flip);
+	// Victoroid can finish exploding after the camera has moved away.
+	if (enemyNearView(x, y, ENEMY_SPAWN_MARGIN))
+		audioPlaySfx(SFX_ENEMY_EXPLOSION);
+}
+
 bool onHit(Enemy& e)
 {
 	if (!e.flag && e.hp <= HURT_HP && e.hp > 0)
@@ -71,6 +80,7 @@ bool onHit(Enemy& e)
 		e.flag = true;
 		animPlay(e.anim, VICTOROID_HURT);
 		vfxSpawnExplosion(e.x + 8.0f, e.y, true);
+		audioPlaySfx(SFX_ENEMY_EXPLOSION);
 		vfxSpawnDebris(BROKEN_ARM, e.x, e.y, 1, DEBRIS_WATER_ENEMIES);
 	}
 	return false;
@@ -82,7 +92,7 @@ void updateDying(Enemy& e, float dt)
 	if (e.deathTimer % EXPLOSION_INTERVAL == 0)
 	{
 		const int pulse = e.deathTimer / EXPLOSION_INTERVAL;
-		vfxSpawnLitEnemyExplosion(e.x + (pulse * 11 % 37 - 18), e.y + (pulse * 23 % 51 - 40), pulse % 2);
+		spawnDefeatExplosion(e.x + (pulse * 11 % 37 - 18), e.y + (pulse * 23 % 51 - 40), pulse % 2);
 	}
 }
 
@@ -117,7 +127,7 @@ const EnemyDef VICTOROID_DEF = {
 	.onHit = onHit,
 	.onDefeat = [](Enemy& e) {
 		e.deathTimer = DEATH_TICKS;
-		vfxSpawnLitEnemyExplosion(e.x, e.y, false);
+		spawnDefeatExplosion(e.x, e.y, false);
 		return DEFEAT_DEFERRED;
 	},
 	.debris = [](const Enemy& e) { spawnDebris(e, victoroidDebris); },

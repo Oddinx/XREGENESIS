@@ -9,6 +9,7 @@
 #include "player.h"
 
 constexpr int MAX_ENEMY_SHOTS = 24;
+constexpr int MAX_WATER_ENEMY_SHOTS = 80;
 
 enum EnemyShotKind : unsigned char
 {
@@ -43,6 +44,12 @@ enum EnemyShotKind : unsigned char
 	// Preserve the contiguous Swamp and Snow tail checked by their shot tables.
 	SHOT_DESERT_TAIL,
 	SHOT_DESERT_BIG,
+	SHOT_WATER_BOSS_ORB,
+	SHOT_WATER_BOSS_BOLT,
+	SHOT_WATER_BOSS_BUBBLE,
+	SHOT_WATER_BOSS_ROCK,
+	SHOT_WATER_BOSS_FLASH,
+	// The Swamp and Snow encounters expect their shot tables to share the tail of this enum.
 	SHOT_SWAMP_PARACHUTE,
 	SHOT_SWAMP_HOMING,
 	SHOT_SWAMP_COPTER_BOMB,
@@ -73,9 +80,10 @@ struct ShotDef
 	void (*onExpire)(Shot& s);                             // null = nothing; life or view ran out
 };
 
-void enemyShotsReset();
+void enemyShotsReset(int capacity = MAX_ENEMY_SHOTS);
 // A stage boss can supply definitions for a contiguous range in the shared pool.
-void enemyShotsBindExtra(EnemyShotKind first, const ShotDef* defs, int count);
+// With multiple dispatch tables in a stage, owner selects the one that runs these definitions.
+void enemyShotsBindExtra(EnemyShotKind first, const ShotDef* defs, int count, const ShotDef* owner = nullptr);
 bool enemyShotSpawn(const Shot& shot);   // false when the pool is full
 void enemyShotsUpdate(const ShotDef* defs, float dt);
 void enemyShotsTouch(const ShotDef* defs, Player* player);

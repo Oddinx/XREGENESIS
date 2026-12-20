@@ -7,6 +7,7 @@
 #include "air_gimmicks.h"
 #include "air_stage.h"
 #include "boss_air.h"
+#include "boss_water.h"
 #include "stage_manager.h"
 #include "stage.h"
 #include "props.h"
@@ -43,6 +44,7 @@
 #include "lighting.h"
 #include "water.h"
 #include "water_art.h"
+#include "water_progression.h"
 #include "water_stage.h"
 #include "water_gimmicks.h"
 #include "water_enemies.h"
@@ -80,6 +82,11 @@ constexpr UpgradePodDef AIR_POD = {
 	AIR_POD_X, AIR_POD_Y, false, UPGRADE_ARM, 15,
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(AIR_POD_LOCKED), upgradePodDialog(AIR_POD_UNLOCKED),
 	1.0f, "upgradingNormal", "upgradeGloves", nullptr, playerPunchPodDemo,
+};
+constexpr UpgradePodDef WATER_POD = {
+	WATER_POD_X, WATER_POD_Y, false, UPGRADE_LEG, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(WATER_POD_LOCKED), upgradePodDialog(WATER_POD_UNLOCKED),
+	1.0f, "upgradingNormal", "upgradeBoots", nullptr, playerAirDashPodDemo,
 };
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
@@ -209,8 +216,10 @@ static bool loadWater()
 			return false;
 		++s_waterTexturesLoaded;
 	}
-	return waterstage::load(s_waterTextures) && water::gimmicks::load() &&
-	       swamp::enemies::load() && feLoadAtlas(TextureMemory::Ram) && water::enemies::load();
+	return upgradePodLoad(WATER_POD) && upgradePodSolids(s_podSolids) &&
+	       waterstage::load(s_waterTextures) && water::gimmicks::load() &&
+	       swamp::enemies::load() && feLoadAtlas(TextureMemory::Ram) &&
+	       water::enemies::load() && water::boss::load();
 }
 
 bool stageManagerLoad(StageId id)
@@ -240,7 +249,8 @@ bool stageManagerLoad(StageId id)
 		stageManagerUnload();
 		return false;
 	}
-	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN || id == STAGE_AIR)
+	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN ||
+	    id == STAGE_AIR || id == STAGE_WATER)
 		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }
@@ -249,6 +259,7 @@ void stageManagerUnload()
 {
 	water::clear();
 	lightingExit();
+	water::boss::exit();
 	water::enemies::exit();
 	water::gimmicks::exit();
 	waterstage::exit();

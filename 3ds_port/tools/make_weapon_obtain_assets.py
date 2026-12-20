@@ -75,6 +75,9 @@ TRAIN_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip
 AIR_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("990161", "ec76ba", "eda6e1", "00c6f7", "93e1ff", "cbf0ff", "181818")
 ))
+WATER_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("00623f", "00875e", "00de94", "c1008f", "ff66cd", "ff99cb", "181818")
+))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
 
@@ -318,7 +321,9 @@ def build_scene_labels(scene, *, anchor="mt"):
         mask = Image.new("L", (width, font_size + 2 * pad))
         draw = ImageDraw.Draw(mask)
         draw.fontmode = "1"
-        draw.text((width // 2, pad), text, font=font, anchor=anchor, fill=255)
+        water_title = scene.stem == "weapon_obtain_water" and name == "Weapon"
+        # Water anchors its glyphs at the line top, so both clipped bands meet the face.
+        draw.text((width // 2, pad), text, font=font, anchor="mt" if water_title else anchor, fill=255)
 
         x0, y0, x1, y1 = mask.getbbox()
         face = particle_values(props["theme_override_colors/font_color"])
@@ -330,12 +335,24 @@ def build_scene_labels(scene, *, anchor="mt"):
         depth = round(-math.sin(angle) * thickness)
 
         result = Image.new("RGBA", mask.size)
-        result.paste(tuple(round(v * 255) for v in shadow), (0, 0, width, mask.height),
-                     ImageChops.offset(mask, sx, sy))
+        bounds = (0, 0, width, mask.height)
+        shadow_mask = ImageChops.offset(mask, sx, sy)
+        shadow_color = tuple(round(v * 255) for v in shadow)
+        outline_color = (14, 14, 25)
+        if water_title:
+            *outline_rgb, opacity = particle_values(props["theme_override_colors/font_outline_color"])
+            # Preserve the blue hue of the translucent outline in the one-bit-alpha atlas.
+            outline_color = tuple(round(base * (1 - opacity) + channel * 255 * opacity)
+                                  for base, channel in zip(outline_color, outline_rgb))
+        else:
+            result.paste(shadow_color, bounds, shadow_mask)
         outline = mask.filter(ImageFilter.MaxFilter(3))
-        result.paste((14, 14, 25, 255), (0, 0, width, mask.height), outline)
+        result.paste((*outline_color, 255), bounds, outline)
         for x in range(depth, 0, -1):
-            result.paste((23, 24, 34, 255), (0, 0, width, mask.height), ImageChops.offset(mask, x, 0))
+            result.paste((23, 24, 34, 255), bounds, ImageChops.offset(mask, x, 0))
+        if water_title:
+            # Keep the themed shadow visible along the lower edge of the raised face.
+            result.paste(shadow_color, bounds, shadow_mask)
 
         ink = Image.new("RGBA", mask.size)
         ink_draw = ImageDraw.Draw(ink)
@@ -375,8 +392,8 @@ def build_obtain(weapon, palette, tex3ds):
     pieces = [star, strip, shadow]
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
-    has_demo = weapon != "fire"
-    scene_labels = weapon in ("desert", "train", "air")
+    has_demo = weapon not in ("fire", "water")
+    scene_labels = weapon in ("desert", "train", "air", "water")
     has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
@@ -384,7 +401,7 @@ def build_obtain(weapon, palette, tex3ds):
     if scene_labels:
         # Air uses the font ascender as the label anchor. This puts the glyphs
         # below the first ColorRect and aligns the second one with their middle.
-        labels = build_scene_labels(scene, anchor="ma" if weapon == "air" else "mt")
+        labels = build_scene_labels(scene, anchor="ma" if weapon in ("air", "water") else "mt")
         pieces.extend(image for image, _ in labels)
     elif has_labels:
         obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])
@@ -414,7 +431,7 @@ def build_obtain(weapon, palette, tex3ds):
         "#pragma once",
         "",
     ]
-    if has_demo:
+    if weapon != "fire":
         lines.extend(['#include "weapon_obtain_data.h"', "", f"namespace {weapon}obtain {{", ""])
     else:
         lines.extend([
@@ -476,12 +493,13 @@ def build_obtain(weapon, palette, tex3ds):
             "struct BatStep { int ticks; };",
             "constexpr BatStep WO_BAT_STEPS[] = { " + ", ".join(f"{{ {n} }}" for n in bat_ticks) + " };",
         ])
-        if has_labels:
-            lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
-            lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
-        if scene_labels:
-            for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), labels):
-                lines.extend([f"constexpr int WO_{label}_X = {x};", f"constexpr int WO_{label}_Y = {y};"])
+    if has_labels:
+        lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
+        lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
+    if scene_labels:
+        for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), labels):
+            lines.extend([f"constexpr int WO_{label}_X = {x};", f"constexpr int WO_{label}_Y = {y};"])
+    if weapon != "fire":
         lines.extend([
             f"}} // namespace {weapon}obtain",
             "",
@@ -504,6 +522,7 @@ def main() -> int:
     build_obtain("desert", DESERT_PALETTE, tex3ds)
     build_obtain("train", TRAIN_PALETTE, tex3ds)
     build_obtain("air", AIR_PALETTE, tex3ds)
+    build_obtain("water", WATER_PALETTE, tex3ds)
     return 0
 
 

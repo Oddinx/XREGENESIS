@@ -24,6 +24,10 @@ def main():
     rects = []
 
     def put(name, image, x, y):
+        right, bottom = x + image.width, y + image.height
+        assert 0 <= x < right <= ATLAS and 0 <= y < bottom <= ATLAS, name
+        assert all(right <= rx or rx + w <= x or bottom <= ry or ry + h <= y
+                   for _, rx, ry, w, h in rects), name
         atlas.paste(image, (x, y))
         rects.append((name, x, y, image.width, image.height))
 
@@ -76,6 +80,11 @@ def main():
         skyblade = src.convert("RGBA")
     for i in range(4):
         put(f"SKYBLADE_{i}", skyblade.crop((i * 32, 0, (i + 1) * 32, 32)), 64 + i * 32, 72)
+
+    with Image.open(SOURCE / "hydrolotlMugshot.png") as src:
+        hydro = src.convert("RGBA")
+    for i, (x, y) in enumerate(((192, 72), (224, 72), (224, 4), (224, 37))):
+        put(f"HYDRO_{i}", hydro.crop((i * 32, 0, (i + 1) * 32, 32)), x, y)
 
     font = ImageFont.truetype(str(FONT), FONT_SIZE)
     ascent = font.getmetrics()[0]

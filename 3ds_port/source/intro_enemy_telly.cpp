@@ -1,10 +1,11 @@
 /* Intro Stage Telly: homes in on X; a Buster hit turns it into a ram. */
 #include <math.h>
 
-#include "camera.h"
 #include "intro_enemy_internal.h"
+#include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "weapons.h"
 
 namespace introEnemy {
 
@@ -13,10 +14,15 @@ namespace {
 constexpr int TELLY_HP = 4;
 constexpr int TELLY_RAM_DAMAGE = 12;
 constexpr float TELLY_SPEED = 60.0f;
+constexpr float TELLY_HUNT_X = 18.0f - PLAYER_GODOT_X_OFFSET;
+constexpr float TELLY_LAUNCH_X = 15.0f - PLAYER_GODOT_X_OFFSET;
+constexpr float TELLY_BODY_HALF_W = 9.5f;
+constexpr float TELLY_BODY_HALF_H = 10.0f;
+constexpr float TELLY_BLAST_HALF_SIZE = 16.0f;
 
 void initTelly(Enemy& e, const Player& player)
 {
-	e.dir = player.x + 15.0f < e.x ? 1 : -1;
+	e.dir = player.x + TELLY_LAUNCH_X < e.x ? 1 : -1;
 	e.anim.id = TELLY_FLY;
 }
 
@@ -35,7 +41,8 @@ void tellyDebris(const Enemy& e)
 
 bool tellyBoxSolid(float x, float y)
 {
-	return stageBoxSolid(x - 9.0f, y - 10.0f, x + 9.0f, y + 10.0f);
+	return worldBoxSolid(x - TELLY_BODY_HALF_W, y - TELLY_BODY_HALF_H,
+	                     x + TELLY_BODY_HALF_W, y + TELLY_BODY_HALF_H);
 }
 
 void updateTelly(Enemy& enemy, const Player& player, float dt)
@@ -49,9 +56,9 @@ void updateTelly(Enemy& enemy, const Player& player, float dt)
 	else if (distanceHome < 15.0f * 15.0f)
 		enemy.flag = false;
 
-	float huntX = player.x + 18.0f - enemy.x;
+	float huntX = player.x + TELLY_HUNT_X - enemy.x;
 	float huntY = player.y - 15.0f - enemy.y;
-	enemy.dir = player.x + 15.0f < enemy.x ? 1 : -1;
+	enemy.dir = player.x + TELLY_LAUNCH_X < enemy.x ? 1 : -1;
 	if (fabsf(huntX) < 5.0f && fabsf(huntY) < 5.0f)
 		enemy.vx = enemy.vy = 0.0f;
 	else
@@ -64,9 +71,9 @@ void updateTelly(Enemy& enemy, const Player& player, float dt)
 		if (!enemy.flag)
 		{
 			int rayY = (int)floorf(enemy.y) - 1;
-			if (stageColumnSolid((int)floorf(enemy.x), rayY, rayY + 42))
+			if (worldColumnSolid((int)floorf(enemy.x), rayY, rayY + 42))
 				enemy.vy += (-TELLY_SPEED - enemy.vy) * 0.1f;
-			else if (fabsf(player.x - enemy.x) > 100.0f)
+			else if (fabsf(player.x - PLAYER_GODOT_X_OFFSET - enemy.x) > 100.0f)
 				enemy.vy *= 0.9f;
 		}
 	}
@@ -83,38 +90,53 @@ void updateTelly(Enemy& enemy, const Player& player, float dt)
 bool tellySideProbeHitsTerrain(float x, float y)
 {
 	float row = floorf(y);
-	return stageBoxSolid(x - 15.0f, row, x - 7.0f, row + 1.0f) ||
-	       stageBoxSolid(x + 9.0f, row, x + 17.0f, row + 1.0f);
+	return worldBoxSolid(x - 15.0f, row, x - 7.0f, row + 1.0f) ||
+	       worldBoxSolid(x + 9.0f, row, x + 17.0f, row + 1.0f);
+}
+
+bool hitTellyTarget(const Enemy& enemy, float nextX, bool detonating)
+{
+	// telly.gd expands the projectile body to 32 x 32 when it detonates.
+	BusterSweep sweep = {};
+	sweep.fromX = enemy.x;
+	sweep.toX = detonating ? enemy.x : nextX;
+	sweep.y = enemy.y;
+	sweep.halfW = detonating ? TELLY_BLAST_HALF_SIZE : TELLY_BODY_HALF_W;
+	sweep.halfH = detonating ? TELLY_BLAST_HALF_SIZE : TELLY_BODY_HALF_H;
+	for (int i = 0; i < MAX_ENEMIES; ++i)
+	{
+		const Enemy& other = enemyPool[i];
+		if (&other == &enemy || !canBeHit(other))
+			continue;
+		const EnemyHurtBox target = hurtBox(other);
+		sweep.test(target.x - target.halfW, target.y - target.halfH,
+		           target.x + target.halfW, target.y + target.halfH, BUSTER_ENEMY, i, false);
+	}
+
+	const auto hitStageTarget = enemySystemSet()->hitTellyTarget;
+	if (hitStageTarget && hitStageTarget(sweep, TELLY_RAM_DAMAGE))
+		return true;
+	if (sweep.target == BUSTER_ENEMY)
+	{
+		hitEnemy(enemyPool[sweep.index], TELLY_RAM_DAMAGE);
+		return true;
+	}
+	return false;
 }
 
 void updateLaunchedTelly(Enemy& enemy, float dt)
 {
 	enemy.vx += (enemy.dir * TELLY_SPEED * 4.0f - enemy.vx) * 0.2f;
-	float nextX = enemy.x + enemy.vx * dt;
-	if (--enemy.launchTimer == 0 || tellyBoxSolid(nextX, enemy.y) ||
-	    tellySideProbeHitsTerrain(enemy.x, enemy.y - 12.0f) ||
-	    tellySideProbeHitsTerrain(enemy.x, enemy.y + 12.0f))
+	const float nextX = enemy.x + enemy.vx * dt;
+	const bool detonating = --enemy.launchTimer == 0 ||
+	                        tellySideProbeHitsTerrain(enemy.x, enemy.y - 12.0f) ||
+	                        tellySideProbeHitsTerrain(enemy.x, enemy.y + 12.0f);
+	if (hitTellyTarget(enemy, nextX, detonating) || detonating)
 	{
 		explode(enemy);
 		return;
 	}
 
-	EnemyHurtBox ram = hurtBox(enemy);
-	ram.x = (enemy.x + nextX) * 0.5f;
-	ram.halfW += fabsf(nextX - enemy.x) * 0.5f;
-	for (Enemy& other : enemyPool)
-	{
-		if (&other == &enemy || !canBeHit(other))
-			continue;
-		EnemyHurtBox target = hurtBox(other);
-		if (fabsf(ram.x - target.x) < ram.halfW + target.halfW &&
-		    fabsf(ram.y - target.y) < ram.halfH + target.halfH)
-		{
-			hitEnemy(other, TELLY_RAM_DAMAGE);
-			explode(enemy);
-			return;
-		}
-	}
 	enemy.x = nextX;
 	advance(enemy.anim, 4);
 }
@@ -125,7 +147,7 @@ const EnemyDef TELLY_DEF = {
 	.hp = TELLY_HP, .contactDamage = 4,
 	.init = initTelly, .update = updateTelly, .updateLaunched = updateLaunchedTelly,
 	.hurtBox = tellyHurtBox, .debris = tellyDebris,
-	.drawMargin = 32.0f, .fixedFacing = true, .explodeOnContact = true
+	.drawMargin = 32.0f, .fixedFacing = true, .explodeOnContact = true, .noDrop = true
 };
 
 } // namespace introEnemy

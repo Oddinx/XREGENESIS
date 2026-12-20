@@ -24,7 +24,10 @@ namespace {
 using collision::Rect;
 constexpr int SHIP_HP = 64, PIPE_HP = 24, RIDER_HP = 36, RIDER_GLASS_HP = 18;
 constexpr float SHIP_TRAVEL = 6, SHIP_SPEED = 8, SHIP_SINK_ACCEL = 0.2f;
+// sound_manager.tscn enemyShotFiredSFX.
+constexpr float SHIP_SETTLE_SOUND_RANGE = 799.0f, SHIP_SETTLE_SOUND_ATTENUATION = 0.50000006f;
 constexpr int PIPE_DAMAGE = 6, RIDER_CONTACT_DAMAGE = 6;
+constexpr int SPIKE_DAMAGE_HP = 99;
 constexpr int FLASH_TICKS = 6, PIPE_EXPLODE_TICKS = 6, PIPE_END_TICKS = 72, SHIP_EXPLODE_TICKS = 24;
 constexpr int BOMB_PERIODS[] = { 210, 150, 270 };
 constexpr float BOMB_OFFSET_X[] = { 0, 15, -15 };
@@ -176,8 +179,9 @@ void stepShip(Ship& ship, Point spawn, const Player& player)
 		if (stageColumnSolid(sx, std::ceil(ship.y), std::ceil(ship.y + SHIP_RAY.y) + 1))
 		{
 			ship.settled = true;
-			if (enemyNearView(spawn.x, ship.y, 390))
-				audioPlaySfx(SFX_WATER_SHIP_SETTLE);
+			const float gain = shipSoundGain({ spawn.x, ship.y }, SHIP_SETTLE_SOUND_RANGE,
+			                                 SHIP_SETTLE_SOUND_ATTENUATION);
+			audioPlaySfxAtVolume(SFX_WATER_SHIP_SETTLE, gain);
 		}
 		else
 		{
@@ -307,6 +311,23 @@ void tracePart(BusterSweep& sweep, int index, const Rect& rect)
 	sweep.test(rect.left, rect.top, rect.right, rect.bottom, BUSTER_WATER_GIMMICK, index, false);
 }
 
+void traceShips(BusterSweep& sweep, unsigned hits)
+{
+	for (int i = 0; i < SHIPS; ++i)
+	{
+		const int target = i * SHIP_PARTS;
+		const Ship& ship = shipState[i];
+		if (!ship.active || ship.hp <= 0 || ((hits >> target) & ((1u << SHIP_PARTS) - 1)))
+			continue;
+		const float x = ships[i].pos.x, y = ship.y;
+		tracePart(sweep, target, translated(SHIP_DAMAGE, x, y));
+		if (!sweep.homing)
+			for (int p = 0; p < PIPES; ++p)
+				if (ship.pipeHp[p] > 0)
+					tracePart(sweep, target + 1 + p, translated(pipes[p].damage, x, y));
+	}
+}
+
 } // namespace
 
 bool enabledInView(const collision::Rect& bounds, float x, float y)
@@ -383,6 +404,48 @@ void freeShip()
 	bindCollision();
 }
 
+float sinkingHullPush(float x, float y, float radius)
+{
+	float push = 0.0f;
+	for (int i = 0; i < SHIPS; ++i)
+	{
+		const Ship& ship = shipState[i];
+		if (!ship.active || !ship.sinking || ship.y <= ship.previousY)
+			continue;
+		const float sx = ships[i].pos.x;
+		if (x + radius <= sx + SHIP_DECK.left || x - radius >= sx + SHIP_DECK.right)
+			continue;
+
+		for (const Rect& strip : shipHull)
+		{
+			const float dx = std::max(0.0f, std::max(std::ceil(sx + strip.left) - x,
+			                                        x - std::ceil(sx + strip.right)));
+			if (dx >= radius)
+				continue;
+			const float previousBottom = std::ceil(ship.previousY + strip.bottom);
+			const float bottom = std::ceil(ship.y + strip.bottom);
+			if (bottom <= previousBottom)
+				continue;
+			const float extent = std::sqrt(radius * radius - dx * dx);
+			if (y + extent > previousBottom && y - extent < bottom)
+				push = std::max(push, bottom - (y - extent));
+		}
+	}
+	return push;
+}
+
+bool circleTouchesStaticSpikes(float x, float y, float radius)
+{
+	for (const WorldRect& rect : waterSpikeRects)
+	{
+		const float dx = std::max(0.0f, std::max(rect.left - x, x - rect.right));
+		const float dy = std::max(0.0f, std::max(rect.top - y, y - rect.bottom));
+		if (dx * dx + dy * dy < radius * radius)
+			return true;
+	}
+	return false;
+}
+
 void explodeSpikes(const Player& player)
 {
 	constexpr float RANGE = 800;
@@ -424,7 +487,7 @@ void damagePlayer(Player* player)
 	for (int i = 0; i < SPIKES; ++i)
 		if (spikeState[i].mode == SpikeMode::Live &&
 		    collision::playerBodyOverlaps(*player, translated(SPIKE_DAMAGE, spikes[i].pos.x, spikes[i].pos.y)) &&
-		    playerDamage(player, 99, spikes[i].pos.x))
+		    playerDamage(player, SPIKE_DAMAGE_HP, spikes[i].pos.x))
 			return;
 	for (int i = 0; i < RIDERS; ++i)
 	{
@@ -441,6 +504,14 @@ void damagePlayer(Player* player)
 				    playerDamage(player, PIPE_DAMAGE, 99999))
 					return;
 	touchShots(player);
+	if (player->hp <= 0 || player->invulnTimer > 0)
+		return;
+	for (const WorldRect& spikes : waterSpikeRects)
+		if (collision::playerBodyOverlaps(*player, { spikes.left, spikes.top, spikes.right, spikes.bottom }))
+		{
+			playerDamage(player, SPIKE_DAMAGE_HP, 999999);
+			return;
+		}
 }
 
 void trace(BusterSweep& sweep)
@@ -448,19 +519,7 @@ void trace(BusterSweep& sweep)
 	if (!loaded())
 		return;
 	const unsigned hits = sweep.desertHits ? sweep.desertHits[0] : 0;
-	for (int i = 0; i < SHIPS; ++i)
-	{
-		const int target = i * SHIP_PARTS;
-		const Ship& ship = shipState[i];
-		if (!ship.active || ship.hp <= 0 || ((hits >> target) & ((1u << SHIP_PARTS) - 1)))
-			continue;
-		const float x = ships[i].pos.x, y = ship.y;
-		tracePart(sweep, target, translated(SHIP_DAMAGE, x, y));
-		if (!sweep.homing)
-			for (int p = 0; p < PIPES; ++p)
-				if (ship.pipeHp[p] > 0)
-					tracePart(sweep, target + 1 + p, translated(pipes[p].damage, x, y));
-	}
+	traceShips(sweep, hits);
 	for (int i = 0; i < RIDERS; ++i)
 		if (riderState[i].hp > 0 && !(hits & (1u << (FIRST_RIDER + i))))
 		{
@@ -469,6 +528,17 @@ void trace(BusterSweep& sweep)
 		}
 	if (!sweep.homing)
 		traceBombs(sweep);
+}
+
+bool hitShipWithTelly(BusterSweep& sweep, int damage)
+{
+	if (!loaded())
+		return false;
+	traceShips(sweep, 0);
+	if (sweep.target != BUSTER_WATER_GIMMICK)
+		return false;
+	hit(sweep.index, damage);
+	return true;
 }
 
 int hp(int index)

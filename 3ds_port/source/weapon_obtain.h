@@ -8,7 +8,7 @@
 
 namespace weaponobtain {
 
-/* Loads the selected reward atlas into VRAM. */
+/* Loads the selected reward atlas. */
 bool load(WeaponId weapon = WEAPON_FIRE);
 
 /* Frees the texture; safe to call when nothing is loaded. */

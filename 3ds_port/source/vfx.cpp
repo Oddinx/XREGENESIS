@@ -275,16 +275,16 @@ void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
 		}
 	}
 
-	*v = { 1, anim, x, y, vx, vy, life, 0.0f, 0, flip, fade ? life : 0.0f, gravity, 0, 0 };
+	*v = { 1, anim, x, y, vx, vy, life, 0.0f, 0, flip, fade ? life : 0.0f, gravity, 0, 0, {} };
 }
 
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
-                      u32 initialColor, u32 finalColor, VfxParticleStyle style)
+                      u32 initialColor, u32 finalColor, VfxParticleStyle style, VfxParticleAnimation animation)
 {
 	// Ambient particles yield their pool space to gameplay effects.
 	if (Vfx* v = freeVfx())
 		*v = { 1, static_cast<int>(style), x, y, vx, vy, life, 0.0f, 0, 0, life, gravity,
-		       initialColor, finalColor };
+		       initialColor, finalColor, animation };
 }
 
 static u32 streamBits(u32 seed, int index, int cycle)

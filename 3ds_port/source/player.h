@@ -214,3 +214,5 @@ const char* playerStateName(PlayerState state);
 
 /* The name of the animation that belongs to the current state. */
 const char* playerAnimationName(const Player* p);
+
+bool playerAirDashPodDemo(Player& player, int ticks, const char*& pose);

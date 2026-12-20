@@ -19,7 +19,7 @@
 constexpr int MAX_DEBRIS = 40;
 constexpr int MAX_EXPLOSIONS = 24;
 
-enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS, DEBRIS_DESERT_GIMMICKS, DEBRIS_DESERT_ENEMIES, DEBRIS_DESERT_BOSS, DEBRIS_TRAIN_GIMMICKS, DEBRIS_TRAIN_ENEMIES, DEBRIS_TRAIN_BOSS, DEBRIS_AIR_GIMMICKS, DEBRIS_AIR_ENEMIES, DEBRIS_AIR_BOSS, DEBRIS_WATER_GIMMICKS, DEBRIS_WATER_ENEMIES };
+enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS, DEBRIS_DESERT_GIMMICKS, DEBRIS_DESERT_ENEMIES, DEBRIS_DESERT_BOSS, DEBRIS_TRAIN_GIMMICKS, DEBRIS_TRAIN_ENEMIES, DEBRIS_TRAIN_BOSS, DEBRIS_AIR_GIMMICKS, DEBRIS_AIR_ENEMIES, DEBRIS_AIR_BOSS, DEBRIS_WATER_GIMMICKS, DEBRIS_WATER_ENEMIES, DEBRIS_WATER_BOSS };
 
 // The stage draws this effect from its own atlas; the shared pool moves and expires it.
 constexpr int VFX_WATER_BUBBLE = -2;
@@ -28,11 +28,14 @@ constexpr int VFX_PARTICLE = -3; // A colored pixel with ballistic movement.
 constexpr int VFX_DUST_FAR = -4;
 constexpr int VFX_DUST_CLOUD = -5;
 constexpr int VFX_DUST_MOTE = -6;
+constexpr int VFX_PROP_FISH_BUBBLE = -7;
 
 enum class VfxParticleStyle {
 	Dot = VFX_PARTICLE, DustFar = VFX_DUST_FAR, DustCloud = VFX_DUST_CLOUD, DustMote = VFX_DUST_MOTE,
-	WaterBubble = VFX_WATER_BUBBLE
+	WaterBubble = VFX_WATER_BUBBLE, PropFishBubble = VFX_PROP_FISH_BUBBLE
 };
+
+struct VfxParticleAnimation { float scale, cycles; };
 
 inline bool vfxIsDust(int anim) { return anim <= VFX_DUST_FAR && anim >= VFX_DUST_MOTE; }
 
@@ -61,6 +64,7 @@ typedef struct
 	float lifeTotal;  /* the life the effect was given, for the fading out */
 	float gravity;
 	u32 initialColor, finalColor;
+	VfxParticleAnimation particleAnimation;
 } Vfx;
 
 /* Put every effect away. */
@@ -73,7 +77,8 @@ void vfxUpdate(float dt);
 void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
               float life, bool fade = true, float gravity = 0.0f);
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
-                      u32 initialColor, u32 finalColor, VfxParticleStyle style = VfxParticleStyle::Dot);
+                      u32 initialColor, u32 finalColor, VfxParticleStyle style = VfxParticleStyle::Dot,
+                      VfxParticleAnimation animation = { 1.0f, 1.0f });
 
 // Continuous ambient emitters can sample regularly staggered births without reserving pool slots.
 struct VfxStream { float time, lastEmission; };

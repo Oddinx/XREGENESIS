@@ -38,6 +38,7 @@ struct StageEnemySet
 	float hitFlashBlend;      // zero keeps the stage's existing tint
 	bool trainWeaponHits;     // enable WEAPON_TRAIN through the shared target
 	bool (*drawOverride)(const Enemy& e, const EnemyDrawCtx& ctx); // true if the stage drew the sprite
+	bool (*hitTellyTarget)(BusterSweep& sweep, int damage); // applies a stage target closer than the enemy in the sweep
 };
 
 extern Enemy enemyPool[MAX_ENEMIES];
