@@ -15,7 +15,7 @@ FONT = ROOT.parent / "Regenesisresources/assets/fonts/MegamaxJones.ttf"
 FONT_SIZE = 8
 GLYPH_SPACING = 1
 GLYPH_TOP = 2
-GLYPH_Y0 = 212
+GLYPH_Y0 = 230
 ATLAS = 256
 
 
@@ -46,8 +46,8 @@ def main():
     put("BOX_LEFT", box.crop((0, 0, 100, box.height)), 0, 0)
     put("BOX_RIGHT", box.crop((box.width - 100, 0, box.width, box.height)), 100, 0)
     put("BOX_MID", box.crop((132, 0, 133, box.height)), 200, 0)
-    put("ARROW", Image.open(SOURCE / "textArrow.png").convert("RGBA"), 202, 0)
-    put("FRAME", Image.open(SOURCE / "mugshotFrame.png").convert("RGBA"), 0, 72)
+    put("ARROW", Image.open(SOURCE / "textArrow.png").convert("RGBA"), 242, 0)
+    put("FRAME", Image.open(SOURCE / "mugshotFrame.png").convert("RGBA"), 202, 0)
 
     zero = Image.open(SOURCE / "zeroMugshot.png").convert("RGBA")
     x = Image.open(SOURCE / "xMugshot.png").convert("RGBA")
@@ -72,19 +72,18 @@ def main():
     with Image.open(SOURCE / "railRaccoonMugshot.png") as src:
         rail = src.convert("RGBA")
     mugs += [(f"RAIL_{i}", rail.crop((i * 32, 0, (i + 1) * 32, 32))) for i in range(4)]
-    assert 112 + ((len(mugs) + 7) // 8) * 32 <= GLYPH_Y0
-    for i, (name, image) in enumerate(mugs):
-        put(name, image, (i % 8) * 32, 112 + (i // 8) * 32)
-
     with Image.open(SOURCE / "skybladeMugshot.png") as src:
         skyblade = src.convert("RGBA")
-    for i in range(4):
-        put(f"SKYBLADE_{i}", skyblade.crop((i * 32, 0, (i + 1) * 32, 32)), 64 + i * 32, 72)
-
+    mugs += [(f"SKYBLADE_{i}", skyblade.crop((i * 32, 0, (i + 1) * 32, 32))) for i in range(4)]
     with Image.open(SOURCE / "hydrolotlMugshot.png") as src:
         hydro = src.convert("RGBA")
-    for i, (x, y) in enumerate(((192, 72), (224, 72), (224, 4), (224, 37))):
-        put(f"HYDRO_{i}", hydro.crop((i * 32, 0, (i + 1) * 32, 32)), x, y)
+    mugs += [(f"HYDRO_{i}", hydro.crop((i * 32, 0, (i + 1) * 32, 32))) for i in range(4)]
+    with Image.open(SOURCE / "stellarPrimeMugshot.png") as src:
+        stellar = src.convert("RGBA")
+    mugs += [(f"STELLAR_{i}", stellar.crop((i * 32, 0, (i + 1) * 32, 32))) for i in range(4)]
+    assert 70 + ((len(mugs) + 7) // 8) * 32 <= GLYPH_Y0
+    for i, (name, image) in enumerate(mugs):
+        put(name, image, (i % 8) * 32, 70 + (i // 8) * 32)
 
     font = ImageFont.truetype(str(FONT), FONT_SIZE)
     ascent = font.getmetrics()[0]

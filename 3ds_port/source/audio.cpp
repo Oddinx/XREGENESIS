@@ -424,7 +424,9 @@ void audioSetBgm(int track)
 	s_bgmFile = -1;
 	if (track < 0)
 		return;
-	s_bgmFile = openPcm(track == WATER_BGM_TRACK ? WATER_BGM_PATH
+	s_bgmFile = openPcm(track == SIGMA1_BGM_TRACK ? SIGMA1_BGM_PATH
+	                 : track == SPACE_BGM_TRACK ? SPACE_BGM_PATH
+	                 : track == WATER_BGM_TRACK ? WATER_BGM_PATH
 	                 : track == AIR_BGM_TRACK ? AIR_BGM_PATH
 	                 : track == TRAIN_BGM_TRACK ? TRAIN_BGM_PATH
 	                 : track == DESERT_BGM_TRACK ? DESERT_BGM_PATH
@@ -435,7 +437,8 @@ void audioSetBgm(int track)
 	                : (track == 11 && SWAMP_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SWAMP_BGM_LOOP_OFFSET_BYTES
 	                : (track == 12 && SNOW_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SNOW_BGM_LOOP_OFFSET_BYTES
 	                : (track == DESERT_BGM_TRACK && DESERT_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? DESERT_BGM_LOOP_OFFSET_BYTES
-	                : (track == TRAIN_BGM_TRACK && TRAIN_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? TRAIN_BGM_LOOP_OFFSET_BYTES : 0;
+	                : (track == TRAIN_BGM_TRACK && TRAIN_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? TRAIN_BGM_LOOP_OFFSET_BYTES
+	                : (track == SIGMA1_BGM_TRACK && SIGMA1_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA1_BGM_LOOP_OFFSET_BYTES : 0;
 	if (s_bgmFile >= 0)
 		audioPlayBgm();
 }

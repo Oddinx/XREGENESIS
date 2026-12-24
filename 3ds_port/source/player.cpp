@@ -28,6 +28,7 @@
 #include "vfx.h"
 
 #include "player_internal.h"
+#include "player_kick.h"
 #include "player_punch.h"
 #include "ladder.h"
 
@@ -75,7 +76,8 @@ void playerHeal(Player* p, int amount)
 
 bool playerDamage(Player* p, int dmg, float sourceX)
 {
-	if (gameState.debugInvincible || p->invulnTimer > 0 || p->punchTicks || p->punchRecovery || p->hp <= 0 || dmg <= 0)
+	if (gameState.debugInvincible || p->invulnTimer > 0 || p->punchTicks || p->punchRecovery ||
+	    p->kickActive || p->kickRecovery || p->hp <= 0 || dmg <= 0)
 		return false;
 
 	if (gameState.upgradesUnlocked & UPGRADE_CHEST)
@@ -123,6 +125,8 @@ void playerKill(Player* p, float sourceX)
 		return;
 	p->invulnTimer = 0;
 	p->punchTicks = p->punchRecovery = 0;
+	p->kickActive = false;
+	p->kickRecovery = p->kickLandTimer = 0;
 	playerDamage(p, p->maxHp, sourceX);
 }
 
@@ -147,6 +151,10 @@ static void tickTimers(Player* p, const PlayerInput* input, int dir)
 		p->wallDragCool--;
 	if (p->pushOffTimer > 0)
 		p->pushOffTimer--;
+	if (p->punchCooldown > 0)
+		p->punchCooldown--;
+	if (p->kickLandTimer > 0)
+		p->kickLandTimer--;
 	if (p->shootTimer > 0)
 	{
 		p->shootTimer--;
@@ -274,6 +282,7 @@ static void updateJump(Player* p, const PlayerInput* input, int dir)
 			p->wallJumpCool = PLAYER_WALL_JUMP_COOLDOWN_FRAMES;
 			p->wallDragCool = PLAYER_WALL_DRAG_COOLDOWN_FRAMES;
 			p->pushOffTimer = PLAYER_PUSH_OFF_WALL_FRAMES;
+			p->kickSpent = false;
 			p->vy = PLAYER_JUMP_VELOCITY;
 			/* The Godot wall-kick uses X's jump sample. */
 			audioPlaySfx(SFX_JUMP);
@@ -657,6 +666,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 	if (controlsLocked)
 	{
 		p->punchTicks = p->punchRecovery = 0;
+		p->kickActive = false;
+		p->kickRecovery = p->kickLandTimer = 0;
 		p->ladder = 0;
 		p->vx = 0.0f;
 		p->vy = wasOnGround ? 0.0f : fminf(p->vy + PLAYER_GRAVITY * dt, PLAYER_MAX_FALL_SPEED);
@@ -687,6 +698,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 
 	tickTimers(p, input, dir);
 	if (playerUpdatePunch(*p, *input, dt, wasOnGround, prevFeetY))
+		return;
+	if (playerUpdateKick(*p, *input, dt, wasOnGround, prevFeetY))
 		return;
 	if (ladderUpdate(*p, *input, dt))
 	{

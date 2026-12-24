@@ -21,6 +21,7 @@
 #include "boss_train.h"
 #include "boss_air.h"
 #include "boss_water.h"
+#include "boss_space.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "desert_progression.h"
@@ -72,6 +73,14 @@
 #include "water_enemies.h"
 #include "water_stage.h"
 #include "water_tile_spans.h"
+#include "space_progression.h"
+#include "space_enemies.h"
+#include "space_gimmicks.h"
+#include "space_stage.h"
+#include "sigma1_progression.h"
+#include "sigma1_enemies.h"
+#include "sigma1_gimmicks.h"
+#include "sigma1_stage.h"
 
 using namespace gameflow;
 using namespace pausemenu;
@@ -204,6 +213,8 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 	const bool airLights = stageId == STAGE_AIR && gameState.lightsEnabled;
 	const bool waterStage = stageId == STAGE_WATER;
 	const bool waterLights = waterStage && waterstage::terrainLightsVisible();
+	const bool spaceLights = stageId == STAGE_SPACE && gameState.lightsEnabled;
+	const bool sigma1Lights = stageId == STAGE_SIGMA1 && gameState.lightsEnabled;
 	const bool spikeLights = isFire() && gameState.lightsEnabled;
 	const IntroBridgeLightLayer* tileLights = trainLights ? trainTileLightLayers :
 		(intro && gameState.lightsEnabled ? introBridgeLightLayers : nullptr);
@@ -236,11 +247,13 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 			flame = std::begin(airPillarFlames);
 			lastFlame = std::end(airPillarFlames);
 		}
-		const bool shaded = waterLights || layerBrightness != 255 || map->red != 255 || map->green != 255 || map->blue != 255;
+		const bool sigma1LayerLights = sigma1Lights && layer != SIGMA1_WATER_BACKGROUND_LAYER;
+		const bool scaledLighting = waterLights || spaceLights || sigma1LayerLights;
+		const bool shaded = scaledLighting || layerBrightness != 255 || map->red != 255 || map->green != 255 || map->blue != 255;
 		C2D_ImageTint tint;
 		if (shaded)
 		{
-			if (waterLights)
+			if (scaledLighting)
 				lighting::beginWaterScaledTint();
 			else
 				C2D_Flush();
@@ -310,6 +323,16 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 					setWaterTileLightTint(lightTint, waterLight, opacity);
 					tileTint = &lightTint;
 				}
+				if (spaceLights || sigma1LayerLights)
+				{
+					u32 light[4];
+					if (sigma1LayerLights)
+						sigma1::terrainLightTile(layer, tileX, tileY, light);
+					else
+						space::terrainLightTile(layer, tileX, tileY, light);
+					setWaterTileLightTint(lightTint, light, opacity);
+					tileTint = &lightTint;
+				}
 				if (spike != lastSpike && spike->cell == cell)
 				{
 					number = spike->tile;
@@ -347,7 +370,7 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		}
 		if (shaded)
 		{
-			if (waterLights)
+			if (scaledLighting)
 				lighting::endWaterScaledTint();
 			else
 				C2D_Flush();
@@ -466,6 +489,22 @@ static void drawStageBackground(u8 desertBrightness, u8 desertTerrainBrightness)
 		waterstage::drawDoors(VIEW_X - camPixelX, VIEW_Y - camPixelY);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_SPACE)
+	{
+		drawStageLayers(0, SPACE_MID_LAYER);
+		space::drawDoors(VIEW_X - camPixelX, VIEW_Y - camPixelY);
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_SIGMA1)
+	{
+		const float ox = VIEW_X - camPixelX, oy = VIEW_Y - camPixelY;
+		drawStageLayers(SIGMA1_BACK_LAYER, SIGMA1_BACK2_LAYER);
+		drawWaterBackground(SIGMA1_WATER_BACKGROUND_LAYER);
+		sigma1::gimmicks::drawBack(ox, oy);
+		drawStageLayers(SIGMA1_MID_LAYER, SIGMA1_MID_LAYER);
+		sigma1::drawDoors(ox, oy);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(0, FIRE_FOREGROUND_FIRST_LAYER - 1);
@@ -541,6 +580,24 @@ static void drawStageForeground(const Player& player, u8 desertBrightness, u8 de
 		drawStageLayers(WATER_OVERLAY_LAYER, WATER_OVERLAY_LAYER, WATER_OVERLAY_ALPHA);
 		return;
 	}
+	if (stageManagerCurrent() == STAGE_SPACE)
+	{
+		drawStageLayers(SPACE_FRONT_LAYER, SPACE_FRONT_LAYER);
+		return;
+	}
+	if (stageManagerCurrent() == STAGE_SIGMA1)
+	{
+		const float ox = VIEW_X - camPixelX, oy = VIEW_Y - camPixelY;
+		sigma1::gimmicks::drawOverPlayer(ox, oy);
+		sigma1::drawWaterBubbles(ox, oy);
+		sigma1::drawWaterSurface(ox, oy);
+		sigma1::gimmicks::drawPipeSmoke(ox, oy);
+		drawStageLayers(SIGMA1_WATER_FOREGROUND_LAYER, SIGMA1_WATER_FOREGROUND_LAYER,
+		                SIGMA1_WATER_FOREGROUND_ALPHA);
+		drawStageLayers(SIGMA1_FRONT_LAYER, SIGMA1_FRONT_LAYER);
+		sigma1::gimmicks::drawWarnings(ox, oy);
+		return;
+	}
 	if (isFire())
 	{
 		drawStageLayers(FIRE_FOREGROUND_FIRST_LAYER, STAGE_LAYER_COUNT - 1);
@@ -562,6 +619,8 @@ u64 renderFrame(const FrameInfo& info)
 	const int warpSelection = info.warpSelection;
 
 	const bool waterStage = stageManagerCurrent() == STAGE_WATER;
+	const bool spaceStage = stageManagerCurrent() == STAGE_SPACE;
+	const bool sigma1Stage = stageManagerCurrent() == STAGE_SIGMA1;
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	const u64 drawStarted = waterStage ? svcGetSystemTick() : 0;
 
@@ -590,6 +649,20 @@ u64 renderFrame(const FrameInfo& info)
 		waterstage::prepareMovingLights(player);
 		water::enemies::submitLights();
 		water::gimmicks::submitLights();
+	}
+	else if (spaceStage)
+	{
+		lighting::beginWaterLights();
+		space::enemies::submitLights();
+		space::gimmicks::submitLights();
+		space::submitLights();
+	}
+	else if (sigma1Stage)
+	{
+		lighting::beginWaterLights();
+		sigma1::enemies::submitLights();
+		sigma1::gimmicks::submitLights();
+		sigma1::submitLights();
 	}
 	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
 	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
@@ -623,6 +696,10 @@ u64 renderFrame(const FrameInfo& info)
 		air::drawParallax();
 	else if (waterStage)
 		waterstage::drawParallax();
+	else if (spaceStage)
+		space::drawParallax();
+	else if (sigma1Stage)
+		sigma1::drawParallax();
 	drawStageBackground(255 - backgroundShade, desertTerrainBrightness);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
@@ -678,23 +755,44 @@ u64 renderFrame(const FrameInfo& info)
 		waterstage::drawCollectibles(gameplayImages, offsetX, offsetY);
 		upgradePodDraw(offsetX, offsetY);
 	}
+	else if (spaceStage)
+	{
+		// Landscape lamps use z=0 in Godot. X's character is at z=5.
+		space::gimmicks::drawLamps(offsetX, offsetY);
+		collectiblesDraw(gameplayImages, offsetX, offsetY);
+		space::drawPickups(gameplayImages, offsetX, offsetY);
+		space::gimmicks::draw(offsetX, offsetY);
+		upgradePodDraw(offsetX, offsetY, space::drawPodShell);
+	}
+	else if (sigma1Stage)
+	{
+		sigma1::drawPickups(gameplayImages, offsetX, offsetY);
+		sigma1::gimmicks::draw(offsetX, offsetY);
+	}
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
 	if ((podPose || (player.invulnTimer / 4) % 2 == 0) && vileOutroPose() != 5 && !bossDeathPlayerHidden() &&
 	    !(snowStage && snow::enemies::rideHidesPlayer(player)) &&
-	    !(trainStage && train::enemies::rideHidesPlayer(player)))
+	    !(trainStage && train::enemies::rideHidesPlayer(player)) &&
+	    !(spaceStage && space::enemies::rideHidesPlayer(player)) &&
+	    !(sigma1Stage && sigma1::enemies::rideHidesPlayer(player)))
 	{
 		const bool waterLight = waterStage && waterstage::terrainLightsVisible() &&
 		                        gameState.currentWeapon == WEAPON_BUSTER;
-		const u32 lightTint = waterStage && !waterLight ? waterstage::playerLightTint(player) : 0;
-		const u8 playerShade = waterStage && !waterLight && !lightTint ? waterstage::playerShade(player) : 0;
+		const bool spaceLight = (spaceStage || sigma1Stage) && gameState.lightsEnabled &&
+		                        gameState.currentWeapon == WEAPON_BUSTER;
+		const u32 lightTint = spaceLight ? (sigma1Stage ? sigma1::playerLightTint(player) : space::playerLightTint(player)) :
+		                      waterStage && !waterLight ? waterstage::playerLightTint(player) : 0;
+		const u8 playerShade = (spaceStage || sigma1Stage) && !spaceLight
+		                     ? (sigma1Stage ? sigma1::playerShade(player) : space::playerShade(player))
+		                     : waterStage && !waterLight && !lightTint ? waterstage::playerShade(player) : 0;
 		if (playerShade)
 		{
 			C2D_Flush();
 			C2D_Fade(C2D_Color32(0, 0, 0, playerShade));
 		}
-		drawSprite(animIndex, frameIndex, &player, lightTint, waterLight);
+		drawSprite(animIndex, frameIndex, &player, lightTint, waterLight, spaceLight);
 		if (playerShade)
 		{
 			C2D_Flush();
@@ -718,6 +816,10 @@ u64 renderFrame(const FrameInfo& info)
 		air::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (waterStage)
 		water::enemies::draw(gameplayImages, offsetX, offsetY);
+	else if (spaceStage)
+		space::enemies::draw(gameplayImages, offsetX, offsetY);
+	else if (sigma1Stage)
+		sigma1::enemies::draw(gameplayImages, offsetX, offsetY);
 	pickupsDraw(gameplayImages, offsetX, offsetY);
 	if (introStage)
 	{
@@ -739,6 +841,8 @@ u64 renderFrame(const FrameInfo& info)
 		air::boss::draw(offsetX, offsetY);
 	else if (waterStage)
 		water::boss::draw(offsetX, offsetY);
+	else if (spaceStage)
+		space::boss::draw(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
@@ -749,7 +853,7 @@ u64 renderFrame(const FrameInfo& info)
 		upgradePodDrawEffects(offsetX, offsetY);
 		feDrawDoors((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	}
-	if (swampStage || snowStage || desertStage || trainStage || airStage || waterStage)
+	if (swampStage || snowStage || desertStage || trainStage || airStage || waterStage || spaceStage)
 		upgradePodDrawEffects(offsetX, offsetY);
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
@@ -758,9 +862,16 @@ u64 renderFrame(const FrameInfo& info)
 		desert::boss::drawBlastEffects(offsetX, offsetY);
 	else if (waterStage)
 		water::boss::drawFlashes(offsetX, offsetY);
+	else if (spaceStage)
+	{
+		space::enemies::drawFlames(offsetX, offsetY);
+		space::boss::drawFlashes(offsetX, offsetY);
+	}
+	else if (sigma1Stage)
+		sigma1::enemies::drawFlames(offsetX, offsetY);
 	bossDeathDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 	/* Lights affect the world only: composed before the HUD, dialogue and pause menu. */
-	if (!waterStage)
+	if (!waterStage && !spaceStage && !sigma1Stage)
 		lightingComposite();
 	if (fireStage)
 	{
@@ -797,6 +908,10 @@ u64 renderFrame(const FrameInfo& info)
 			snow::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
 		else if (trainStage)
 			train::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
+		else if (spaceStage)
+			space::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
+		else if (sigma1Stage)
+			sigma1::enemies::rideDrawHud((float)VIEW_X, (float)VIEW_Y);
 	}
 	if (introStage)
 	{
@@ -822,6 +937,8 @@ u64 renderFrame(const FrameInfo& info)
 		air::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	else if (waterStage)
 		water::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	else if (spaceStage)
+		space::boss::drawHud(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	dialogDraw((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);

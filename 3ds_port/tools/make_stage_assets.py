@@ -385,7 +385,7 @@ def rasterize_shape(points):
 # --------------------------------------------------------------------------
 # The atlas
 # --------------------------------------------------------------------------
-def build_atlas(cells_by_layer, tileset: Tileset):
+def build_atlas(cells_by_layer, tileset: Tileset, *, ticks_per_frame=1):
     """Bake the stage atlas, cell indices and ambient animation tables."""
     images: dict[int, Image.Image] = {}
     atlases: dict[int, Image.Image] = {}
@@ -449,13 +449,13 @@ def build_atlas(cells_by_layer, tileset: Tileset):
                     index = bake_tile((source, atlas_x + frame % columns,
                                        atlas_y + frame // columns, alternative))
                     seconds = float(props[f"frame_{frame}/duration"]) / speed
-                    frames.append((index, max(1, round(60 * seconds))))
+                    frames.append((index, max(1, round(60 * ticks_per_frame * seconds))))
                 clips[key] = (first, count)
             first, count = clips[key]
             phase = 0
             if props.get("mode") == "1":
                 total_ticks = sum(ticks for _, ticks in frames[first:first + count])
-                phase = phase_rng.randrange(total_ticks)
+                phase = phase_rng.randrange(0, total_ticks, ticks_per_frame)
             slot_key = (key, phase)
             if slot_key not in slots:
                 slot = len(pictures)

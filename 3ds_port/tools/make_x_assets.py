@@ -53,6 +53,7 @@ BUSTER_X, BUSTER_Y = 414, 0
 BUSTER2_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Buster2.png")
 GLOVE_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Gloves.png")
 BOOT_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Boots.png")
+CHEST2_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Chest2.png")
 BUSTER2_X, BUSTER2_Y = 414, 88
 BUSTER_OVERLAYS = (
     ("x_buster", BUSTER_SHEET, BUSTER_X, BUSTER_Y),
@@ -420,7 +421,7 @@ def write_header(frames: list[dict], animations: list[dict]) -> None:
         "struct XBusterOverlay { u16 x, y, w, h; s16 dx2, dy2; };",
     ]
     for name, sheet, x, y in (*BUSTER_OVERLAYS, ("x_gloves", GLOVE_SHEET, 0, 0),
-                              ("x_boots", BOOT_SHEET, 0, 0)):
+                              ("x_boots", BOOT_SHEET, 0, 0), ("x_chest2", CHEST2_SHEET, 0, 0)):
         lines.extend([f"static const XBusterOverlay {name}[X_FRAME_COUNT] =", "{"])
         lines.extend("\t{ %d, %d, %d, %d, %d, %d }," % row
                      for row in buster_overlays(frames, animations, sheet, x, y))

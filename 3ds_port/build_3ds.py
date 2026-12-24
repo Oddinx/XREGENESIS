@@ -199,6 +199,21 @@ def build_water_assets(devkitpro):
         subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
 
+def build_space_assets(devkitpro):
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    for name in ("make_space_stage_assets.py", "make_space_boss_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / name)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
+def build_sigma1_assets(devkitpro):
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    command = [sys.executable, str(ROOT / "tools" / "make_sigma1_stage_assets.py")]
+    print("+ " + " ".join(command))
+    subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
 def build_gameplay_assets(devkitpro):
     """Pack the health bar and enemies and extract Intro Stage spawn markers."""
     command = [sys.executable, str(ROOT / "tools" / "make_gameplay_assets.py")]
@@ -255,7 +270,7 @@ def build_boss_warning_assets(devkitpro):
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
 def build_weapon_obtain_assets(devkitpro):
-    """Pack the weapon obtain screens through Water."""
+    """Pack the weapon obtain screens through Space."""
     command = [sys.executable, str(ROOT / "tools" / "make_weapon_obtain_assets.py")]
     print("+ " + " ".join(command))
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
@@ -363,6 +378,8 @@ def main():
     build_train_assets(devkitpro)
     build_air_assets(devkitpro)
     build_water_assets(devkitpro)
+    build_space_assets(devkitpro)
+    build_sigma1_assets(devkitpro)
     build_gameplay_assets(devkitpro)
     build_props_assets(devkitpro)
     build_beeblader_assets(devkitpro)

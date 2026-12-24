@@ -8,6 +8,7 @@
 #include "air_stage.h"
 #include "boss_air.h"
 #include "boss_water.h"
+#include "boss_space.h"
 #include "stage_manager.h"
 #include "stage.h"
 #include "props.h"
@@ -26,6 +27,7 @@
 #include "train_progression.h"
 #include "train_stage.h"
 #include "game_state.h"
+#include "player_kick.h"
 #include "player_punch.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
@@ -48,6 +50,15 @@
 #include "water_stage.h"
 #include "water_gimmicks.h"
 #include "water_enemies.h"
+#include "space_art.h"
+#include "space_enemies.h"
+#include "space_gimmicks.h"
+#include "space_progression.h"
+#include "space_stage.h"
+#include "sigma1_art.h"
+#include "sigma1_enemies.h"
+#include "sigma1_gimmicks.h"
+#include "sigma1_stage.h"
 
 namespace {
 
@@ -88,6 +99,11 @@ constexpr UpgradePodDef WATER_POD = {
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(WATER_POD_LOCKED), upgradePodDialog(WATER_POD_UNLOCKED),
 	1.0f, "upgradingNormal", "upgradeBoots", nullptr, playerAirDashPodDemo,
 };
+constexpr UpgradePodDef SPACE_POD = {
+	SPACE_POD_X, SPACE_POD_Y, false, UPGRADE_CHEST2, 15,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SPACE_POD_LOCKED), upgradePodDialog(SPACE_POD_UNLOCKED),
+	1.0f, "upgradingNormal", "upgradeChest2", nullptr, playerKickPodDemo,
+};
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
 } // namespace
@@ -101,6 +117,10 @@ static C3D_Tex s_airTextures[sizeof(airTextures) / sizeof(*airTextures)];
 static unsigned s_airTexturesLoaded;
 static C3D_Tex s_waterTextures[sizeof(waterTexturePaths) / sizeof(*waterTexturePaths)];
 static unsigned s_waterTexturesLoaded;
+static C3D_Tex s_spaceTextures[sizeof(spaceTexturePaths) / sizeof(*spaceTexturePaths)];
+static unsigned s_spaceTexturesLoaded;
+static C3D_Tex s_sigma1Textures[sizeof(sigma1TexturePaths) / sizeof(*sigma1TexturePaths)];
+static unsigned s_sigma1TexturesLoaded;
 static bool s_bgLoaded;
 static bool s_bgAnimLoaded;
 static bool s_trainMountainLoaded;
@@ -222,6 +242,40 @@ static bool loadWater()
 	       water::enemies::load() && water::boss::load();
 }
 
+static bool loadSpace()
+{
+	if (!stageLoadFrom("romfs:/space_stage.bin", "romfs:/space_tiles.t3x", true))
+		return false;
+	for (const char* path : spaceTexturePaths)
+	{
+		if (!texLoad(path, s_spaceTextures[s_spaceTexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_spaceTexturesLoaded;
+	}
+	return upgradePodLoad(SPACE_POD) && upgradePodSolids(s_podSolids) &&
+	       space::load(s_spaceTextures) && space::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       swamp::enemies::load() && desert::enemies::load() && air::enemies::load() &&
+	       space::enemies::load() && space::boss::load();
+}
+
+static bool loadSigma1()
+{
+	if (!stageLoadFrom("romfs:/sigma1_stage.bin", "romfs:/sigma1_tiles.t3x", true))
+		return false;
+	for (const char* path : sigma1TexturePaths)
+	{
+		if (!texLoad(path, s_sigma1Textures[s_sigma1TexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_sigma1TexturesLoaded;
+	}
+	return sigma1::load(s_sigma1Textures) && sigma1::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       swamp::enemies::load() && snow::enemies::load() && desert::enemies::load() &&
+	       train::enemies::load() && air::enemies::load() && water::enemies::load() &&
+	       sigma1::enemies::load();
+}
+
 bool stageManagerLoad(StageId id)
 {
 	stageManagerUnload();
@@ -236,6 +290,8 @@ bool stageManagerLoad(StageId id)
 		case STAGE_TRAIN: ok = loadTrain(); break;
 		case STAGE_AIR: ok = loadAir(); break;
 		case STAGE_WATER: ok = loadWater(); break;
+		case STAGE_SPACE: ok = loadSpace(); break;
+		case STAGE_SIGMA1: ok = loadSigma1(); break;
 		default: break;
 	}
 	if (!ok)
@@ -250,7 +306,7 @@ bool stageManagerLoad(StageId id)
 		return false;
 	}
 	if (id == STAGE_SWAMP || id == STAGE_SNOW || id == STAGE_DESERT || id == STAGE_TRAIN ||
-	    id == STAGE_AIR || id == STAGE_WATER)
+	    id == STAGE_AIR || id == STAGE_WATER || id == STAGE_SPACE)
 		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
 	return true;
 }
@@ -259,6 +315,17 @@ void stageManagerUnload()
 {
 	water::clear();
 	lightingExit();
+	sigma1::enemies::exit();
+	sigma1::gimmicks::exit();
+	sigma1::exit();
+	while (s_sigma1TexturesLoaded)
+		C3D_TexDelete(&s_sigma1Textures[--s_sigma1TexturesLoaded]);
+	space::boss::exit();
+	space::enemies::exit();
+	space::gimmicks::exit();
+	space::exit();
+	while (s_spaceTexturesLoaded)
+		C3D_TexDelete(&s_spaceTextures[--s_spaceTexturesLoaded]);
 	water::boss::exit();
 	water::enemies::exit();
 	water::gimmicks::exit();

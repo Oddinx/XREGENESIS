@@ -168,6 +168,8 @@ typedef struct
 	float punchStartY;
 	int punchTicks, punchRecovery, punchCooldown;
 	bool punchSpent;
+	bool kickActive, kickSpent;
+	int kickRecovery, kickLandTimer;
 	uint32_t punchContacts[8];
 	int punchContactCount;
 

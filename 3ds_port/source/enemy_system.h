@@ -33,7 +33,7 @@ struct StageEnemySet
 	bool flashRefresh;         // a hit always restarts the white flash (Fire)
 	bool hitSfxOnKill;         // the hit sound and flash also play on the killing hit (Intro)
 	bool shotsBeforeEnemies;   // enemy shots update before the enemies (Intro)
-	bool flameLoop;            // flameBox enemies drive the fire loop sound (Fire)
+	bool flameLoop;            // submit the enemy flame volume immediately (Fire)
 	bool (*spawnAllowed)(const EnemySpawn&);
 	float hitFlashBlend;      // zero keeps the stage's existing tint
 	bool trainWeaponHits;     // enable WEAPON_TRAIN through the shared target
@@ -49,7 +49,9 @@ const StageEnemySet* enemySystemSet();   // the bound stage, null before the fir
 void enemySystemBind(const StageEnemySet& set, bool opening);
 void enemySystemUnbind();
 bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player);
-void enemySystemUpdate(const Player& player, float dt);
+// Returns the flame sound volume so stages with another source can merge it before playback.
+float enemySystemUpdate(const Player& player, float dt);
+void enemyPlayFlameLoop(float volume);
 void enemySystemDamagePlayer(Player* player);
 void enemySystemDraw(const C2D_Image* images, float ox, float oy, unsigned tick);
 int enemySystemActiveCount();

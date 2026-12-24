@@ -171,7 +171,7 @@ void updateVictory(int playerFrame)
 		enterPhase(s_def->updateDemo ? Phase::Demo : Phase::Complete);
 }
 
-void drawAnim(const SpriteAnim& anim, float x, float y)
+void drawAnim(const SpriteAnim& anim, float x, float y, UpgradePodShellDraw drawShell = nullptr)
 {
 	const PodStep& step = POD_STEPS[POD_ANIMS[anim.id].start + anim.frame];
 	if (step.rect < 0)
@@ -183,7 +183,11 @@ void drawAnim(const SpriteAnim& anim, float x, float y)
 		  facing * sub.width, (float)sub.height },
 		{ sub.width * 0.5f, sub.height * 0.5f }, 0.0f, 0.0f
 	};
-	C2D_DrawImage({ &s_texture, &sub }, &params, nullptr);
+	const C2D_Image image = { &s_texture, &sub };
+	if (drawShell)
+		drawShell(image, params, s_top.frame);
+	else
+		C2D_DrawImage(image, &params, nullptr);
 }
 
 } // namespace
@@ -328,16 +332,16 @@ bool upgradePodSolids(collision::Rect (&rects)[UPGRADE_POD_SOLID_COUNT])
 	return true;
 }
 
-void upgradePodDraw(float ox, float oy)
+void upgradePodDraw(float ox, float oy, UpgradePodShellDraw drawShell)
 {
 	if (!s_def)
 		return;
 	const float x = ox + s_def->x, y = oy + s_def->y;
 	if (s_cainVisible)
 		drawAnim(s_cain, x, y + CAIN_Y);
-	drawAnim(s_body, x, y + BODY_Y);
+	drawAnim(s_body, x, y + BODY_Y, drawShell);
 	if (s_phase != Phase::Installing && s_phase != Phase::Victory)
-		drawAnim(s_top, x, y + TOP_Y);
+		drawAnim(s_top, x, y + TOP_Y, drawShell);
 }
 
 void upgradePodDrawEffects(float ox, float oy)

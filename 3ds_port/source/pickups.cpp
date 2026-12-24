@@ -122,15 +122,23 @@ void pickupsTryDropExtraLife(float x, float y)
 		spawnRisingPickup(PICKUP_EXTRA_LIFE, x, y, EXTRA_LIFE_TICKS);
 }
 
+void pickupsTryDropPropHealth(float x, float y)
+{
+	const unsigned roll = (nextRandom() >> 16) % 100;
+	if (roll < 30 || roll >= 80)
+		spawnPickup(x, y, roll >= 80 ? PICKUP_HEALTH_LARGE : PICKUP_HEALTH_SMALL);
+}
+
 void pickupsTryDrop(float x, float y, bool fromProp)
 {
-	const uint32_t random = nextRandom();
-	const unsigned roll = fromProp ? (random >> 16) % 100 : random >> 28;
-	/* The health roll of the port, kept as it was: a prop drops on 30 of 100 rolls, an enemy on
-	 * 4 of 16, and the first of them is always the large pickup. */
-	if (fromProp ? (roll < 30 || roll >= 80) : roll < 4)
-		spawnPickup(x, y, (fromProp ? roll >= 80 : roll == 0) ? PICKUP_HEALTH_LARGE
-		                                                      : PICKUP_HEALTH_SMALL);
+	if (fromProp)
+		pickupsTryDropPropHealth(x, y);
+	else
+	{
+		const unsigned roll = nextRandom() >> 28;
+		if (roll < 4)
+			spawnPickup(x, y, roll == 0 ? PICKUP_HEALTH_LARGE : PICKUP_HEALTH_SMALL);
+	}
 	tryDropWeaponEnergy(x, y);
 }
 

@@ -22,6 +22,22 @@ namespace fireEnemy {
 
 extern const EnemyDef SWAMP_METALL_DEF;
 extern const EnemyDef BAR_DEF;
+extern const EnemyDef CANNON_DEF;
+extern const EnemyDef HOGAN_DEF;
+struct HoganFlameProfile
+{
+	float halfWidth, halfHeight, spread;
+	float minSpeed, maxSpeed, minScale, maxScale;
+	float speedScale, gravityY;
+	float minAnimSpeed, maxAnimSpeed;
+	int lifetimeTicks, lifetimeVariation, capacity;
+	float colorStop, colors[3][4];
+};
+
+void hoganFlamesReset();
+void hoganFlamesReset(const HoganFlameProfile& profile);
+void hoganFlamesUpdate(float dt);
+void hoganFlamesDraw(float ox, float oy);
 // The callbacks dispatch SHOT_METALL and SHOT_WALL_CANNON by Shot::kind.
 const ShotDef& metallShotDef();
 void spawnFeShot(bool cannon, float x, float y, float vx, float vy);
@@ -34,6 +50,8 @@ bool feLoadAtlas(TextureMemory memory);
 namespace desert::enemies {
 
 extern const EnemyDef SPINE_DEF;
+extern const EnemyDef TURN_CANNON_DEF;
+extern const EnemyDef SPIKE_ROLLER_DEF;
 void setShotDefs(ShotDef* shots);
 
 }
@@ -59,6 +77,24 @@ void setShotDefs(ShotDef (&defs)[SHOT_KIND_COUNT]);
 namespace train::enemies {
 
 extern const EnemyDef COPTER_DEF;
+extern const EnemyDef HEAD_BANGER_DEF;
 extern const ShotDef COPTER_BOMB_DEF;
+extern const ShotDef CANNON_BALL_DEF;
+
+}
+
+namespace air::enemies {
+
+extern const EnemyDef JAMMINGER_DEF;
+
+}
+
+namespace water::enemies {
+
+extern const EnemyDef CLAM_DEF;
+extern const EnemyDef PROP_FISH_DEF;
+extern const EnemyDef VICTOROID_DEF;
+extern const ShotDef CLAM_SHOT_DEF;
+extern const ShotDef VICTOROID_SHOT_DEF;
 
 }

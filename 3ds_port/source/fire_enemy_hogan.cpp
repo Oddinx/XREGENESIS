@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "audio.h"
+#include "enemy_catalog.h"
 #include "enemy_common.h"
 #include "enemy_spiky.h"
 #include "fire_enemy_internal.h"
@@ -17,18 +18,28 @@ namespace fireEnemy {
 namespace {
 
 constexpr int HOGAN_HP = 12;
-constexpr int MAX_FE_FLAMES = 48;
+constexpr int MAX_HOGAN_FLAMES = 128;
+constexpr HoganFlameProfile FIRE_FLAME_PROFILE = {
+	16.0f, 3.0f, 7.0f,
+	83.0f, 98.0f, 0.7f, 1.85f,
+	1.0f, -250.0f,
+	1.0f, 1.0f,
+	24, 10, 48,
+	0.38f, { { 255, 255, 255, 255 }, { 201, 48, 0, 225 }, { 255, 188, 60, 0 } },
+};
 constexpr WalkerBody HOGAN_BODY = { 11.0f, 34, 0.0f, 0.0f };
 
 struct FlameParticle
 {
 	float x, y, vx, vy;
-	float scale;
+	float scale, animSpeed;
 	int age;
 	int maxAge;
 };
 
-FlameParticle s_flames[MAX_FE_FLAMES];
+FlameParticle s_flames[MAX_HOGAN_FLAMES];
+const HoganFlameProfile* s_flameProfile = &FIRE_FLAME_PROFILE;
+int s_flameCapacity = FIRE_FLAME_PROFILE.capacity;
 int s_nextFlame;
 uint32_t s_feRng = 0x51F15EEDu;
 
@@ -46,21 +57,28 @@ float feRand01()
 
 void spawnFlameParticle(float x, float y, float deg)
 {
+	const auto& profile = *s_flameProfile;
 	float rad = deg * 0.017453292f;
-	float spread = (feRand01() - 0.5f) * 14.0f * 0.017453292f;
+	float spread = (feRand01() * 2.0f - 1.0f) * profile.spread * 0.017453292f;
 	float a = rad + spread;
-	float boxU = (feRand01() * 2.0f - 1.0f) * 16.0f;
-	float boxV = (feRand01() * 2.0f - 1.0f) * 3.0f;
+	float boxU = (feRand01() * 2.0f - 1.0f) * profile.halfWidth;
+	float boxV = (feRand01() * 2.0f - 1.0f) * profile.halfHeight;
 	float c = cosf(rad), s = sinf(rad);
 	float px = x + boxU * c - boxV * s;
 	float py = y + boxU * s + boxV * c;
-	float spd = 83.0f + feRand01() * 15.0f;
+	float spd = profile.minSpeed + feRand01() * (profile.maxSpeed - profile.minSpeed);
 	float vx = -cosf(a) * spd;
 	float vy = -sinf(a) * spd;
-	float scale = 0.7f + feRand01() * 1.15f;
-	int life = 24 + (int)(feRand01() * 10.0f);
-	s_flames[s_nextFlame] = { px, py, vx, vy, scale, 0, life };
-	s_nextFlame = (s_nextFlame + 1) % MAX_FE_FLAMES;
+	float scale = profile.minScale + feRand01() * (profile.maxScale - profile.minScale);
+	int life = profile.lifetimeTicks;
+	if (profile.lifetimeVariation > 0)
+		life += static_cast<int>(feRand01() * profile.lifetimeVariation);
+	float animSpeed = profile.minAnimSpeed;
+	if (profile.maxAnimSpeed > profile.minAnimSpeed)
+		animSpeed += feRand01() * (profile.maxAnimSpeed - profile.minAnimSpeed);
+	s_flames[s_nextFlame] = { px, py, vx, vy, scale, animSpeed, 0, life };
+	if (++s_nextFlame == s_flameCapacity)
+		s_nextFlame = 0;
 }
 
 void updateHogan(Enemy& e, const Player& player, float dt)
@@ -169,14 +187,24 @@ const EnemyDef HOGAN_DEF = {
 
 void hoganFlamesReset()
 {
+	hoganFlamesReset(FIRE_FLAME_PROFILE);
+}
+
+void hoganFlamesReset(const HoganFlameProfile& profile)
+{
 	memset(s_flames, 0, sizeof(s_flames));
+	s_flameProfile = &profile;
+	s_flameCapacity = profile.capacity < MAX_HOGAN_FLAMES ? profile.capacity : MAX_HOGAN_FLAMES;
 	s_nextFlame = 0;
 }
 
 void hoganFlamesUpdate(float dt)
 {
-	for (FlameParticle& p : s_flames)
+	const float step = dt * s_flameProfile->speedScale;
+	const float rise = s_flameProfile->gravityY * step;
+	for (int i = 0; i < s_flameCapacity; ++i)
 	{
+		auto& p = s_flames[i];
 		if (p.maxAge <= 0)
 			continue;
 		if (++p.age >= p.maxAge)
@@ -184,18 +212,28 @@ void hoganFlamesUpdate(float dt)
 			p.maxAge = 0;
 			continue;
 		}
-		p.vy -= 250.0f * dt;
-		p.x += p.vx * dt;
-		p.y += p.vy * dt;
+		p.vy += rise;
+		p.x += p.vx * step;
+		p.y += p.vy * step;
 	}
 }
 
 void hoganFlamesDraw(float ox, float oy)
 {
 	bool hasFlames = false;
-	for (const FlameParticle& p : s_flames)
+	const auto& profile = *s_flameProfile;
+	for (int i = 0; i < s_flameCapacity; ++i)
 	{
+		const auto& p = s_flames[i];
 		if (p.maxAge <= 0)
+			continue;
+		const float t = static_cast<float>(p.age) / p.maxAge;
+		const int animFrame = static_cast<int>(t * p.animSpeed * FE_FLAME_FRAME_COUNT);
+		const int frame = animFrame < FE_FLAME_FRAME_COUNT ? animFrame : FE_FLAME_FRAME_COUNT - 1;
+		const C2D_Image img = feImage(feFlameRects[frame]);
+		const float w = img.subtex->width * p.scale, h = img.subtex->height * p.scale;
+		const float reach = (w > h ? w : h) * 0.5f + 1.0f;
+		if (!enemyNearView(p.x, p.y, reach))
 			continue;
 		if (!hasFlames)
 		{
@@ -203,32 +241,15 @@ void hoganFlamesDraw(float ox, float oy)
 			C2D_SetTintMode(C2D_TintMult);
 			hasFlames = true;
 		}
-		float t = (float)p.age / (float)p.maxAge;
-		int frame = (int)(t * FE_FLAME_FRAME_COUNT);
-		if (frame >= FE_FLAME_FRAME_COUNT)
-			frame = FE_FLAME_FRAME_COUNT - 1;
-		u8 r = 255, g = 255, b = 255, a = 255;
-		if (t < 0.38f)
-		{
-			float k = t / 0.38f;
-			r = (u8)(255.0f - k * 54.0f);
-			g = (u8)(255.0f - k * 207.0f);
-			b = (u8)(255.0f - k * 255.0f);
-			a = (u8)(255.0f - k * 30.0f);
-		}
-		else
-		{
-			float k = (t - 0.38f) / 0.62f;
-			r = (u8)(201.0f + k * 54.0f);
-			g = (u8)(48.0f + k * 140.0f);
-			b = (u8)(k * 60.0f);
-			a = (u8)(225.0f * (1.0f - k));
-		}
+		const int segment = t < profile.colorStop ? 0 : 1;
+		const float k = segment == 0 ? t / profile.colorStop
+		                             : (t - profile.colorStop) / (1.0f - profile.colorStop);
+		u8 rgba[4];
+		for (int channel = 0; channel < 4; ++channel)
+			rgba[channel] = static_cast<u8>(profile.colors[segment][channel] +
+			               (profile.colors[segment + 1][channel] - profile.colors[segment][channel]) * k);
 		C2D_ImageTint ptint;
-		C2D_PlainImageTint(&ptint, C2D_Color32(r, g, b, a), 1.0f);
-		C2D_Image img = feImage(feFlameRects[frame]);
-		float w = img.subtex->width * p.scale;
-		float h = img.subtex->height * p.scale;
+		C2D_PlainImageTint(&ptint, C2D_Color32(rgba[0], rgba[1], rgba[2], rgba[3]), 1.0f);
 		C2D_DrawImageAt(img, roundf(p.x + ox - w * 0.5f), roundf(p.y + oy - h * 0.5f),
 		                0.0f, &ptint, p.scale, p.scale);
 	}

@@ -20,6 +20,8 @@
 #include "train_tile_animations.h"
 #include "air_tile_animations.h"
 #include "water_tile_animations.h"
+#include "space_tile_animations.h"
+#include "sigma1_tile_animations.h"
 #include "tex_loader.h"
 
 /* The grids of the layers of the map. */
@@ -60,6 +62,8 @@ static constexpr int DESERT_TILE_ANIM_COUNT = sizeof(desertTileAnimations) / siz
 static constexpr int TRAIN_TILE_ANIM_COUNT = sizeof(trainTileAnimations) / sizeof(trainTileAnimations[0]);
 static constexpr int AIR_TILE_ANIM_COUNT = sizeof(airTileAnimations) / sizeof(airTileAnimations[0]);
 static constexpr int WATER_TILE_ANIM_COUNT = sizeof(waterTileAnimations) / sizeof(waterTileAnimations[0]);
+static constexpr int SPACE_TILE_ANIM_COUNT = sizeof(spaceTileAnimations) / sizeof(spaceTileAnimations[0]);
+static constexpr int SIGMA1_TILE_ANIM_COUNT = sizeof(sigma1TileAnimations) / sizeof(sigma1TileAnimations[0]);
 static constexpr int MAX_EXISTING_TILE_ANIMATIONS = INTRO_TILE_ANIM_COUNT > FIRE_TILE_ANIM_COUNT
                                                   ? INTRO_TILE_ANIM_COUNT : FIRE_TILE_ANIM_COUNT;
 static constexpr int MAX_WITH_SWAMP = SWAMP_TILE_ANIM_COUNT > MAX_EXISTING_TILE_ANIMATIONS
@@ -72,12 +76,17 @@ static constexpr int MAX_WITH_TRAIN = TRAIN_TILE_ANIM_COUNT > MAX_WITH_DESERT
                                    ? TRAIN_TILE_ANIM_COUNT : MAX_WITH_DESERT;
 static constexpr int MAX_WITH_AIR = AIR_TILE_ANIM_COUNT > MAX_WITH_TRAIN
                                    ? AIR_TILE_ANIM_COUNT : MAX_WITH_TRAIN;
-static constexpr int MAX_TILE_ANIMATIONS = WATER_TILE_ANIM_COUNT > MAX_WITH_AIR
-                                         ? WATER_TILE_ANIM_COUNT : MAX_WITH_AIR;
+static constexpr int MAX_WITH_WATER = WATER_TILE_ANIM_COUNT > MAX_WITH_AIR
+                                     ? WATER_TILE_ANIM_COUNT : MAX_WITH_AIR;
+static constexpr int MAX_WITH_SPACE = SPACE_TILE_ANIM_COUNT > MAX_WITH_WATER
+                                    ? SPACE_TILE_ANIM_COUNT : MAX_WITH_WATER;
+static constexpr int MAX_TILE_ANIMATIONS = SIGMA1_TILE_ANIM_COUNT > MAX_WITH_SPACE
+                                         ? SIGMA1_TILE_ANIM_COUNT : MAX_WITH_SPACE;
 static StageTilePlayback s_tilePlayback[MAX_TILE_ANIMATIONS];
 static const StageTileFrame* s_animFrames = stageTileFrames;
 static const StageTileAnimation* s_animTable = stageTileAnimations;
 static int s_animCount = INTRO_TILE_ANIM_COUNT;
+static int s_animTicksPerFrame = 1;
 
 /* ------------------------------------------------------------------ */
 /* Reading the numbers of the file                                    */
@@ -154,6 +163,7 @@ struct StageOffsets
 
 static void chooseTileAnimations(const char* mapPath)
 {
+	s_animTicksPerFrame = 1;
 	if (strstr(mapPath, "fire") != NULL)
 	{
 		s_animFrames = fireTileFrames;
@@ -195,6 +205,19 @@ static void chooseTileAnimations(const char* mapPath)
 		s_animFrames = waterTileFrames;
 		s_animTable = waterTileAnimations;
 		s_animCount = WATER_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "space_stage") != NULL)
+	{
+		s_animFrames = spaceTileFrames;
+		s_animTable = spaceTileAnimations;
+		s_animCount = SPACE_TILE_ANIM_COUNT;
+		s_animTicksPerFrame = SPACE_TILE_TICKS_PER_FRAME;
+	}
+	else if (strstr(mapPath, "sigma1_stage") != NULL)
+	{
+		s_animFrames = sigma1TileFrames;
+		s_animTable = sigma1TileAnimations;
+		s_animCount = SIGMA1_TILE_ANIM_COUNT;
 	}
 	else
 	{
@@ -436,14 +459,18 @@ void stageAdvanceTileAnimations()
 	for (int i = 0; i < s_animCount; ++i)
 	{
 		StageTilePlayback& playback = s_tilePlayback[i];
-		if (--playback.ticksLeft > 0)
+		playback.ticksLeft -= s_animTicksPerFrame;
+		if (playback.ticksLeft > 0)
 			continue;
 		const StageTileAnimation& anim = s_animTable[i];
-		if (++playback.frame == anim.first + anim.count)
-			playback.frame = anim.first;
-		const StageTileFrame& step = s_animFrames[playback.frame];
-		playback.ticksLeft = step.ticks;
-		s_tileRect[anim.slot] = s_tileRect[step.tile];
+		do
+		{
+			if (++playback.frame == anim.first + anim.count)
+				playback.frame = anim.first;
+			playback.ticksLeft += s_animFrames[playback.frame].ticks;
+		}
+		while (playback.ticksLeft <= 0);
+		s_tileRect[anim.slot] = s_tileRect[s_animFrames[playback.frame].tile];
 	}
 }
 

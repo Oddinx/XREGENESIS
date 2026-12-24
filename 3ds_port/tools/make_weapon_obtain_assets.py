@@ -78,6 +78,9 @@ AIR_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
 WATER_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
     FIRE_PALETTE, ("00623f", "00875e", "00de94", "c1008f", "ff66cd", "ff99cb", "181818")
 ))
+SPACE_PALETTE = tuple((base, bytes.fromhex(colour)) for (base, _), colour in zip(
+    FIRE_PALETTE, ("7a01c4", "a942ff", "b47fff", "008336", "00d34b", "95ff9f", "181818")
+))
 # The shader compares colours in the 0..1 range with a tolerance of 0.1.
 FIRE_TOLERANCE = 0.1 * 255.0
 
@@ -393,7 +396,7 @@ def build_obtain(weapon, palette, tex3ds):
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
     has_demo = weapon not in ("fire", "water")
-    scene_labels = weapon in ("desert", "train", "air", "water")
+    scene_labels = weapon in ("desert", "train", "air", "water", "space")
     has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
@@ -523,6 +526,7 @@ def main() -> int:
     build_obtain("train", TRAIN_PALETTE, tex3ds)
     build_obtain("air", AIR_PALETTE, tex3ds)
     build_obtain("water", WATER_PALETTE, tex3ds)
+    build_obtain("space", SPACE_PALETTE, tex3ds)
     return 0
 
 

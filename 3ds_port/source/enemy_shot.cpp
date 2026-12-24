@@ -103,3 +103,8 @@ Shot& enemyShotAt(int index)
 {
 	return s_shots[index];
 }
+
+int enemyShotsCapacity()
+{
+	return s_capacity;
+}

@@ -14,6 +14,8 @@
 #include "train_gimmicks.h"
 #include "air_gimmicks.h"
 #include "water_gimmicks.h"
+#include "space_gimmicks.h"
+#include "sigma1_gimmicks.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -28,6 +30,7 @@
 #include "boss_train.h"
 #include "boss_air.h"
 #include "boss_water.h"
+#include "boss_space.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -44,7 +47,7 @@ constexpr unsigned BOSS_TARGETS =
 	(1u << BUSTER_BEE_BLADER) | (1u << BUSTER_VILE) | (1u << BUSTER_INTRO_BOSS) |
 	(1u << BUSTER_FIRE_BOSS) | (1u << BUSTER_SWAMP_BOSS) | (1u << BUSTER_SNOW_BOSS) |
 	(1u << BUSTER_DESERT_BOSS) | (1u << BUSTER_TRAIN_BOSS) | (1u << BUSTER_AIR_BOSS) |
-	(1u << BUSTER_WATER_BOSS);
+	(1u << BUSTER_WATER_BOSS) | (1u << BUSTER_SPACE_BOSS);
 
 static bool isBossTarget(BusterTarget kind, int slot)
 {
@@ -126,7 +129,7 @@ const WeaponOps WEAPON_OPS[WEAPON_COUNT] = {
 	/* WEAPON_WATER  */ { waterWeaponReset, waterShoot, waterUpdateShot, nullptr, nullptr },
 	/* WEAPON_SNOW   */ { snowWeaponReset, snowShoot, snowUpdateShot, nullptr, nullptr },
 	/* WEAPON_DESERT */ { desertWeaponReset, desertShoot, desertUpdateShot, nullptr, nullptr },
-	/* WEAPON_SPACE  */ {},
+	/* WEAPON_SPACE  */ { spaceWeaponReset, spaceShoot, spaceUpdateShot, nullptr, nullptr },
 	/* WEAPON_SWAMP  */ { swampWeaponReset, swampShoot, swampUpdateShot, swampCanCharge, nullptr },
 };
 
@@ -481,6 +484,7 @@ static bool desertBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon)
 static bool trainBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { train::boss::hit(s.index, damage, weapon); return false; }
 static bool airBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { air::boss::hit(s.index, damage, weapon); return false; }
 static bool waterBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { water::boss::hit(s.index, damage, weapon); return false; }
+static bool spaceBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { space::boss::hit(s.index, damage, weapon); return false; }
 
 static int enemyShotDamageAt(int index, const PlayerShot& shot)
 {
@@ -514,6 +518,15 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_WATER_BOSS_ROCK */ { water::boss::traceRocks, [](int) { return 99; },
 	                              [](const BusterSweep& s, int, WeaponId) { water::boss::hitRock(s.index); return false; },
 	                              nullptr, nullptr },
+	/* BUSTER_SPACE_GIMMICK */ { space::gimmicks::trace, space::gimmicks::hp,
+	                             [](const BusterSweep& s, int damage, WeaponId weapon) {
+	                                 return space::gimmicks::hit(s.index, damage, weapon);
+	                             }, nullptr, nullptr },
+	/* BUSTER_SPACE_BOSS */ { space::boss::trace, space::boss::hp, spaceBossApplyAt, nullptr, space::boss::shotDamage, true },
+	/* BUSTER_SIGMA1_GIMMICK */ { sigma1::gimmicks::trace, sigma1::gimmicks::hp,
+	                              [](const BusterSweep& s, int damage, WeaponId weapon) {
+	                                  return sigma1::gimmicks::hit(s.index, damage, weapon);
+	                              }, nullptr, nullptr },
 };
 
 static void traceTargets(BusterSweep& sweep)
@@ -535,7 +548,9 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 		shot.swampHits |= (uint8_t)(1u << sweep.index);
 	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
 	    sweep.target == BUSTER_AIR_GIMMICK ||
-	    (sweep.target == BUSTER_WATER_GIMMICK && shot.kind != SHOT_SWAMP_SHIELD))
+	    ((sweep.target == BUSTER_WATER_GIMMICK || sweep.target == BUSTER_SPACE_GIMMICK ||
+	      sweep.target == BUSTER_SIGMA1_GIMMICK) &&
+	     shot.kind != SHOT_SWAMP_SHIELD))
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.trainBossHits |= 1u << sweep.index;
@@ -543,6 +558,8 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 		shot.airBossHit = true;
 	if (sweep.target == BUSTER_WATER_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.waterBossHit = true;
+	if (sweep.target == BUSTER_SPACE_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
+		shot.spaceBossHits |= (uint8_t)(1u << sweep.index);
 	// ShieldContacts already tracks overlap and lets the shield hit again on reentry.
 	if (sweep.part && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.multipartEnemyHits |= 1u << sweep.index;
@@ -602,7 +619,8 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
 		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
 		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits,
-		                      shot.multipartEnemyHits, 0, shot.trainBossHits, nullptr, shot.airBossHit, shot.waterBossHit };
+		                      shot.multipartEnemyHits, 0, shot.trainBossHits, nullptr, shot.airBossHit, shot.waterBossHit,
+		                      shot.kind, shot.spaceBossHits };
 		for (int i = 0; i < skipCount; ++i)
 		{
 			sweep.skipTarget[i] = skipTarget[i];
@@ -720,6 +738,65 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 }
 
 } // namespace weapons
+
+SpaceShotHit weaponsHitSpaceArmorShot(float fromX, float toX, float y, float halfW, float halfH,
+                                      int damage, int bossDamage, uint32_t (&gimmickHits)[DESERT_SHOT_HIT_WORDS],
+                                      float& impactX)
+{
+	if (!s_targetsEnabled)
+		return SpaceShotHit::None;
+
+	BusterTarget skipTarget[MAX_SHOT_HITS];
+	int skipIndex[MAX_SHOT_HITS];
+	int skipCount = 0;
+	bool pierced = false;
+
+	for (;;)
+	{
+		BusterSweep sweep = { fromX, toX, y, halfW, halfH,
+		                      toX >= fromX ? 1.0e9f : -1.0e9f,
+		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, 0, WEAPON_BUSTER, gimmickHits,
+		                      0, 0, 0, nullptr, false, false, SHOT_CHARGE1 };
+		for (int i = 0; i < skipCount; ++i)
+		{
+			sweep.skipTarget[i] = skipTarget[i];
+			sweep.skipIndex[i] = skipIndex[i];
+		}
+		sweep.skipCount = skipCount;
+		traceTargets(sweep);
+		if (sweep.target == BUSTER_NO_TARGET)
+			return pierced ? SpaceShotHit::Pierced : SpaceShotHit::None;
+
+		if (sweep.armored)
+		{
+			impactX = sweep.impactX;
+			audioPlaySfx(SFX_DEFLECT);
+			return SpaceShotHit::Protected;
+		}
+
+		const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
+		const int hp = hit.hp(sweep.index);
+		const bool boss = isBossTarget(sweep.target, sweep.index);
+		const int dealt = boss ? bossDamage : damage;
+		if (hit.apply(sweep, dealt, WEAPON_BUSTER))
+			feRefreshSolids();
+		if (sweep.target == BUSTER_SPACE_GIMMICK || sweep.target == BUSTER_SIGMA1_GIMMICK)
+			gimmickHits[sweep.index / 32] |= 1u << (sweep.index % 32);
+		audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
+
+		if (hp - dealt > 0)
+		{
+			impactX = sweep.impactX;
+			return SpaceShotHit::Stopped;
+		}
+		pierced = true;
+		if (skipCount >= MAX_SHOT_HITS)
+			return SpaceShotHit::Pierced;
+		skipTarget[skipCount] = sweep.target;
+		skipIndex[skipCount] = sweep.index;
+		++skipCount;
+	}
+}
 
 static void busterShoot(Player* p, const PlayerInput*, int charge)
 {

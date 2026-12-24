@@ -35,6 +35,8 @@ const char* playerAnimationName(const Player* p)
 		return "dying";
 	if (p->punchTicks || p->punchRecovery)
 		return "punch";
+	if (p->kickActive || p->kickRecovery)
+		return "kick";
 	if (p->state == PLAYER_LADDER)
 	{
 		if (p->ladderPose == LADDER_TOP_UP)
@@ -73,6 +75,8 @@ const char* playerAnimationName(const Player* p)
 
 	if (p->landTimer > 0)
 		return shoot ? "landingWhileShooting" : "landing";
+	if (p->kickLandTimer > 0 && p->onGround && p->state == PLAYER_IDLE)
+		return "kickLanding";
 
 	switch (p->state)
 	{

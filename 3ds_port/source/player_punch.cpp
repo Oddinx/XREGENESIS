@@ -114,8 +114,6 @@ bool playerUpdatePunch(Player& player, const PlayerInput& input, float dt, int w
 {
 	if (!(gameState.upgradesUnlocked & UPGRADE_ARM))
 		return false;
-	if (player.punchCooldown > 0)
-		--player.punchCooldown;
 	if (player.punchRecovery)
 	{
 		emitPunchParticles(player);

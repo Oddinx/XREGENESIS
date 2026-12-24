@@ -16,6 +16,8 @@
  *   STAGE_TRAIN: train_tiles.t3x + train_stage.bin, train_bg.t3x, train_bg_detail.t3x
  *   STAGE_AIR: air_tiles.t3x + air_stage.bin and Air parallax/prop atlases
  *   STAGE_WATER: water_tiles.t3x + water_stage.bin, parallax and lightmap
+ *   STAGE_SPACE: space_tiles.t3x + space_stage.bin and Space parallax/prop atlases
+ *   STAGE_SIGMA1: sigma1_tiles.t3x + sigma1_stage.bin and Sigma 1 parallax/prop atlases
  */
 #pragma once
 
@@ -32,6 +34,8 @@ enum StageId
 	STAGE_TRAIN,
 	STAGE_AIR,
 	STAGE_WATER,
+	STAGE_SPACE,
+	STAGE_SIGMA1,
 	STAGE_COUNT
 };
 

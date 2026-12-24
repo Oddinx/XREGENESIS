@@ -49,6 +49,12 @@ enum EnemyShotKind : unsigned char
 	SHOT_WATER_BOSS_BUBBLE,
 	SHOT_WATER_BOSS_ROCK,
 	SHOT_WATER_BOSS_FLASH,
+	SHOT_SPACE_BOSS_LASER,
+	SHOT_SPACE_BOSS_BALL,
+	SHOT_SPACE_BOSS_AIR_BALL,
+	SHOT_SPACE_BOSS_FLASH,
+	SHOT_SPACE_BOSS_SPAWN_ELECT,
+	SHOT_CATERKILLER,
 	// The Swamp and Snow encounters expect their shot tables to share the tail of this enum.
 	SHOT_SWAMP_PARACHUTE,
 	SHOT_SWAMP_HOMING,
@@ -89,3 +95,4 @@ void enemyShotsUpdate(const ShotDef* defs, float dt);
 void enemyShotsTouch(const ShotDef* defs, Player* player);
 void enemyShotsDraw(const ShotDef* defs, const C2D_Image* images, float ox, float oy);
 Shot& enemyShotAt(int index);
+int enemyShotsCapacity();

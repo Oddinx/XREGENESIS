@@ -237,6 +237,25 @@ WATER_SOURCES = tuple(
     for kind, prefix in (("standard", "hydro"), ("charged", "hydroCharged"))
 )
 
+SPACE_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_space_shot.tscn",
+        "animations": (("initialShot", "spaceStart"), ("default", "space"), ("shotHit", "spaceHit")),
+        "keep_blank_frames": True,
+    },
+    {
+        "scene": "scenes/FX/Shots/standard_space_shot2.tscn",
+        "animations": (("default", "spaceShard"), ("shotHit", "spaceShardHit")),
+        "keep_blank_frames": True,
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_space_shot.tscn",
+        "animations": (("initialShot", "spaceShieldStart"), ("default", "spaceShield"),
+                       ("deflect", "spaceShieldDeflect"), ("shotHit", "spaceShieldHit")),
+        "keep_blank_frames": True,
+    },
+)
+
 AIR_SOURCES = AIR_SHOT_SOURCES + (
     {
         "scene": "scenes/FX/punch_spark.tscn",
@@ -1087,6 +1106,40 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(water_frames)
     animations.extend(water_anims)
+
+    space_frames, space_anims = build_animation_list(SPACE_SOURCES)
+    ring_start = len(space_frames)
+    with Image.open(RESOURCES / "assets/sprites/Player/ChargedShots/chargedSpaceShot2.png") as src:
+        ring_img = src.convert("RGBA")
+    space_frames.append({"image": ring_img, "w": ring_img.width, "h": ring_img.height, "duration": 1000})
+    space_anims.append({"name": "spaceShieldRing", "start": ring_start, "count": 1, "loop": 0, "speed": 1.0})
+    light_frames["FX_SPACE_FIRST_FRAME"] = len(frames)
+    light_frames["FX_SPACE_CHEST2_FRAME"] = len(frames) + len(space_frames)
+    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Chest2.png") as src:
+        chest2 = bake_ambient(src.convert("RGBA"))
+    space_width, space_height = 512, 128
+    space_places = pack_frames(space_frames, space_width - chest2.width - 1, space_height - 1)
+    assert space_places is not None, "Space shots and Chest2 armor must fit in the 512x128 atlas"
+    light_frames["FX_SPACE_ATLAS_WIDTH"] = space_width
+    light_frames["FX_SPACE_ATLAS_HEIGHT"] = space_height
+    space_atlas = Image.new("RGBA", (space_width, space_height))
+    assert chest2.width < space_width and chest2.height < space_height
+    space_atlas.paste(chest2, (0, 0))
+    space_images = {}
+    for index, frame in enumerate(space_frames):
+        x, y = space_places[index]
+        x += chest2.width
+        assert x + frame["w"] < space_width and y + frame["h"] < space_height
+        frame["x"], frame["y"] = x, y
+        space_atlas.paste(bake_ambient(frame_image(frame, space_images)), (x, y))
+    space_frames.append({"x": 0, "y": 0, "w": chest2.width, "h": chest2.height, "duration": 0})
+    space_png = BUILD_DIR / "space_weapon_fx.png"
+    space_atlas.save(space_png)
+    pack_texture(space_png, tex3ds, ROMFS_DIR / "space_weapon_fx.t3x", "rgba5551")
+    for anim in space_anims:
+        anim["start"] += len(frames)
+    frames.extend(space_frames)
+    animations.extend(space_anims)
     write_header(frames, animations, size, light_frames)
     (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
 

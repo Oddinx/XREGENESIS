@@ -106,6 +106,10 @@ void waterWeaponReset();
 void waterShoot(Player* player, const PlayerInput*, int charge);
 bool waterUpdateShot(PlayerShot& shot, const Player*, float dt);
 
+void spaceWeaponReset();
+void spaceShoot(Player* player, const PlayerInput*, int charge);
+bool spaceUpdateShot(PlayerShot& shot, const Player*, float dt);
+
 void chargeBeamReset();
 void chargeBeamShoot(Player* player);
 bool chargeBeamUpdate(PlayerShot& shot, float dt);

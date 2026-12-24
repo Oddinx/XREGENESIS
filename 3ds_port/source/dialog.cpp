@@ -57,6 +57,7 @@ u32 speakerColor(int speaker)
 		case DLG_RAIL_RACCOON: return C2D_Color32(220, 114, 105, 255);
 		case DLG_SKYBLADE: return C2D_Color32(87, 174, 171, 255);
 		case DLG_HYDRO: return C2D_Color32(90, 205, 203, 255);
+		case DLG_STELLAR: return C2D_Color32(114, 195, 95, 255);
 		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
 		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
 		default: return C2D_Color32(69, 126, 255, 255);
@@ -102,6 +103,15 @@ int mugshotRect(int speaker)
 			const int t = (s_ticks * 4) % 447;
 			return t < 360 ? DLG_RECT_HYDRO_0 :
 			       t >= 384 && t < 423 ? DLG_RECT_HYDRO_3 : DLG_RECT_HYDRO_2;
+		}
+		case DLG_STELLAR:
+		{
+			// stellarPrimeMugshot.tres: 6 fps talk and a four-cel blink at 8 fps (12, 0.8, 1.3, 0.8).
+			if (typing())
+				return DLG_RECT_STELLAR_0 + ((s_ticks / 10) % 2);
+			const int t = s_ticks % 112;
+			return t < 90 ? DLG_RECT_STELLAR_0 :
+			       t >= 96 && t < 106 ? DLG_RECT_STELLAR_3 : DLG_RECT_STELLAR_2;
 		}
 		case DLG_ZERO:
 		{
@@ -165,6 +175,13 @@ void drawText(const char* text, int shown, float x0, float y0, u32 color,
 	startRow();
 	for (int i = 0; i < shown;)
 	{
+		if (text[i] == '\n')
+		{
+			y += LINE_HEIGHT;
+			startRow();
+			++i;
+			continue;
+		}
 		if (text[i] == ' ')
 		{
 			x += glyphAdvance(' ');
@@ -173,7 +190,7 @@ void drawText(const char* text, int shown, float x0, float y0, u32 color,
 		}
 		int end = i;
 		float width = 0.0f;
-		while (text[end] && text[end] != ' ')
+		while (text[end] && text[end] != ' ' && text[end] != '\n')
 			width += glyphAdvance(text[end++]);
 		if (x > rowLeft && x + width > rowRight)
 		{

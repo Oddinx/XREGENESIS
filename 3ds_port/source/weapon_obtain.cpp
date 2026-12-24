@@ -18,6 +18,7 @@
 #include "weapon_obtain_snow_data.h"
 #include "weapon_obtain_swamp_data.h"
 #include "weapon_obtain_train_data.h"
+#include "weapon_obtain_space_data.h"
 #include "weapons.h"
 
 using namespace gameview;
@@ -54,6 +55,8 @@ constexpr int WATER_STOP_RUNNING_TICK = 596;
 constexpr int WATER_SHOT_TICKS[] = { 662, 685, 721 };
 constexpr int WATER_END_TICK = 1022;
 constexpr int WATER_TITLE_OUT_END = 790;
+constexpr int SPACE_SPAWN_TICK = 630;
+constexpr int SPACE_END_TICK = 1018;
 
 /* The three volleys of the demonstration tilt straight, down and up (fire_shot_count). */
 constexpr int SHOT_TYPES[3] = { 0, 1, -1 };
@@ -169,6 +172,11 @@ constexpr DemoBat AIR_BAT_SPAWNS[] = {
 	{ X_CENTER_X - 120.0f, 115.0f - 20.0f, 0, 0, true, {} },
 	{},
 };
+constexpr DemoBat SPACE_BAT_SPAWNS[] = {
+	{ X_CENTER_X + 110.0f, 115.0f, 0, 0, true, {} },
+	{ X_CENTER_X + 160.0f, 115.0f + 4.0f, 0, 0, true, {} },
+	{},
+};
 DemoBat s_bats[3];
 
 struct RewardAtlas
@@ -238,8 +246,16 @@ const RewardAtlas WATER_ATLAS = {
 static_assert(X_FRAME_COUNT == sizeof(waterobtain::woXFrames) / sizeof(*waterobtain::woXFrames));
 static_assert(X_FRAME_COUNT == sizeof(trainobtain::woXFrames) / sizeof(*trainobtain::woXFrames));
 static_assert(BAT_FRAME_COUNT == sizeof(trainobtain::woBatRects) / sizeof(*trainobtain::woBatRects));
+const RewardAtlas SPACE_ATLAS = {
+	"romfs:/weapon_obtain_space.t3x", TextureMemory::Ram, spaceobtain::WO_ATLAS_WIDTH, spaceobtain::WO_ATLAS_HEIGHT,
+	spaceobtain::woXFrames, spaceobtain::woXAnims, spaceobtain::woStarRect, spaceobtain::woStripRect,
+	spaceobtain::woShadowRect, spaceobtain::woBatRects, nullptr, &spaceobtain::woObtainedRect, &spaceobtain::woTitleRect,
+	spaceobtain::WO_OBTAINED_X, spaceobtain::WO_OBTAINED_Y, spaceobtain::WO_TITLE_X, spaceobtain::WO_TITLE_Y,
+};
+static_assert(X_FRAME_COUNT == sizeof(spaceobtain::woXFrames) / sizeof(*spaceobtain::woXFrames));
+static_assert(BAT_FRAME_COUNT == sizeof(spaceobtain::woBatRects) / sizeof(*spaceobtain::woBatRects));
 const RewardAtlas* const REWARD_ATLASES[WEAPON_COUNT] = {
-	&FIRE_ATLAS, &AIR_ATLAS, &FIRE_ATLAS, &TRAIN_ATLAS, &WATER_ATLAS, &SNOW_ATLAS, &DESERT_ATLAS, nullptr, &SWAMP_ATLAS,
+	&FIRE_ATLAS, &AIR_ATLAS, &FIRE_ATLAS, &TRAIN_ATLAS, &WATER_ATLAS, &SNOW_ATLAS, &DESERT_ATLAS, &SPACE_ATLAS, &SWAMP_ATLAS,
 };
 
 C3D_Tex s_texture;
@@ -306,9 +322,11 @@ void applyPose(int tick)
 	const bool train = s_weapon == WEAPON_TRAIN;
 	const bool air = s_weapon == WEAPON_AIR;
 	const bool water = s_weapon == WEAPON_WATER;
-	const Pose* poses = water ? WATER_POSES : air ? AIR_POSES : train ? TRAIN_POSES : demo ? SWAMP_POSES : POSES;
+	const bool space = s_weapon == WEAPON_SPACE;
+	const Pose* poses = water ? WATER_POSES : air ? AIR_POSES : train ? TRAIN_POSES : space ? POSES :
+	                    demo ? SWAMP_POSES : POSES;
 	const unsigned poseCount = (water ? sizeof(WATER_POSES) : air ? sizeof(AIR_POSES) : train ? sizeof(TRAIN_POSES) :
-	                            demo ? sizeof(SWAMP_POSES) : sizeof(POSES)) / sizeof(Pose);
+	                            space ? sizeof(POSES) : demo ? sizeof(SWAMP_POSES) : sizeof(POSES)) / sizeof(Pose);
 	for (unsigned i = 0; i < poseCount; ++i)
 	{
 		if (poses[i].tick <= tick)
@@ -363,6 +381,8 @@ int batSpawnTick(int index)
 {
 	if (s_weapon == WEAPON_AIR)
 		return AIR_SPAWN_TICK;
+	if (s_weapon == WEAPON_SPACE)
+		return SPACE_SPAWN_TICK;
 	return s_weapon == WEAPON_TRAIN ? TRAIN_SPAWN_TICK : SWAMP_SPAWN_TICK + index * 30;
 }
 
@@ -560,6 +580,7 @@ void start()
 	if (hasDemo())
 	{
 		const DemoBat* spawns = s_weapon == WEAPON_AIR ? AIR_BAT_SPAWNS :
+		                        s_weapon == WEAPON_SPACE ? SPACE_BAT_SPAWNS :
 		                        s_weapon == WEAPON_TRAIN ? TRAIN_BAT_SPAWNS :
 		                        s_weapon == WEAPON_DESERT ? DESERT_BAT_SPAWNS :
 		                        s_weapon == WEAPON_SNOW ? SNOW_BAT_SPAWNS : BAT_SPAWNS;
@@ -593,9 +614,10 @@ void update(u32 down)
 	const bool train = s_weapon == WEAPON_TRAIN;
 	const bool air = s_weapon == WEAPON_AIR;
 	const bool water = s_weapon == WEAPON_WATER;
+	const bool space = s_weapon == WEAPON_SPACE;
 	++s_ticks;
 	const int stopTick = water ? WATER_STOP_RUNNING_TICK : air ? AIR_STOP_RUNNING_TICK : train ? TRAIN_STOP_RUNNING_TICK :
-	                     demo ? SWAMP_STOP_RUNNING_TICK : STOP_RUNNING_TICK;
+	                     space ? STOP_RUNNING_TICK : demo ? SWAMP_STOP_RUNNING_TICK : STOP_RUNNING_TICK;
 	if (s_ticks < stopTick)
 	{
 		s_scroll += STRIP_SPEED;
@@ -607,11 +629,13 @@ void update(u32 down)
 	advancePose();
 
 	const int* shotTicks = water ? WATER_SHOT_TICKS : air ? AIR_SHOT_TICKS : train ? TRAIN_SHOT_TICKS :
-	                       demo ? SWAMP_SHOT_TICKS : SHOT_TICKS;
+	                       space ? SHOT_TICKS : demo ? SWAMP_SHOT_TICKS : SHOT_TICKS;
 	while (s_shotsFired < 3 && s_ticks >= shotTicks[s_shotsFired])
 	{
 		if (water)
 			weaponsDemoWaterShot(SHOT_X, SHOT_Y);
+		else if (space)
+			weaponsDemoSpaceShot(SHOT_X, SHOT_Y);
 		else if (air)
 			weaponsDemoAirShot(SHOT_X, SHOT_Y);
 		else if (s_weapon == WEAPON_SWAMP)
@@ -634,10 +658,11 @@ void update(u32 down)
 		updateDemo();
 
 	/* weapon_obtain_base.gd: menu_select_pressed and menu_back_pressed end the scene. */
-	const bool skippable = s_ticks >= (water ? WATER_TITLE_OUT_END : air ? 800 :
+	const bool skippable = s_ticks >= (water ? WATER_TITLE_OUT_END : air ? 800 : space ? WEAPON_OUT_END :
 	                                  WEAPON_OUT_END + (train ? 2 : demo ? -2 : 0));
 	const u32 skipKeys = KEY_A | KEY_START | (demo || water ? (u32)KEY_B : 0u);
-	const int endTick = water ? WATER_END_TICK : demo && !train && !air ? SWAMP_END_TICK : END_TICK;
+	const int endTick = water ? WATER_END_TICK : space ? SPACE_END_TICK :
+	                    demo && !train && !air ? SWAMP_END_TICK : END_TICK;
 	if (s_ticks >= endTick || (skippable && (down & skipKeys)))
 	{
 		s_active = false;
@@ -700,14 +725,16 @@ void draw(C3D_RenderTarget* top)
 		/* The two labels and the two bars under the name of the weapon. */
 		const bool air = s_weapon == WEAPON_AIR;
 		const bool water = s_weapon == WEAPON_WATER;
-		const int labelTick = s_ticks + (s_weapon == WEAPON_TRAIN ? -2 : demo ? 2 : 0);
+		const bool space = s_weapon == WEAPON_SPACE;
+		const int labelTick = s_ticks + (space ? 0 : s_weapon == WEAPON_TRAIN ? -2 : demo ? 2 : 0);
 		const float obtained = water ? fade(s_ticks, 356, 490, 726, 766) : air ? fade(s_ticks, 366, 500, 736, 776) :
 		                       fade(labelTick, OBTAINED_IN_START, OBTAINED_IN_END,
 		                            OBTAINED_OUT_START, OBTAINED_OUT_END);
 		const float titleAlpha = 0.78431374f + (1.0f - 0.78431374f) *
-		                         fminf(1.0f, fmaxf(0.0f, (s_ticks - (water ? 608 : 618)) / 140.0f));
+		                         fminf(1.0f, fmaxf(0.0f, (s_ticks - (water ? 608 : space ? 612 : 618)) / 140.0f));
 		const float weapon = water ? fade(s_ticks, 498, 608, 748, WATER_TITLE_OUT_END) * titleAlpha :
 		                     air ? fade(s_ticks, 508, 618, 758, 800) * titleAlpha :
+		                     space ? fade(s_ticks, WEAPON_IN_START, WEAPON_IN_END, WEAPON_OUT_START, WEAPON_OUT_END) * titleAlpha :
 		                     fade(labelTick, WEAPON_IN_START, WEAPON_IN_END, WEAPON_OUT_START, WEAPON_OUT_END);
 		if (s_assets->title)
 		{
@@ -750,8 +777,8 @@ void draw(C3D_RenderTarget* top)
 		}
 
 		/* BlackCover: the screen stays black for the first moments and then lifts. */
-		const int hold = water ? 108 : air ? 106 : BLACK_HOLD_TICK;
-		const int gone = water ? 152 : air ? 150 : BLACK_GONE_TICK;
+		const int hold = water ? 108 : (air || space) ? 106 : BLACK_HOLD_TICK;
+		const int gone = water ? 152 : (air || space) ? 150 : BLACK_GONE_TICK;
 		if (s_ticks < gone)
 		{
 			const float alpha = s_ticks <= hold ? 1.0f : 1.0f - (float)(s_ticks - hold) / (float)(gone - hold);

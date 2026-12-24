@@ -61,8 +61,15 @@ static constexpr int AIR_WARP_COUNT = sizeof(AIR_WARP_TARGETS) / sizeof(AIR_WARP
 #include "water_warps.h"
 
 static constexpr int WATER_WARP_COUNT = sizeof(WATER_WARP_TARGETS) / sizeof(WATER_WARP_TARGETS[0]);
+#include "space_warps.h"
+
+static constexpr int SPACE_WARP_COUNT = sizeof(SPACE_WARP_TARGETS) / sizeof(SPACE_WARP_TARGETS[0]);
+#include "sigma1_warps.h"
+
+static constexpr int SIGMA1_WARP_COUNT = sizeof(SIGMA1_WARP_TARGETS) / sizeof(SIGMA1_WARP_TARGETS[0]);
 static constexpr int WARP_COUNT = INTRO_WARP_COUNT + FIRE_WARP_COUNT + SWAMP_WARP_COUNT +
-                                  SNOW_WARP_COUNT + DESERT_WARP_COUNT + TRAIN_WARP_COUNT + AIR_WARP_COUNT + WATER_WARP_COUNT;
+                                  SNOW_WARP_COUNT + DESERT_WARP_COUNT + TRAIN_WARP_COUNT + AIR_WARP_COUNT +
+                                  WATER_WARP_COUNT + SPACE_WARP_COUNT + SIGMA1_WARP_COUNT;
 
 inline bool isFire() { return stageManagerCurrent() == STAGE_FIRE; }
 int warpBase();

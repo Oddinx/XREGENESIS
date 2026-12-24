@@ -433,7 +433,7 @@ static void updatePauseMenu(Game& g, const Pad& pad, bool& restart)
 	}
 }
 
-static PlayerInput readPlayerInput(const Pad& pad, bool hasGloves)
+static PlayerInput readPlayerInput(const Pad& pad, bool hasSecondary)
 {
 	PlayerInput input = {};
 	input.left  = (pad.held & KEY_LEFT) || pad.circle.dx < -30;
@@ -444,12 +444,12 @@ static PlayerInput readPlayerInput(const Pad& pad, bool hasGloves)
 	input.downPressed = (pad.down & KEY_DOWN) != 0;
 	input.jumpPressed = (pad.down & KEY_B) != 0;
 	input.jumpHeld = (pad.held & KEY_B) != 0;
-	/* The dash sits on A. L doubles as the punch button with the gloves installed. */
+	/* The dash sits on A. L and R double as punch/kick buttons with those upgrades installed. */
 	input.dashPressed = (pad.down & KEY_A) != 0;
 	input.dashHeld = (pad.held & KEY_A) != 0;
 	input.shotPressed = (pad.down & KEY_Y) != 0;
 	input.shotHeld = (pad.held & KEY_Y) != 0;
-	input.secondaryHeld = (pad.held & (KEY_X | (hasGloves ? KEY_L : 0))) != 0;
+	input.secondaryHeld = (pad.held & (KEY_X | (hasSecondary ? (KEY_L | KEY_R) : 0))) != 0;
 	return input;
 }
 
@@ -470,7 +470,8 @@ static void updateGameplay(Game& g, Pad& pad, bool& restart)
 		return;
 	}
 	const bool hasGloves = (gameState.upgradesUnlocked & UPGRADE_ARM) != 0;
-	PlayerInput input = readPlayerInput(pad, hasGloves);
+	const bool hasKick = (gameState.upgradesUnlocked & UPGRADE_CHEST2) != 0;
+	PlayerInput input = readPlayerInput(pad, hasGloves || hasKick);
 
 	const StageFrame frame = prepareStagePlayer(input, player, g.frameIndex);
 	if (frame.podCutscene)
@@ -482,9 +483,10 @@ static void updateGameplay(Game& g, Pad& pad, bool& restart)
 	/* weapons.gd _input_cycle_weapon: L and R step over the unlocked weapons during gameplay. */
 	if (!frame.controlsLocked && !frame.worldFrozen)
 	{
-		if ((pad.down & KEY_L) && !(hasGloves && input.upHeld))
+		const bool secondaryCombo = (hasGloves && input.upHeld) || (hasKick && input.downHeld);
+		if ((pad.down & KEY_L) && !secondaryCombo)
 			weaponsCycleWeapon(-1);
-		if (pad.down & KEY_R)
+		if ((pad.down & KEY_R) && !secondaryCombo)
 			weaponsCycleWeapon(1);
 	}
 	updateStagePrePlayer(player, g.activeCheckpoint, pad.down, frame);

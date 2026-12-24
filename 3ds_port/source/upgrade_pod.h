@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <citro2d.h>
 
 #include "collision_rect.h"
 #include "player.h"
@@ -43,5 +44,6 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame);
 const char* upgradePodPlayerAnim();
 constexpr int UPGRADE_POD_SOLID_COUNT = 2;
 bool upgradePodSolids(collision::Rect (&rects)[UPGRADE_POD_SOLID_COUNT]);
-void upgradePodDraw(float ox, float oy);
+using UpgradePodShellDraw = void (*)(C2D_Image, const C2D_DrawParams&, int glowFrame);
+void upgradePodDraw(float ox, float oy, UpgradePodShellDraw drawShell = nullptr);
 void upgradePodDrawEffects(float ox, float oy);

@@ -16,6 +16,7 @@
 #include "boss_train.h"
 #include "boss_air.h"
 #include "boss_water.h"
+#include "boss_space.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
@@ -42,7 +43,11 @@
 #include "desert_gimmicks.h"
 #include "train_gimmicks.h"
 #include "air_gimmicks.h"
+#include "sigma1_enemies.h"
+#include "sigma1_gimmicks.h"
 #include "water_gimmicks.h"
+#include "space_gimmicks.h"
+#include "space_enemies.h"
 #include "water_enemies.h"
 #include "water_stage.h"
 #include "air_enemies.h"
@@ -80,6 +85,8 @@ static C3D_Tex s_airFxTexture;
 static bool s_airFxLoaded;
 static C3D_Tex s_waterFxTexture;
 static bool s_waterFxLoaded;
+static C3D_Tex s_spaceFxTexture;
+static bool s_spaceFxLoaded;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -224,7 +231,8 @@ static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_
  * The bottom of each cropped frame rests at player->y + frame->offsetY,
  * matching Godot's AtlasTexture.margin and PlayerSprite adjusted_vert_animations.
  * The flip mirrors the sprite horizontally. */
-void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight)
+void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight,
+                bool scaledLight)
 {
 	const XAnim* anim = &x_anims[animIndex];
 	int index = anim->frameStart + frameIndex;
@@ -267,7 +275,10 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 	}
 	else if (lightTint)
 	{
-		C2D_Flush();
+		if (scaledLight)
+			lighting::beginWaterScaledTint();
+		else
+			C2D_Flush();
 		C2D_SetTintMode(C2D_TintMult);
 		C2D_PlainImageTint(&tint, lightTint, 1.0f);
 		tintPtr = &tint;
@@ -295,7 +306,12 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 		const FxFrame& boots = fx_frames[FX_WATER_BOOTS_FRAME];
 		drawArmorOverlay(x_boots[index], clip, params, tintPtr, s_waterFxTexture, litPlayer, idle, boots.x, boots.y);
 	}
-	if (waterLight)
+	if (gameState.upgradesUnlocked & UPGRADE_CHEST2)
+	{
+		const FxFrame& chest2 = fx_frames[FX_SPACE_CHEST2_FRAME];
+		drawArmorOverlay(x_chest2[index], clip, params, tintPtr, s_spaceFxTexture, litPlayer, idle, chest2.x, chest2.y);
+	}
+	if (waterLight || scaledLight)
 	{
 		lighting::endWaterScaledTint();
 		C2D_SetTintMode(C2D_TintSolid);
@@ -313,6 +329,7 @@ static C2D_Image fxFrameImage(int index)
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
 	static const struct { int first, width, height; C3D_Tex* texture; } atlases[] = {
+		{ FX_SPACE_FIRST_FRAME, FX_SPACE_ATLAS_WIDTH, FX_SPACE_ATLAS_HEIGHT, &s_spaceFxTexture },
 		{ FX_WATER_FIRST_FRAME, FX_WATER_ATLAS_WIDTH, FX_WATER_ATLAS_HEIGHT, &s_waterFxTexture },
 		{ FX_AIR_FIRST_FRAME, FX_AIR_ATLAS_SIZE, FX_AIR_ATLAS_SIZE, &s_airFxTexture },
 		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
@@ -494,6 +511,26 @@ void drawShots(void)
 			drawDesertCone(*shot);
 			continue;
 		}
+		if (shot->kind == SHOT_SPACE_SHIELD && shot->flying && !shot->hit)
+		{
+			const C2D_Image ring = fxFrameImage(fx_anims[shot->fallAnim].frameStart);
+			const float rw = (float)ring.subtex->width, rh = (float)ring.subtex->height;
+			const C2D_DrawParams rp = {
+				{ (float)VIEW_X + shot->x - (float)camPixelX,
+				  (float)VIEW_Y + shot->y - (float)camPixelY, rw, rh },
+				{ rw * 0.5f, rh * 0.5f }, 0.0f, shot->angle
+			};
+			C2D_ImageTint ringTint;
+			C2D_Flush();
+			C2D_SetTintMode(C2D_TintMult);
+			C2D_PlainImageTint(&ringTint, C2D_Color32(255, 80, 146, 121), 1.0f);
+			C2D_DrawImage(ring, &rp, &ringTint);
+			C2D_Flush();
+			C2D_SetTintMode(C2D_TintSolid);
+			drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY, 0.796f, 0.0f);
+			drawEffect(shot->fallAnim, 0, true, shot->x, shot->y, 0.663f, -shot->angle * (9.0f / 5.0f));
+			continue;
+		}
 		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
 		           1.0f - shot->fade, angle);
 		if (shot->kind == SHOT_CHARGE_BEAM && shot->flying)
@@ -586,6 +623,11 @@ void drawEffects(void)
 			case DEBRIS_TRAIN_BOSS: image = train::boss::image(chunk->rect); break;
 			case DEBRIS_AIR_GIMMICKS: image = air::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_WATER_GIMMICKS: image = water::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SPACE_GIMMICKS: image = space::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA1_GIMMICKS: image = sigma1::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA1_ENEMIES: image = sigma1::enemies::debrisImage(chunk->rect); break;
+			case DEBRIS_SPACE_ENEMIES: image = space::enemies::debrisImage(chunk->rect); break;
+			case DEBRIS_SPACE_BOSS: image = space::boss::image(chunk->rect); break;
 			case DEBRIS_WATER_ENEMIES: image = water::enemies::debrisImage(chunk->rect); break;
 			case DEBRIS_WATER_BOSS: image = water::boss::image(chunk->rect); break;
 			case DEBRIS_AIR_ENEMIES: image = air::enemies::image(chunk->rect); break;
@@ -817,6 +859,9 @@ bool spritesLoad()
 	s_waterFxLoaded = texLoad("romfs:/water_weapon_fx.t3x", s_waterFxTexture, TextureMemory::Ram);
 	if (!s_waterFxLoaded)
 		return false;
+	s_spaceFxLoaded = texLoad("romfs:/space_weapon_fx.t3x", s_spaceFxTexture, TextureMemory::Ram);
+	if (!s_spaceFxLoaded)
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -830,6 +875,9 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_spaceFxLoaded)
+		C3D_TexDelete(&s_spaceFxTexture);
+	s_spaceFxLoaded = false;
 	if (s_waterFxLoaded)
 		C3D_TexDelete(&s_waterFxTexture);
 	s_waterFxLoaded = false;

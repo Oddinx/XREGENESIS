@@ -150,14 +150,11 @@ void updateOne(Enemy& e, const Player& player, float dt, FlameProbe& flame)
 	}
 }
 
-void updateFlameLoop(const FlameProbe& flame)
+float flameLoopVolume(const FlameProbe& flame)
 {
-	float volume = 0.0f;
 	if (flame.any && flame.minDist < FLAME_LOOP_RANGE)
-		volume = powf(1.0f - flame.minDist / FLAME_LOOP_RANGE, 0.36602148f);
-	audioSetLoop(SFX_FIRE_LOOP, volume > 0.01f);
-	if (volume > 0.01f)
-		audioSetLoopVolume(SFX_FIRE_LOOP, volume);
+		return powf(1.0f - flame.minDist / FLAME_LOOP_RANGE, 0.36602148f);
+	return 0.0f;
 }
 
 } // namespace
@@ -184,10 +181,18 @@ void enemySystemUnbind()
 	enemyShotsReset();
 }
 
-void enemySystemUpdate(const Player& player, float dt)
+void enemyPlayFlameLoop(float volume)
+{
+	const bool active = volume > 0.01f;
+	audioSetLoop(SFX_FIRE_LOOP, active);
+	if (active)
+		audioSetLoopVolume(SFX_FIRE_LOOP, volume);
+}
+
+float enemySystemUpdate(const Player& player, float dt)
 {
 	if (!s_set)
-		return;
+		return 0.0f;
 	retireFar(player);
 	if (!s_set->spawnsEnabled || s_set->spawnsEnabled())
 		activate(player);
@@ -200,11 +205,13 @@ void enemySystemUpdate(const Player& player, float dt)
 	for (Enemy& e : enemyPool)
 		if (e.active)
 			updateOne(e, player, dt, flame);
+	const float volume = flameLoopVolume(flame);
 	if (s_set->flameLoop)
-		updateFlameLoop(flame);
+		enemyPlayFlameLoop(volume);
 
 	if (!s_set->shotsBeforeEnemies && s_set->shots)
 		enemyShotsUpdate(s_set->shots, dt);
+	return volume;
 }
 
 const StageEnemySet* enemySystemSet()
@@ -401,7 +408,7 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 			Enemy& enemy = enemyPool[index];
 			const EnemyDef& def = enemyDef(enemy);
 			if (!def.weakToSpace)
-				return false;
+				return enemyHit(enemy, damage, sweep.part);
 			const bool closed = def.bodyArmored && def.bodyArmored(enemy);
 			return enemyHit(enemy, closed ? enemy.hp : damage * 2, sweep.part);
 		}

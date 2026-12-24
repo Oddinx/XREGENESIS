@@ -64,7 +64,8 @@ int findAnimation(const char* name);
 int animIndexOf(const char* name);
 void advanceAnimation(int wanted, float elapsed, int& animIndex, int& frameIndex,
                       float& frameTimer);
-void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight);
+void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight,
+                bool scaledLight = false);
 void drawShots(void);
 void drawEffects(void);
 void updateChargeAura(float dt);
