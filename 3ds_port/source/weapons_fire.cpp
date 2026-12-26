@@ -23,6 +23,7 @@
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "water.h"
 #include "weapons.h"
 #include "weapons_internal.h"
 
@@ -90,6 +91,29 @@ struct FireAnims
 FireAnims s_mainAnims = { -1, -1, -1, -1 };
 FireAnims s_smallAnims = { -1, -1, -1, -1 };
 FireAnims s_pillarAnims = { -1, -1, -1, -1 };
+FireAnims s_smallUnderwater, s_pillarUnderwater;
+
+void submergeFire(PlayerShot& shot)
+{
+	if (shot.underwater)
+		return;
+	shot.underwater = true;
+	const bool pillar = shot.kind == SHOT_FIRE_CHARGED;
+	const auto& anims = pillar ? s_pillarUnderwater : s_smallUnderwater;
+	shot.flyAnim = anims.fly;
+	shot.hitAnim = anims.hit;
+	shot.fallAnim = anims.fall;
+	shot.anim = pillar && !shot.grounded ? anims.fall : anims.fly;
+	shot.frame = 0;
+	shot.frameTimer = 0.0f;
+}
+
+void emitUnderwaterBubbles(const PlayerShot& shot)
+{
+	if (weaponsShotAgeTicks(shot) % 6 == 0)
+		vfxSpawnParticle(shot.x, shot.y, 0.0f, -33.0f, 0.0f, 0.4f, 0, 0,
+		                 VfxParticleStyle::WaterBubble, { 0.6f, 1.0f });
+}
 
 /* The GPUParticles2D of both fireballs: lifetime 0.3 s, an ellipse of 6.54 x 3.04 around the
  * ball, a slow drift up and a fade from orange to red.  The shared pool of effects is small, so
@@ -131,7 +155,7 @@ void muzzle(Player* p, float* x, float* y, int* travel)
 }
 
 /* One fireball of the volley.  main: the big one that flies straight. */
-PlayerShot* spawnFireball(float x, float y, int travel, int shotType, bool main, bool counted)
+PlayerShot* spawnFireball(float x, float y, int travel, int shotType, bool main, bool counted, bool underwater)
 {
 	PlayerShot* s = allocateShot();
 	if (!s)
@@ -170,11 +194,16 @@ PlayerShot* spawnFireball(float x, float y, int travel, int shotType, bool main,
 	              -(float)travel * (FIRE_SPEED + randomRange(-FIRE_SPEED_VARIATION * 2.0f,
 	                                                        FIRE_SPEED_VARIATION * 2.0f));
 	s->vy = main ? 0.0f : randomRange(-FIRE_SPEED / 4.0f, FIRE_SPEED / 4.0f);
+	if (underwater)
+	{
+		submergeFire(*s);
+		s->anim = s->startAnim;
+	}
 	return s;
 }
 
 /* One pillar of the wall of the charged fire shot. */
-PlayerShot* spawnPillar(float x, float y, int direction, int iteration, bool counted)
+PlayerShot* spawnPillar(float x, float y, int direction, int iteration, bool counted, bool underwater)
 {
 	PlayerShot* s = allocateShotNextFrame();
 	if (!s)
@@ -202,6 +231,8 @@ PlayerShot* spawnPillar(float x, float y, int direction, int iteration, bool cou
 	s->hitH = FIRE_PILLAR_HIT_H;
 	s->hitOffsetY = FIRE_PILLAR_HIT_OFFSET_Y;
 	s->drawOffsetY = FIRE_PILLAR_DRAW_OFFSET_Y;
+	if (underwater)
+		submergeFire(*s);
 	s->vy = FIRE_PILLAR_FALL_SPEED;
 	s->flying = 1;
 	return s;
@@ -251,8 +282,13 @@ bool updateFireball(PlayerShot& s, float dt)
 	const float fromX = s.x;
 	s.x += s.vx * dt;
 	s.y += s.vy * dt;
+	if (s.kind != SHOT_FIRE_MAIN && !s.underwater && water::containsPoint(s.x, s.y))
+		submergeFire(s);
 	vfxAdvance(s.anim, &s.frame, &s.frameTimer, dt);
-	emitTrail(s);
+	if (s.underwater)
+		emitUnderwaterBubbles(s);
+	else
+		emitTrail(s);
 
 	if (outOfView(s))
 		return false;
@@ -260,9 +296,10 @@ bool updateFireball(PlayerShot& s, float dt)
 	 * hitFloor, eleven pixels higher (_on_area_2d_body_entered). */
 	if (worldSolidPixel((int)floorf(s.x), (int)floorf(s.y)))
 	{
-		stopShot(&s, s.x, FIRE_FLOOR_LIFE);
+		stopShot(&s, s.x, s.underwater ? vfxAnimLength(s.hitAnim) : FIRE_FLOOR_LIFE);
 		s.y -= FIRE_FLOOR_RAISE;
-		s.anim = s.fallAnim;
+		if (!s.underwater)
+			s.anim = s.fallAnim;
 		return true;
 	}
 	/* A fireball stops where it hits; stopShot() leaves it showing the flash of the hit until
@@ -274,6 +311,10 @@ bool updateFireball(PlayerShot& s, float dt)
 /* One step of a pillar of the wall.  False when the shot is over. */
 bool updatePillar(PlayerShot& s, float dt)
 {
+	if (!s.underwater && water::containsPoint(s.x, s.y))
+		submergeFire(s);
+	if (s.underwater)
+		emitUnderwaterBubbles(s);
 	if (!s.grounded)
 	{
 		const float next = s.y + FIRE_PILLAR_FALL_SPEED * dt;
@@ -310,7 +351,7 @@ bool updatePillar(PlayerShot& s, float dt)
 			s.spawnedNext = true;
 			if (s.iteration < FIRE_PILLAR_LAST_ITERATION)
 				spawnPillar(s.x + FIRE_PILLAR_NEXT_X * (float)s.direction,
-				            s.y + FIRE_PILLAR_NEXT_Y, s.direction, s.iteration + 1, false);
+				            s.y + FIRE_PILLAR_NEXT_Y, s.direction, s.iteration + 1, false, s.underwater);
 		}
 		if (s.landTimer >= FIRE_PILLAR_BURN_TIME)
 			return false;
@@ -334,6 +375,9 @@ void fireReset()
 	                 vfxFindAnim("fireHit"), vfxFindAnim("fireFloor") };
 	s_pillarAnims = { vfxFindAnim("firePillarStart"), vfxFindAnim("firePillar"),
 	                  vfxFindAnim("firePillarHit"), vfxFindAnim("firePillarFall") };
+	s_smallUnderwater = { s_smallAnims.start, vfxFindAnim("fireUnderwater"), vfxFindAnim("fireHitUnderwater"), -1 };
+	s_pillarUnderwater = { s_pillarAnims.start, vfxFindAnim("firePillarUnderwater"), s_pillarAnims.hit,
+	                       vfxFindAnim("firePillarFallUnderwater") };
 }
 
 static bool fireShootStandard(Player* p, const PlayerInput* input)
@@ -355,7 +399,7 @@ static bool fireShootStandard(Player* p, const PlayerInput* input)
 	float x, y;
 	int travel;
 	muzzle(p, &x, &y, &travel);
-	PlayerShot* main = fireSpawnVolley(x, y, travel, shotType);
+	PlayerShot* main = fireSpawnVolley(x, y, travel, shotType, water::contact().submerged != nullptr);
 	if (!main)
 		return false;
 
@@ -366,16 +410,24 @@ static bool fireShootStandard(Player* p, const PlayerInput* input)
 	return true;
 }
 
-PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType)
+PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType, bool underwater)
 {
 	/* shots.gd: one big fireball and three small ones, only the last of which holds a place of
 	 * the three shots that may be on the screen. */
-	PlayerShot* main = spawnFireball(x, y, travel, shotType, true, false);
-	if (!main)
-		return nullptr;
+	PlayerShot* first = underwater ? nullptr : spawnFireball(x, y, travel, shotType, true, false, false);
+	PlayerShot* last = first;
 	for (int i = 0; i < 3; ++i)
-		spawnFireball(x, y, travel, shotType, false, i == 2);
-	return main;
+	{
+		PlayerShot* shot = spawnFireball(x, y, travel, shotType, false, false, underwater);
+		if (!shot)
+			break;
+		if (!first)
+			first = shot;
+		last = shot;
+	}
+	if (last)
+		last->counted = true;
+	return first;
 }
 
 static bool fireShootCharged(Player* p)
@@ -390,7 +442,8 @@ static bool fireShootCharged(Player* p)
 	muzzle(p, &x, &y, &travel);
 
 	/* charged_fire_shot.gd: the first pillar starts a little above the barrel. */
-	PlayerShot* pillar = spawnPillar(x + (travel > 0 ? 6.0f : -2.0f), y - 22.0f, travel, 0, true);
+	PlayerShot* pillar = spawnPillar(x + (travel > 0 ? 6.0f : -2.0f), y - 22.0f, travel, 0, true,
+	                                water::contact().submerged != nullptr);
 	if (!pillar)
 		return false;
 
@@ -410,7 +463,7 @@ void fireShoot(Player* p, const PlayerInput* input, int charge)
 
 bool fireCanCharge()
 {
-	return (gameState.upgradesUnlocked & UPGRADE_HELMET) || gameState.debugFireWeapon;
+	return (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0;
 }
 
 bool fireUpdateShot(PlayerShot& s, const Player*, float dt)

@@ -30,6 +30,7 @@ constexpr float SEARCH_HALF_HEIGHT = 125.0f;
 constexpr float DAMAGE_INTERVAL = 1.1f;
 constexpr int CHARGED_HIT_LIMIT = 4;
 constexpr float HIT_TIME = 4.0f / 20.0f;
+int s_trailAnim;
 
 PlayerShot* spawn(const TrainShot& def, float x, float y, int direction, bool facingLeft)
 {
@@ -65,6 +66,8 @@ bool seek(PlayerShot& shot, const TrainShot& def, float& x, float& y)
 	search.toX = shot.x + def.searchHalfW;
 	search.y = shot.y;
 	search.halfH = SEARCH_HALF_HEIGHT;
+	search.weapon = WEAPON_TRAIN;
+	search.shotKind = shot.kind;
 	search.homing = &homing;
 	traceWeaponTargets(search);
 	shot.homingTarget = search.target;
@@ -77,7 +80,7 @@ bool seek(PlayerShot& shot, const TrainShot& def, float& x, float& y)
 void steer(PlayerShot& shot, const TrainShot& def, float dt)
 {
 	float x, y;
-	if (!seek(shot, def, x, y))
+	if (!seek(shot, def, x, y) || def.life - shot.life < HOMING_DELAY)
 		return;
 	const float dx = x - shot.x, dy = y - shot.y;
 	const float length = sqrtf(dx * dx + dy * dy);
@@ -102,6 +105,7 @@ bool touchTargets(PlayerShot& shot, float fromX, float fromY)
 	sweep.halfW = shot.hitW * 0.5f;
 	sweep.halfH = (shot.hitH + fabsf(shot.y - fromY)) * 0.5f;
 	sweep.weapon = shot.weapon;
+	sweep.shotKind = shot.kind;
 
 	uint32_t contacts[MAX_SHOT_HITS];
 	const bool pulse = shot.landTimer <= 0.0f;
@@ -118,7 +122,9 @@ bool touchTargets(PlayerShot& shot, float fromX, float fromY)
 			touching |= shot.contacts[i] == id;
 		if (!touching || pulse)
 		{
-			hitWeaponTarget(shot, sweep, charged ? 3 : 2);
+			const bool boss = hitWeaponTarget(shot, sweep, charged ? 3 : 2, true);
+			if (!hit && !sweep.armored)
+				audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 			if (!charged)
 			{
 				shot.x = sweep.impactX - 3.0f;
@@ -140,6 +146,7 @@ bool touchTargets(PlayerShot& shot, float fromX, float fromY)
 
 void trainWeaponReset()
 {
+	s_trailAnim = vfxFindAnim("trainTrail");
 	TrainShot* const shots[] = { &s_standard, &s_charged };
 	for (TrainShot* def : shots)
 	{
@@ -151,7 +158,7 @@ void trainWeaponReset()
 
 void trainShoot(Player* player, const PlayerInput*, int charge)
 {
-	if (weaponsShotCount() >= weaponsShotLimit())
+	if (gameStateWeaponAmmo(WEAPON_TRAIN) <= 0 || weaponsShotCount() >= weaponsShotLimit())
 		return;
 	const TrainShot& def = charge >= 2 ? s_charged : s_standard;
 	if (def.kind == SHOT_TRAIN && s_specialCooldown > 0)
@@ -177,6 +184,7 @@ void trainShoot(Player* player, const PlayerInput*, int charge)
 bool trainUpdateShot(PlayerShot& shot, const Player*, float dt)
 {
 	shot.life -= dt;
+	shot.angle -= dt;
 	vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
 	if (shot.hit)
 		return shot.life > 0.0f;
@@ -191,7 +199,12 @@ bool trainUpdateShot(PlayerShot& shot, const Player*, float dt)
 	{
 		shot.delay -= dt;
 		if (shot.delay > 0.0f)
+		{
+			const auto& def = shot.kind == SHOT_TRAIN_CHARGED ? s_charged : s_standard;
+			float x, y;
+			seek(shot, def, x, y);
 			return true;
+		}
 		shot.flying = true;
 		shot.anim = shot.flyAnim;
 		shot.frame = 0;
@@ -200,12 +213,12 @@ bool trainUpdateShot(PlayerShot& shot, const Player*, float dt)
 
 	const bool charged = shot.kind == SHOT_TRAIN_CHARGED;
 	const TrainShot& def = charged ? s_charged : s_standard;
-	if (def.life - shot.life >= HOMING_DELAY)
-		steer(shot, def, dt);
+	steer(shot, def, dt);
 	const float fromX = shot.x, fromY = shot.y;
 	shot.x += shot.vx * dt;
 	shot.y += shot.vy * dt;
-	shot.angle -= dt;
+	if (weaponsShotAgeTicks(shot) % (charged ? 3 : 5) == 0 && gameStateOptions().environmentParticles)
+		vfxSpawn(s_trailAnim, shot.x, shot.y, 0.0f, -11.0f, shot.flip, 0.15f);
 	if (s_targetsEnabled && (shot.x < cameraLeft() - 64.0f || shot.x > cameraRight() + 64.0f ||
 	                         shot.y < cameraTop() - 48.0f || shot.y > cameraBottom() + 48.0f))
 		return false;

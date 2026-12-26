@@ -168,7 +168,9 @@ void afterReset(int checkpoint, int)
 	for (const auto& pickup : spacePickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
 	s_introPlaying = false;
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_SPACE) ? SPACE_INTRO_DELAY : 0;
+	// space_level.gd starts the dialogue after 2 s. introReadyTimer is the separate READY path.
+	constexpr int INTRO_DIALOG_DELAY_TICKS = 120;
+	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_SPACE) ? INTRO_DIALOG_DELAY_TICKS : 0;
 	audioSetBgm(SPACE_BGM_TRACK);
 }
 
@@ -235,9 +237,9 @@ void constrainPlayer(Player& player)
 			bossDoorConstrain(player, spaceDoors[i].door.x, spaceDoors[i].solid);
 }
 
-void updateAmbient(const Player& player, float dt)
+void updateAmbient(const Player& player, float dt, bool duringRespawn)
 {
-	if (freezePlayer() || player.hp <= 0)
+	if (!duringRespawn && freezePlayer())
 		return;
 	if (!s_finalCheckpoint)
 		updateDimming(player.x - SPACE_PLAYER_ORIGIN_X, player.y, dt);

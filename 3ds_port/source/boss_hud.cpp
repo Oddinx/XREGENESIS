@@ -82,14 +82,14 @@ bool updateWarning(int ticks)
 	return ticks >= WARNING_SPAWN_TICK;
 }
 
-bool updateBarFill(int ticks, int maxHp, int& shownHp)
+bool updateBarFill(int ticks, int maxHp, int& shownHp, int bgmTrack)
 {
 	const int shown = ticks < BAR_FILL_TICKS ? ticks * maxHp / BAR_FILL_TICKS : maxHp;
 	if (shown > shownHp)
 		audioPlaySfx(SFX_BAR_TICK);
 	shownHp = shown;
-	if (ticks == BAR_FILL_TICKS)
-		audioSetBgm(7); // BossBattleSong, shared by the Mavericks.
+	if (ticks == BAR_FILL_TICKS && bgmTrack >= 0)
+		audioSetBgm(bgmTrack);
 	return ticks >= BAR_FILL_TICKS + FIGHT_MUSIC_LEAD;
 }
 

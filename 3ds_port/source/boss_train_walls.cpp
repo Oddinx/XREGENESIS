@@ -14,10 +14,23 @@ constexpr int FLASH_TICKS = 6;
 constexpr int BREAK_TICKS = 12;
 constexpr int FIRST_WALL_SOLID = 8; // Train doors, arena shutter and Barwaying use slots 0–7.
 constexpr int LAST_WALL_STEP = sizeof(trainWallSteps) / sizeof(*trainWallSteps) - 2; // Exclude RESET.
-constexpr float WALL_Y = TRB_SPAWN_Y + 211.0f;
-constexpr float WALL_X[] = { TRB_SPAWN_X - 170.0f, TRB_SPAWN_X - 70.0f };
 constexpr float WALL_HALF_W = 10.0f;
 constexpr float WALL_HALF_H = 27.625f;
+
+float wallX(int slot)
+{
+	return boss.arena.spawnX - (slot == 0 ? 170.0f : 70.0f);
+}
+
+float wallY()
+{
+	return boss.arena.spawnY + 211.0f;
+}
+
+int wallSolidBase()
+{
+	return boss.arena.wallSolidSlot > 0 ? boss.arena.wallSolidSlot : FIRST_WALL_SOLID;
+}
 
 struct Wall
 {
@@ -32,15 +45,15 @@ void syncSolid(int slot, bool enabled = true)
 {
 	const Wall& wall = walls[slot];
 	const TrainWallStep& step = trainWallSteps[wall.step];
-	const float x = WALL_X[slot] + step.bodyX, y = WALL_Y + step.bodyY;
+	const float x = wallX(slot) + step.bodyX, y = wallY() + step.bodyY;
 	// CollisionShape2D in train_boss_wall.tscn is 20 x 55.25 px.
-	propsSetExtraSolid(FIRST_WALL_SOLID + slot, enabled && wall.active,
+	propsSetExtraSolid(wallSolidBase() + slot, enabled && wall.active,
 	                   x - WALL_HALF_W, y - WALL_HALF_H, x + WALL_HALF_W, y + WALL_HALF_H);
 }
 
 void burstWall(int slot, bool second)
 {
-	const float x = WALL_X[slot], y = WALL_Y;
+	const float x = wallX(slot), y = wallY();
 	constexpr int parts[] = { TRB_PART_1_RECT, TRB_PART_2_RECT, TRB_PART_3_RECT, TRB_PART_4_RECT };
 	for (int i = 0; i < 4; ++i)
 		vfxSpawnDebris(parts[i], x, y, i % 2 == 0 ? 1 : -1, DEBRIS_TRAIN_BOSS);
@@ -80,7 +93,7 @@ void drawWall(int slot, float ox, float oy)
 		crop.right = left;
 	}
 	const C2D_DrawParams params = {
-		{ roundf(WALL_X[slot] + ox + spriteX + x0), roundf(WALL_Y + oy + spriteY + y0),
+		{ roundf(wallX(slot) + ox + spriteX + x0), roundf(wallY() + oy + spriteY + y0),
 		  float(crop.width), float(crop.height) },
 		{ 0.0f, 0.0f }, 0.0f, 0.0f
 	};
@@ -99,8 +112,8 @@ bool wallsFull()
 void spawnWall()
 {
 	// train_boss.gd gates placement at the arena edges and takes the first free slot.
-	if ((boss.direction > 0 && boss.x >= TRB_SPAWN_X) ||
-	    (boss.direction < 0 && boss.x <= TRB_SPAWN_X - 300.0f) || wallsFull())
+	if ((boss.direction > 0 && boss.x >= boss.arena.spawnX) ||
+	    (boss.direction < 0 && boss.x <= boss.arena.spawnX - 300.0f) || wallsFull())
 		return;
 	const int slot = walls[0].active ? 1 : 0;
 	walls[slot] = { true, boss.direction > 0, WALL_HP, 0, 0, 0 };
@@ -136,7 +149,7 @@ void updateWalls()
 		if (wall.active && step.particles && wall.step % 5 == 0)
 		{
 			const float vx = (randomUnit(particleRng) - 0.5f) * 110.0f;
-			vfxSpawnParticle(WALL_X[i], WALL_Y + step.clipY, vx, -75.0f, 225.0f, 0.4f,
+			vfxSpawnParticle(wallX(i), wallY() + step.clipY, vx, -75.0f, 225.0f, 0.4f,
 			                 C2D_Color32(151, 109, 84, 255), C2D_Color32(86, 61, 55, 0));
 		}
 	}
@@ -146,8 +159,10 @@ void clearWalls()
 {
 	for (int i = 0; i < WALL_COUNT; ++i)
 	{
+		const bool wasActive = walls[i].active;
 		walls[i] = {};
-		syncSolid(i);
+		if (wasActive)
+			syncSolid(i);
 	}
 }
 
@@ -166,7 +181,7 @@ void traceWalls(BusterSweep& sweep)
 		if (!wallHp(i) || (sweep.trainBossHits & (1u << index)))
 			continue;
 		const TrainWallStep& step = trainWallSteps[walls[i].step];
-		const float x = WALL_X[i] + step.hurtX, y = WALL_Y + step.hurtY;
+		const float x = wallX(i) + step.hurtX, y = wallY() + step.hurtY;
 		// Damage/CollisionShape2D: 18 x 58.25 px.
 		sweep.test(x - 9.0f, y - 29.125f, x + 9.0f, y + 29.125f, BUSTER_TRAIN_BOSS, index, false);
 	}

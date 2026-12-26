@@ -21,6 +21,7 @@ static const CameraZone* s_bridgeZone;
 static const CameraZone* s_cameFromZone;
 static constexpr float ZONE_FOLLOW_SLOW = 0.4f;
 static float s_shake;
+static bool s_verticalShake;
 static int s_shakeX, s_shakeY;
 static uint32_t s_shakeRandom = 0x5726EF14u;
 
@@ -41,7 +42,21 @@ void cameraSetEncounterZone(const CameraZone* zone, int replacedZone)
 
 void cameraShake(float strength)
 {
-	s_shake = fmaxf(s_shake, strength);
+	if (strength > s_shake)
+	{
+		s_shake = strength;
+		s_verticalShake = false;
+	}
+}
+
+void cameraShakeAt(float strength, float worldX, float worldY, bool verticalOnly)
+{
+	if (strength > s_shake && worldX >= cameraLeft() && worldX < cameraRight() &&
+	    worldY >= cameraTop() && worldY < cameraBottom())
+	{
+		s_shake = strength;
+		s_verticalShake = verticalOnly;
+	}
 }
 
 static int shakeOffset()
@@ -169,6 +184,7 @@ void cameraReset(float playerX, float playerY)
 	s_camera.y = clampf(playerY + CAMERA_VERTICAL_OFFSET, minY, maxY);
 	s_camera.vSpeed = 0.0f;
 	s_shake = 0.0f;
+	s_verticalShake = false;
 	s_shakeX = s_shakeY = 0;
 }
 
@@ -222,7 +238,7 @@ void cameraUpdate(float playerX, float playerY, float dt)
 	if (s_shake >= 0.5f)
 	{
 		s_shake *= 1.0f / (1.0f + 4.0f * dt);
-		s_shakeX = shakeOffset();
+		s_shakeX = s_verticalShake ? 0 : shakeOffset();
 		s_shakeY = shakeOffset();
 	}
 	else

@@ -109,6 +109,7 @@ bool hitTarget(PlayerShot& shot, const HydroShot& def, float x, float y, bool un
 	sweep.halfW = def.radius;
 	sweep.halfH = def.radius + fabsf(y - shot.y) * 0.5f;
 	sweep.weapon = shot.weapon;
+	sweep.shotKind = shot.kind;
 	if (underGravityDelay && shot.homingTarget != BUSTER_NO_TARGET)
 	{
 		sweep.skipTarget[0] = shot.homingTarget;

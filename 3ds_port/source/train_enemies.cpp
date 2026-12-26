@@ -192,9 +192,8 @@ void reset(int checkpoint)
 void update(const Player* player, float dt, int checkpoint)
 {
 	s_checkpoint = checkpoint;
-	if (player->hp <= 0)
-		return;
-	if (spawnsEnabled() && !s_heartSpawned && enemyNearView(TRAIN_HEART_X, TRAIN_HEART_Y, ENEMY_SPAWN_MARGIN))
+	if (player->hp > 0 && spawnsEnabled() && !s_heartSpawned &&
+	    enemyNearView(TRAIN_HEART_X, TRAIN_HEART_Y, ENEMY_SPAWN_MARGIN))
 	{
 		collectiblesSpawn(COLLECTIBLE_HEART, MAV_TRAIN, TRAIN_HEART_X, TRAIN_HEART_Y);
 		s_heartSpawned = true;

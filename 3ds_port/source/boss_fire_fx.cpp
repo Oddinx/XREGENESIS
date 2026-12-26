@@ -220,7 +220,7 @@ namespace {
 
 void emitSparks()
 {
-	if (s_b.phase >= Phase::Warning && s_b.phase <= Phase::Dying)
+	if (!s_b.rematch && s_b.phase >= Phase::Warning && s_b.phase <= Phase::Dying)
 	{
 		if (--s_ambientSparkT <= 0)
 		{
@@ -404,7 +404,7 @@ void spawnBlast(int dir, float y)
 		b.dir = dir;
 		b.sfxT = BLAST_SFX_TICKS;
 		b.sparkT = BLAST_SPARK_TICKS;
-		b.x = MIDDLE_X - dir * FB_BLAST_START_OFFSET;
+		b.x = arenaMiddleX() - dir * FB_BLAST_START_OFFSET;
 		b.y = y;
 		blank(b.pb);
 		return;
@@ -444,8 +444,8 @@ float lavaOffsetY()
 
 WorldRect lavaHitRect()
 {
-	const float cx = MIDDLE_X - 3.0f + FB_LAVA_HIT_X;
-	const float cy = FB_SPAWN_Y + lavaOffsetY() + FB_LAVA_HIT_Y;
+	const float cx = arenaMiddleX() - 3.0f + FB_LAVA_HIT_X;
+	const float cy = arenaSpawnY() + lavaOffsetY() + FB_LAVA_HIT_Y;
 	return { cx - FB_LAVA_W * 0.5f, cy - FB_LAVA_H * 0.5f, cx + FB_LAVA_W * 0.5f,
 	         cy + FB_LAVA_H * 0.5f };
 }

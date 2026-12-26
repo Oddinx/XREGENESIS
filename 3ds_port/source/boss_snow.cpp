@@ -69,8 +69,17 @@ void appear()
 		advance(tundrion.body);
 	if (tundrion.ticks >= DIALOG_DELAY)
 	{
-		enter(Phase::Dialogue);
-		dialogStart(snowBossDialog, sizeof(snowBossDialog) / sizeof(snowBossDialog[0]));
+		if (tundrion.rematch)
+		{
+			enter(Phase::Intro);
+			audioSetBgm(-1);
+			animPlay(tundrion.body, SNB_INTRO);
+		}
+		else
+		{
+			enter(Phase::Dialogue);
+			dialogStart(snowBossDialog, sizeof(snowBossDialog) / sizeof(snowBossDialog[0]));
+		}
 	}
 }
 
@@ -81,7 +90,7 @@ void updateIntro()
 	else if (tundrion.body.id != SNB_INTRO)
 		advance(tundrion.body);
 
-	if (bossHud::updateBarFill(tundrion.ticks, MAX_HP, tundrion.bar))
+	if (bossHud::updateBarFill(tundrion.ticks, MAX_HP, tundrion.bar, tundrion.arena.bgmTrack))
 	{
 		enter(Phase::Fight);
 		tundrion.action = Action::Idle;
@@ -98,7 +107,7 @@ void updateDeath()
 		clearShots(true);
 		breakWalls(false);
 		tundrion.flashActive = false;
-		bossDeathStart(tundrion.x, tundrion.y - 24.0f);
+		bossDeathStart(tundrion.x, tundrion.y - 24.0f, 330, 48, true, true, !tundrion.rematch);
 	}
 }
 
@@ -135,6 +144,8 @@ void reset()
 	bindShots();
 	resetWalls();
 	tundrion = {};
+	tundrion.arena = { SPAWN_X, SPAWN_Y, 7 };
+	tundrion.rematch = false;
 	tundrion.x = SPAWN_X;
 	tundrion.y = SPAWN_Y;
 	tundrion.hp = MAX_HP;
@@ -144,6 +155,43 @@ void reset()
 	tundrion.body.id = SNB_IDLE;
 	tundrion.mouth.id = SNB_MOUTH;
 	rng = (uint32_t)svcGetSystemTick();
+}
+
+void startRematch(const RematchArena& arena)
+{
+	bossDeathReset();
+	reset();
+	tundrion.arena = arena;
+	tundrion.rematch = true;
+	tundrion.x = arena.spawnX;
+	tundrion.y = arena.spawnY;
+	audioSetBgm(-1);
+	enter(Phase::Warning);
+}
+
+void clearRematch()
+{
+	audioStopLoops();
+	clearShots(false);
+	enemyShotsBindExtra(SHOT_SNOW_BLAST, nullptr, 0);
+	resetWalls();
+	tundrion = {};
+	tundrion.arena = { SPAWN_X, SPAWN_Y, 7 };
+}
+
+bool warningActive()
+{
+	return tundrion.phase == Phase::Warning;
+}
+
+bool rematchStartedDying()
+{
+	return tundrion.rematch && tundrion.phase == Phase::Dying;
+}
+
+bool rematchFinished()
+{
+	return tundrion.rematch && tundrion.phase == Phase::Exit;
 }
 
 void overrideInput(PlayerInput& input, const Player& player)
@@ -191,13 +239,18 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 		return;
 	}
 	if (bossDeathFinished() && t.phase == Phase::Dying)
-		gameStateDefeatBoss(MAV_SNOW);
+	{
+		if (t.rematch)
+			enter(Phase::Exit);
+		else
+			gameStateDefeatBoss(MAV_SNOW);
+	}
 	++t.ticks;
 	const float x = player.x - PLAYER_GODOT_X_OFFSET;
 	switch (t.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X)
+			if (!t.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X)
 				enter(Phase::RunIn);
 			break;
 		case Phase::RunIn:
@@ -221,8 +274,11 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 				enter(Phase::Appear);
 				animPlay(t.body, SNB_TURN_FROM_SNOW);
 				snowPuff(t.x, t.y);
-				snow::closeArena();
-				audioSetBgm(9);
+				if (!t.rematch)
+				{
+					snow::closeArena();
+					audioSetBgm(9);
+				}
 			}
 			break;
 		case Phase::Appear:

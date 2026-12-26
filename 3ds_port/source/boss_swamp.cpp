@@ -35,26 +35,36 @@ void enter(Phase phase)
 
 void appear(float dt)
 {
-	if (bog.x >= SPAWN_X - 100.0f)
-	{
+	if (bog.x >= arenaSpawnX() - 100.0f)
 		bog.vx = -150.0f;
-		move(dt);
-	}
 	else
 	{
 		bog.vx = 0.0f;
 		animPlay(bog.body, SB_IDLE);
 	}
+	// swamp_boss.gd runs move_and_slide() with gravity every physics tick during appear and intro.
+	move(dt);
 	advance(bog.body);
 	if (bog.ticks >= DIALOG_DELAY)
 	{
-		enter(Phase::Dialogue);
-		dialogStart(swampBossDialog, sizeof(swampBossDialog) / sizeof(swampBossDialog[0]));
+		if (bog.rematch)
+		{
+			enter(Phase::Intro);
+			audioSetBgm(-1);
+			animPlay(bog.body, SB_INTRO);
+		}
+		else
+		{
+			enter(Phase::Dialogue);
+			dialogStart(swampBossDialog, sizeof(swampBossDialog) / sizeof(swampBossDialog[0]));
+		}
 	}
 }
 
-void updateIntro()
+void updateIntro(float dt)
 {
+	bog.vx = 0.0f;
+	move(dt);
 	if (bog.body.id == SB_INTRO)
 	{
 		advance(bog.body);
@@ -69,7 +79,7 @@ void updateIntro()
 	else
 		advance(bog.body);
 
-	if (bossHud::updateBarFill(bog.ticks, MAX_HP, bog.bar))
+	if (bossHud::updateBarFill(bog.ticks, MAX_HP, bog.bar, bog.arena.bgmTrack))
 		enter(Phase::Fight);
 }
 
@@ -83,7 +93,7 @@ void updateDeath()
 		clearShots(true);
 		bog.flashActive = false;
 		bog.action = Action::Idle;
-		bossDeathStart(bog.x, bog.y - 24.0f);
+		bossDeathStart(bog.x, bog.y - 24.0f, 330, 48, true, true, !bog.rematch);
 	}
 }
 
@@ -114,11 +124,12 @@ int randomInt(int lo, int hi)
 
 void reset()
 {
-	clearTitle();
 	audioStopLoops();
 	clearShots(false);
 	bindShots();
 	bog = {};
+	bog.arena = { SPAWN_X, SPAWN_Y, 7 };
+	bog.rematch = false;
 	bog.x = SPAWN_X;
 	bog.y = SPAWN_Y;
 	bog.hp = MAX_HP;
@@ -129,6 +140,42 @@ void reset()
 	bog.body.id = SB_WALK;
 	bog.mouth.id = SB_MOUTH;
 	rng = (uint32_t)svcGetSystemTick();
+}
+
+void startRematch(const RematchArena& arena)
+{
+	bossDeathReset();
+	reset();
+	bog.arena = arena;
+	bog.rematch = true;
+	bog.x = arena.spawnX;
+	bog.y = arena.spawnY;
+	audioSetBgm(-1);
+	enter(Phase::Warning);
+}
+
+void clearRematch()
+{
+	audioStopLoops();
+	clearShots(false);
+	enemyShotsBindExtra(SHOT_SWAMP_PARACHUTE, nullptr, 0);
+	bog = {};
+	bog.arena = { SPAWN_X, SPAWN_Y, 7 };
+}
+
+bool warningActive()
+{
+	return bog.phase == Phase::Warning;
+}
+
+bool rematchStartedDying()
+{
+	return bog.rematch && bog.phase == Phase::Dying;
+}
+
+bool rematchFinished()
+{
+	return bog.rematch && bog.phase == Phase::Exit;
 }
 
 void overrideInput(PlayerInput& input, const Player& player)
@@ -171,13 +218,18 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 		return;
 	}
 	if (bossDeathFinished() && bog.phase == Phase::Dying)
-		gameStateDefeatBoss(MAV_SWAMP);
+	{
+		if (bog.rematch)
+			enter(Phase::Exit);
+		else
+			gameStateDefeatBoss(MAV_SWAMP);
+	}
 	++bog.ticks;
 	const float x = player.x - PLAYER_GODOT_X_OFFSET;
 	switch (bog.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X && player.y > -2250.0f)
+			if (!bog.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X && player.y > -2250.0f)
 				enter(Phase::RunIn);
 			break;
 		case Phase::RunIn:
@@ -199,8 +251,11 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 			if (bossHud::updateWarning(bog.ticks))
 			{
 				enter(Phase::Appear);
-				swamp::closeArena();
-				audioSetBgm(9);
+				if (!bog.rematch)
+				{
+					swamp::closeArena();
+					audioSetBgm(9);
+				}
 			}
 			break;
 		case Phase::Appear:
@@ -215,7 +270,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 			}
 			break;
 		case Phase::Intro:
-			updateIntro();
+			updateIntro(dt);
 			break;
 		case Phase::Fight:
 			if (!worldFrozen)

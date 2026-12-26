@@ -7,6 +7,7 @@
 
 #include "audio.h"
 #include "audio_manifest.h"
+#include "boot_log.h"
 
 namespace {
 
@@ -344,7 +345,12 @@ void stopChargeStart()
 
 void audioInit()
 {
-	if (audioEnabled || R_FAILED(ndspInit()))
+	if (audioEnabled)
+		return;
+	bootLog("ndspInit: begin");
+	const Result dspResult = ndspInit();
+	bootLog("ndspInit: Result=0x%08lX", static_cast<unsigned long>(static_cast<u32>(dspResult)));
+	if (R_FAILED(dspResult))
 		return;
 	audioEnabled = true;
 	ndspSetOutputMode(NDSP_OUTPUT_STEREO);
@@ -353,14 +359,18 @@ void audioInit()
 	for (int channel = FIRST_SFX_CHANNEL; channel <= LAST_CHANNEL; ++channel)
 		configureChannel(channel, 1.0f);
 
+	bootLog("audioInit: SFX preload begin, linear_free=%lu", static_cast<unsigned long>(linearSpaceFree()));
 	for (const AudioSfxAsset& asset : AUDIO_SFX_ASSETS)
 		loadSfx(asset);
+	bootLog("audioInit: SFX preload returned, linear_free=%lu", static_cast<unsigned long>(linearSpaceFree()));
 
 	for (int i = 0; i < 2; ++i)
 	{
 		s_bgmPcm[i] = linearAlloc(BGM_BUFFER_BYTES);
 		if (!s_bgmPcm[i])
 		{
+			bootLog("audioInit: BGM buffer %d allocation failed, linear_free=%lu",
+			        i, static_cast<unsigned long>(linearSpaceFree()));
 			releaseBgm();
 			return;
 		}
@@ -368,8 +378,11 @@ void audioInit()
 		s_bgmBuffers[i].data_vaddr = s_bgmPcm[i];
 		s_bgmBuffers[i].nsamples = BGM_BUFFER_BYTES / sizeof(s16);
 	}
+	bootLog("audioInit: initial BGM open begin");
 	s_bgmFile = openPcm(INTRO_BGM_PATH, s_bgmBytes);
+	bootLog("audioInit: initial BGM open ok=%d, refill worker begin", s_bgmFile >= 0);
 	startBgmRefillWorker();
+	bootLog("audioInit: refill worker ok=%d", s_bgmWorker != nullptr);
 }
 
 bool audioIsEnabled()
@@ -424,21 +437,39 @@ void audioSetBgm(int track)
 	s_bgmFile = -1;
 	if (track < 0)
 		return;
-	s_bgmFile = openPcm(track == SIGMA1_BGM_TRACK ? SIGMA1_BGM_PATH
+	s_bgmFile = openPcm(track == CAPCOM_BGM_TRACK ? CAPCOM_BGM_PATH
+	                 : track == BOSS_TITLE_BGM_TRACK ? BOSS_TITLE_BGM_PATH
+	                 : track == INTRO_DIALOG_BGM_TRACK ? INTRO_DIALOG_BGM_PATH
+	                 : track == SIGMA_WOLF_BGM_TRACK ? SIGMA_WOLF_BGM_PATH
+	                 : track == CREDITS_BGM_TRACK ? CREDITS_BGM_PATH
+	                 : track == SIGMA_BATTLE_BGM_TRACK ? SIGMA_BATTLE_BGM_PATH
+	                 : track == SIGMA4_BGM_TRACK ? SIGMA4_BGM_PATH
+	                 : track == SIGMA3_BGM_TRACK ? SIGMA3_BGM_PATH
+	                 : track == FORTRESS_BOSS2_BGM_TRACK ? FORTRESS_BOSS2_BGM_PATH
+	                 : track == SIGMA2_BGM_TRACK ? SIGMA2_BGM_PATH
+	                 : track == FORTRESS_BOSS1_BGM_TRACK ? FORTRESS_BOSS1_BGM_PATH
+	                 : track == SIGMA1_BGM_TRACK ? SIGMA1_BGM_PATH
 	                 : track == SPACE_BGM_TRACK ? SPACE_BGM_PATH
 	                 : track == WATER_BGM_TRACK ? WATER_BGM_PATH
 	                 : track == AIR_BGM_TRACK ? AIR_BGM_PATH
 	                 : track == TRAIN_BGM_TRACK ? TRAIN_BGM_PATH
 	                 : track == DESERT_BGM_TRACK ? DESERT_BGM_PATH
 	                 : track == 12 ? SNOW_BGM_PATH : track == 11 ? SWAMP_BGM_PATH : track == 10 ? WEAPON_OBTAIN_BGM_PATH : track == 9 ? PRE_BOSS_BGM_PATH : track == 8 ? BOSS_DEFEATED_BGM_PATH : track == 7 ? FIRE_BOSS_BGM_PATH : track == 6 ? FIRE_BGM_PATH : track == 5 ? STAGE_SELECT_BGM_PATH : track == 4 ? TITLE_BGM_PATH : track == 3 ? DIALOG_BGM_PATH : track == 2 ? INTRO_BOSS_BGM_PATH : track == 1 ? BOSS_BGM_PATH : INTRO_BGM_PATH, s_bgmBytes);
-	s_bgmLoop = track != 8;
-	s_bgmLoopOffset = (track == 6 && FIRE_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BGM_LOOP_OFFSET_BYTES
+	s_bgmLoop = track != 8 && track != CAPCOM_BGM_TRACK && track != INTRO_DIALOG_BGM_TRACK &&
+	            track != BOSS_TITLE_BGM_TRACK;
+	s_bgmLoopOffset = (track == CREDITS_BGM_TRACK && CREDITS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? CREDITS_BGM_LOOP_OFFSET_BYTES
+	                : (track == 6 && FIRE_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BGM_LOOP_OFFSET_BYTES
 	                : (track == 7 && FIRE_BOSS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BOSS_BGM_LOOP_OFFSET_BYTES
 	                : (track == 11 && SWAMP_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SWAMP_BGM_LOOP_OFFSET_BYTES
 	                : (track == 12 && SNOW_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SNOW_BGM_LOOP_OFFSET_BYTES
 	                : (track == DESERT_BGM_TRACK && DESERT_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? DESERT_BGM_LOOP_OFFSET_BYTES
 	                : (track == TRAIN_BGM_TRACK && TRAIN_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? TRAIN_BGM_LOOP_OFFSET_BYTES
-	                : (track == SIGMA1_BGM_TRACK && SIGMA1_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA1_BGM_LOOP_OFFSET_BYTES : 0;
+	                : (track == SIGMA1_BGM_TRACK && SIGMA1_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA1_BGM_LOOP_OFFSET_BYTES
+	                : (track == FORTRESS_BOSS1_BGM_TRACK && FORTRESS_BOSS1_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FORTRESS_BOSS1_BGM_LOOP_OFFSET_BYTES
+	                : (track == SIGMA2_BGM_TRACK && SIGMA2_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA2_BGM_LOOP_OFFSET_BYTES
+	                : (track == FORTRESS_BOSS2_BGM_TRACK && FORTRESS_BOSS2_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FORTRESS_BOSS2_BGM_LOOP_OFFSET_BYTES
+	                : (track == SIGMA3_BGM_TRACK && SIGMA3_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA3_BGM_LOOP_OFFSET_BYTES
+	                : (track == SIGMA4_BGM_TRACK && SIGMA4_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SIGMA4_BGM_LOOP_OFFSET_BYTES : 0;
 	if (s_bgmFile >= 0)
 		audioPlayBgm();
 }
@@ -467,11 +498,11 @@ void audioUpdate()
 	updateBgm();
 }
 
-void audioPlaySfxAtVolume(SfxId id, float volumeScale)
+static void playSfxAtVolume(SfxId id, float volumeScale, bool restart)
 {
 	if (!audioEnabled || (unsigned)id >= SFX_COUNT || !s_clips[id].pcm)
 		return;
-	if (volumeScale <= 0.0f)
+	if (!restart && volumeScale <= 0.0f)
 		return;
 	if (volumeScale > 1.0f)
 		volumeScale = 1.0f;
@@ -492,17 +523,38 @@ void audioPlaySfxAtVolume(SfxId id, float volumeScale)
 
 	}
 
-	int voice = s_nextVoice;
+	int voice = -1;
+	int freeVoice = s_nextVoice;
+	bool foundFree = false;
 	for (int i = 0; i < SFX_VOICES; ++i)
 	{
 		int candidate = (s_nextVoice + i) % SFX_VOICES;
-		if (!waveBusy(s_voices[candidate][s_voiceBuf[candidate]]))
+		const bool busy = waveBusy(s_voices[candidate][s_voiceBuf[candidate]]);
+		if (restart && busy && s_voiceSfx[candidate] == id)
 		{
 			voice = candidate;
 			break;
 		}
+		if (!busy && !foundFree)
+		{
+			freeVoice = candidate;
+			foundFree = true;
+			if (!restart)
+				break;
+		}
 	}
 
+	if (volumeScale <= 0.0f)
+	{
+		if (voice >= 0)
+			ndspChnWaveBufClear(FIRST_SFX_CHANNEL + voice);
+		return;
+	}
+	if (voice < 0)
+	{
+		voice = freeVoice;
+		s_nextVoice = (voice + 1) % SFX_VOICES;
+	}
 	int channel = FIRST_SFX_CHANNEL + voice;
 	if (waveBusy(s_voices[voice][s_voiceBuf[voice]]))
 		ndspChnWaveBufClear(channel);
@@ -511,7 +563,16 @@ void audioPlaySfxAtVolume(SfxId id, float volumeScale)
 	Clip scaled = s_clips[id];
 	scaled.gain *= volumeScale;
 	queueClip(channel, s_voices[voice][s_voiceBuf[voice]], scaled, false);
-	s_nextVoice = (voice + 1) % SFX_VOICES;
+}
+
+void audioPlaySfxAtVolume(SfxId id, float volumeScale)
+{
+	playSfxAtVolume(id, volumeScale, false);
+}
+
+void audioRestartExplosionSfx(SfxId id, float volumeScale)
+{
+	playSfxAtVolume(id, volumeScale, true);
 }
 
 void audioPlaySfx(SfxId id)

@@ -67,7 +67,8 @@ void spawnShotFlash(float x, float y)
 
 bool pointSolid(float x, float y)
 {
-	return x <= SB_WALL_LEFT || x >= SB_WALL_RIGHT || y >= SB_FLOOR_Y || y <= SB_CEILING_Y ||
+	return x <= boss.arena.wallLeft || x >= boss.arena.wallRight ||
+	       y >= boss.arena.floorY || y <= boss.arena.ceilingY ||
 	       worldSolidPixel((int)std::floor(x), (int)std::floor(y));
 }
 
@@ -319,8 +320,8 @@ void spawnElectricity(int slot)
 	drone = {};
 	drone.alive = true;
 	drone.hp = ELECT_HP;
-	drone.x = SB_SPAWN_X + (left ? -190.0f : -35.0f);
-	drone.y = SB_SPAWN_Y - 35.0f;
+	drone.x = boss.arena.spawnX + (left ? -190.0f : -35.0f);
+	drone.y = boss.arena.spawnY - 35.0f;
 	drone.body = { SB_ELECT_TURN_ON, 0, 0 };
 	drone.beam = { SB_BEAM_BLANK, 0, 0 };
 

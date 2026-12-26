@@ -196,7 +196,8 @@ struct RewardAtlas
 
 const RewardAtlas FIRE_ATLAS = {
 	"romfs:/weapon_obtain.t3x", TextureMemory::Vram, WO_ATLAS_WIDTH, WO_ATLAS_HEIGHT, woXFrames, woXAnims,
-	woStarRect, woStripRect, woShadowRect,
+	woStarRect, woStripRect, woShadowRect, nullptr, nullptr, &woObtainedRect, &woTitleRect,
+	WO_OBTAINED_X, WO_OBTAINED_Y, WO_TITLE_X, WO_TITLE_Y,
 };
 
 const RewardAtlas SWAMP_ATLAS = {
@@ -541,7 +542,7 @@ bool load(WeaponId weapon)
 		return false;
 	}
 	C2D_TextParse(&s_obtainedText, s_textBuf, "NEW SPECIAL WEAPON OBTAINED");
-	C2D_TextParse(&s_weaponText, s_textBuf, weapon == WEAPON_SWAMP ? "BOULDER BOUNCER" : "Flare Burst");
+	C2D_TextParse(&s_weaponText, s_textBuf, "BOULDER BOUNCER");
 
 	return true;
 }
@@ -722,7 +723,7 @@ void draw(C3D_RenderTarget* top)
 		drawShots();
 		drawEffects();
 
-		/* The two labels and the two bars under the name of the weapon. */
+		/* The reward labels follow the scene's fade tracks. */
 		const bool air = s_weapon == WEAPON_AIR;
 		const bool water = s_weapon == WEAPON_WATER;
 		const bool space = s_weapon == WEAPON_SPACE;
@@ -757,22 +758,13 @@ void draw(C3D_RenderTarget* top)
 		{
 			drawLabel(s_obtainedText, 36.0f, 0.5f, C2D_Color32(205, 215, 217, 255),
 			          C2D_Color32(79, 127, 139, 255), obtained);
-			const u32 titleShadow = s_weapon == WEAPON_SWAMP ? C2D_Color32(169, 83, 142, 255) :
-			                                                   C2D_Color32(251, 174, 164, 255);
-			drawLabel(s_weaponText, 62.0f, 0.8f,
-			          demo ? C2D_Color32(230, 235, 236, 255) : C2D_Color32(254, 240, 238, 255),
-			          titleShadow, weapon);
+			drawLabel(s_weaponText, 62.0f, 0.8f, C2D_Color32(230, 235, 236, 255),
+			          C2D_Color32(169, 83, 142, 255), weapon);
 			if (weapon > 0.0f)
 			{
 				const u32 a = (u32)(weapon * 255.0f);
-				const u32 topBar = s_weapon == WEAPON_SWAMP ? C2D_Color32(133, 203, 211, a) :
-				                                              C2D_Color32(252, 136, 125, a);
-				const u32 botBar = s_weapon == WEAPON_SWAMP ? C2D_Color32(68, 119, 110, a) :
-				                                              C2D_Color32(220, 65, 45, a);
-				drawRect(VIEW_X + (demo ? 70.0f : 107.0f), VIEW_Y + 50.0f, demo ? 240.0f : 166.0f, 5.0f,
-				         topBar, 0.2f);
-				drawRect(VIEW_X + (demo ? 71.0f : 107.0f), VIEW_Y + 60.0f, demo ? 240.0f : 166.0f, 5.0f,
-				         botBar, 0.2f);
+				drawRect(VIEW_X + 70.0f, VIEW_Y + 50.0f, 240.0f, 5.0f, C2D_Color32(133, 203, 211, a), 0.2f);
+				drawRect(VIEW_X + 71.0f, VIEW_Y + 60.0f, 240.0f, 5.0f, C2D_Color32(68, 119, 110, a), 0.2f);
 			}
 		}
 

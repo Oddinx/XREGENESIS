@@ -25,14 +25,19 @@ struct Encounter
 	int ticks, hp, bar, invuln, location, destination, direction, shellOffset;
 	int idle, attackTicks, dropTimer, shots;
 	bool grounded, firstAction, weakness, flashActive, introCry;
+	RematchArena arena;
+	bool rematch;
 };
 
 extern Encounter bog;
 
+inline float arenaSpawnX() { return bog.arena.spawnX; }
+inline float arenaSpawnY() { return bog.arena.spawnY; }
+
 bool advance(SpriteAnim& anim);
 int randomInt(int lo, int hi);
 float randomFloat(float lo, float hi);
-void move(float dt);
+bool move(float dt);
 void fight(const Player& player, float dt);
 bool laserTouches(const collision::Rect& target);
 void bindShots();
@@ -43,8 +48,6 @@ float copterGlowEnergy(const Shot& shot);
 void fireHomingShot();
 void traceShots(BusterSweep& sweep);
 void hitShot(int slot);
-void clearTitle();
-void drawTitle(float x, float y, float width, float height);
 C2D_Image bossImage(int rect);
 void drawSprite(const SpriteAnim& anim, float x, float y, bool mirror = false,
                 const C2D_ImageTint* tint = nullptr, float angle = 0.0f, float scale = 1.0f,

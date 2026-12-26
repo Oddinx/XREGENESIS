@@ -235,31 +235,7 @@ def dialogue_timing():
     stage_delay = float(level["WarningLabel"].props["dialog_delay"])
     delay = round(60 * (warning_delay + stage_delay))
 
-    scene = "scenes/Menu/dialog.tscn"
-    opening, = (block for name, block in scene_blocks(scene).items()
-                if name.startswith('sub_resource type="Animation" ') and 'resource_name = "open"' in block)
-    line_tick = round(60 * float(re.search(r'^length = ([\d.]+)', opening, re.M)[1]))
-    tracks = {}
-    for block in re.split(r'^tracks/\d+/type = "[^"]+"\n', opening, flags=re.M)[1:]:
-        path = re.search(r'NodePath\("([^"]+)"\)', block)[1]
-        times = re.search(r'"times": PackedFloat32Array\(([^)]+)\)', block)[1]
-        tracks[path] = [round(float(t) * 60) for t in times.split(", ")], block
-    (begin, end), movement = tracks["DialogScene/DialogBox:position"]
-    assert tracks["DialogScene/DialogBox:scale"][0] == [begin, end]
-    assert tracks["DialogScene/DialogBox:visible"][0] == [begin]
-    assert 0 <= begin < end <= line_tick
-    start, finish = (tuple(map(float, v.split(", "))) for v in re.findall(r'Vector2\(([^)]+)\)', movement))
-
-    exts, _, nodes = godot.parse(SOURCE / scene)
-    box = nodes["DialogScene/DialogBox"]
-    assert box.props.get("centered", "true") == "true"
-    texture = godot.EXT_ID_RE.fullmatch(box.props["texture"])[1]
-    with Image.open(SOURCE / exts[texture][1].removeprefix("res://")) as image:
-        pivot = tuple(offset - size / 2 for offset, size in zip(godot.vec(box, "offset"), image.size))
-    offset = cpp_values(a - b - p for a, b, p in zip(start, finish, pivot))
-    print(f"  Dialogue: {delay} ticks after spawn, opening {begin}–{end}, first line at {line_tick}")
-    return f"""constexpr int WB_DIALOG_DELAY_TICKS = {delay};
-constexpr DialogOpening WB_DIALOG_OPENING = {{ {begin}, {end}, {line_tick}, {offset} }};"""
+    return f"constexpr int WB_DIALOG_DELAY_TICKS = {delay};"
 
 
 def write_atlas(atlas):

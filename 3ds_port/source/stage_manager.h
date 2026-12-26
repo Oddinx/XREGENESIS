@@ -18,12 +18,14 @@
  *   STAGE_WATER: water_tiles.t3x + water_stage.bin, parallax and lightmap
  *   STAGE_SPACE: space_tiles.t3x + space_stage.bin and Space parallax/prop atlases
  *   STAGE_SIGMA1: sigma1_tiles.t3x + sigma1_stage.bin and Sigma 1 parallax/prop atlases
+ *   STAGE_SIGMA2: sigma2_tiles.t3x + sigma2_stage.bin and Sigma 2 parallax/prop atlases
+ *   STAGE_SIGMA3: sigma3_tiles.t3x + sigma3_stage.bin and Sigma 3 parallax/prop atlases
  */
 #pragma once
 
 #include <citro3d.h>
 
-enum StageId
+enum StageId : int
 {
 	STAGE_NONE = -1,
 	STAGE_INTRO = 0,
@@ -36,6 +38,9 @@ enum StageId
 	STAGE_WATER,
 	STAGE_SPACE,
 	STAGE_SIGMA1,
+	STAGE_SIGMA2,
+	STAGE_SIGMA3,
+	STAGE_SIGMA4,
 	STAGE_COUNT
 };
 

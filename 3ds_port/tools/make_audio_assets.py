@@ -109,6 +109,7 @@ SFX = (
     ("SPACE_PLATFORM_EXPLOSION_2", "enemyDieSmall2", 0.63, "full"),
     ("SPACE_PLATFORM_EXPLOSION_3", "enemyDieSmall3", 0.63, "full"),
     ("RIDE_ARMOR_ACTIVATE", "rideArmorActivate", 0.55, 0.90),
+    ("RIDE_ARMOR_DEACTIVATE", "rideArmorActivate", 0.55, 0.90),
     ("SUIT_JUMP", "suitJump", 0.50, 0.55),
     ("SUIT_LAND", "suitLand", 0.45, 0.50),
     ("SPACE_ELECTRICAL", "electrical", 0.55, 0.33),
@@ -121,6 +122,37 @@ SFX = (
     ("SPACE_BOSS_SHOT_7", "spaceShot", 0.55, 0.64),
     ("SPACE_SHIELD_END", "enemySound9", 0.55, "full"),
     ("PUNCH_KICK", "punchKick", 0.60, "full"),
+    ("ENEMY_DASH", "enemyDash", 0.50, "full"),
+    ("PHASE_IN", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_1", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_2", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_3", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_4", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_5", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_6", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_7", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_8", "phaseIn", 0.45, "phase_step"),
+    ("PHASE_IN_9", "phaseIn", 0.45, "phase_step"),
+    ("HADOUKEN", "hadouken", 0.60, "full"),
+    ("SIGMA2_PHASE_IN", "phaseIn", 0.50, "full"),
+    ("PHASE_OUT", "phaseOut", 0.50, "full"),
+    ("BABY_PHASE", "BabyPhase", 0.48, "full"),
+    ("SIGMA2_LASER", "laser", 0.56, "full"),
+    ("LIGHTNING_STRIKE", "LightningStrike", 0.56, "full"),
+    ("VELGUARDER_HOWL", "howl", 0.50, "full"),
+    ("VELGUARDER_ICE1", "enemySound8", 0.45, "full"),
+    ("VELGUARDER_ICE2", "enemySound9", 0.45, "full"),
+    ("SIGMA_CHARGE_UP", "sigmaChargeUp", 0.55, "full"),
+    ("SIGMAWOLF_BOLT", "electricBolt", 0.71, "full"),  # Player -1 dB, default SFX bus -2 dB.
+    ("SIGMAWOLF_PAW_CHARGE", "bigShotChargeUp", 0.71, "full"),
+    ("SIGMA_DEATH_EXPLOSION", "enemyDieSmall", 0.63, "full"),
+    ("ENDING_FORTRESS_BLAST", "bigExplosion", 0.45, "full"),  # Player -5 dB, default SFX bus -2 dB.
+    ("INTRO_DATA_SCREEN", "IntroDataScreen", 0.35, "full"),
+    ("SHINE", "shine", 0.20, "full"),
+    ("CLICK", "click", 0.20, "full"),
+    ("PLAYER_DYING", "playerDying", 0.42, "full"),
+    ("SIGMA_BIG_SWING", "bigEnemySound", 0.55, "full"),
+    ("ENEMY_SHOT_FIRED", "enemyShotFired", 0.47, "full"),  # Player -4.5 dB and default SFX bus -2 dB.
     ("ROTOR_LOOP", "helicopter", 0.22, None),
     ("GUN_LOOP", "machineGun", 0.22, None),
     ("MOTOR_LOOP", "motorLoop", 0.35, None),
@@ -146,6 +178,18 @@ SFX_PITCH = {
     "SPACE_BOSS_SHOT_4": 1.1,
     "SPACE_BOSS_SHOT_6": 0.9,
     "SPACE_BOSS_SHOT_7": 0.8,
+    "RIDE_ARMOR_ACTIVATE": 1.1,
+    "RIDE_ARMOR_DEACTIVATE": 0.8,
+    "PHASE_IN": 1.0,
+    "PHASE_IN_1": 0.9,
+    "PHASE_IN_2": 0.8,
+    "PHASE_IN_3": 0.7,
+    "PHASE_IN_4": 0.6,
+    "PHASE_IN_5": 0.5,
+    "PHASE_IN_6": 0.4,
+    "PHASE_IN_7": 0.3,
+    "PHASE_IN_8": 0.2,
+    "PHASE_IN_9": 0.1,
 }
 
 
@@ -177,7 +221,7 @@ def smooth_loop_join(path, loop_offset_bytes=0):
         pcm.write(layout.pack(*(min(32767, max(-32768, value)) for value in reversed(tail))))
 
 
-def convert(ffmpeg, source, output, audio_filter, *dependencies, looping=False, loop_offset_bytes=0):
+def convert(ffmpeg, source, output, audio_filter, *dependencies, looping=False, loop_offset_bytes=0, repeats=0):
     newest_input = max(path.stat().st_mtime_ns
                        for path in (source, Path(__file__), *dependencies))
     if output.is_file():
@@ -191,7 +235,7 @@ def convert(ffmpeg, source, output, audio_filter, *dependencies, looping=False, 
         temporary = Path(temp.name)
     try:
         subprocess.run([
-            ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source),
+            ffmpeg, "-nostdin", "-v", "error", "-y", "-stream_loop", str(repeats), "-i", str(source),
             "-map", "0:a:0", "-af", audio_filter, "-ac", "1", "-ar", str(SAMPLE_RATE),
             "-c:a", "pcm_s16le", "-f", "s16le", str(temporary),
         ], check=True)
@@ -213,9 +257,28 @@ def import_value(settings, name):
     return match[1]
 
 
+def convert_intro_dialog(ffmpeg, source):
+    # Keep the DialogSong fade independent of the data and click sounds. Only
+    # the intro cue gets the level adjustment measured against the PC capture.
+    from make_game_intro_assets import SCENE, SOURCE, dual_scroll_extra_time, named_animation, read_tracks, scene_resources
+
+    _, resources = scene_resources(SCENE)
+    tracks, events = read_tracks(named_animation(resources, "message"))
+    timeline = {method: time for time, method in events}
+    length = timeline["_return_to_main_screen"] - timeline["_play_music"] + dual_scroll_extra_time(tracks) + 1.0
+    # SoundManager raises the music bus from -30 to -6.5 dB over seven seconds.
+    fade = "volume='pow(10,(-11.5-23.5*(1-min(t/7,1)))/20)':eval=frame"
+    size, _ = convert(ffmpeg, source, OUTPUT / "intro_dialog_bgm.pcm",
+                      f"atrim=end={length:.6f},{fade}", SOURCE / SCENE,
+                      Path(__file__).with_name("make_game_intro_assets.py"), repeats=1)
+    print(f"Intro Dialog BGM: {size:,} bytes")
+
+
 def write_manifest(rows, fire_loop_offset_bytes, boss_loop_offset_bytes, swamp_loop_offset_bytes,
                    snow_loop_offset_bytes, desert_loop_offset_bytes, train_loop_offset_bytes,
-                   sigma1_loop_offset_bytes):
+                   sigma1_loop_offset_bytes, fortress_boss1_loop_offset_bytes, sigma2_loop_offset_bytes,
+                   fortress_boss2_loop_offset_bytes, sigma3_loop_offset_bytes, sigma4_loop_offset_bytes,
+                   credits_loop_offset_bytes):
     header = ROOT / "generated/audio_manifest.h"
     contents = f"""// Generated by tools/make_audio_assets.py.
 #pragma once
@@ -248,6 +311,29 @@ constexpr int SPACE_BGM_TRACK = 17;
 constexpr const char* SPACE_BGM_PATH = "romfs:/audio/space_bgm.pcm";
 constexpr int SIGMA1_BGM_TRACK = 18;
 constexpr const char* SIGMA1_BGM_PATH = "romfs:/audio/sigma1_bgm.pcm";
+constexpr int FORTRESS_BOSS1_BGM_TRACK = 19;
+constexpr const char* FORTRESS_BOSS1_BGM_PATH = "romfs:/audio/fortress_boss1_bgm.pcm";
+constexpr int SIGMA2_BGM_TRACK = 20;
+constexpr const char* SIGMA2_BGM_PATH = "romfs:/audio/sigma2_bgm.pcm";
+constexpr int FORTRESS_BOSS2_BGM_TRACK = 21;
+constexpr const char* FORTRESS_BOSS2_BGM_PATH = "romfs:/audio/fortress_boss2_bgm.pcm";
+constexpr int SIGMA3_BGM_TRACK = 22;
+constexpr const char* SIGMA3_BGM_PATH = "romfs:/audio/sigma3_bgm.pcm";
+constexpr int SIGMA4_BGM_TRACK = 23;
+constexpr const char* SIGMA4_BGM_PATH = "romfs:/audio/sigma4_bgm.pcm";
+constexpr int SIGMA_BATTLE_BGM_TRACK = 24;
+constexpr const char* SIGMA_BATTLE_BGM_PATH = "romfs:/audio/sigma_battle_bgm.pcm";
+constexpr int SIGMA_WOLF_BGM_TRACK = 25;
+constexpr const char* SIGMA_WOLF_BGM_PATH = "romfs:/audio/sigma_wolf_bgm.pcm";
+constexpr int CREDITS_BGM_TRACK = 26;
+constexpr const char* CREDITS_BGM_PATH = "romfs:/audio/credits_bgm.pcm";
+constexpr int CAPCOM_BGM_TRACK = 27;
+constexpr const char* CAPCOM_BGM_PATH = "romfs:/audio/capcom_bgm.pcm";
+constexpr int INTRO_DIALOG_BGM_TRACK = 28;
+constexpr const char* INTRO_DIALOG_BGM_PATH = "romfs:/audio/intro_dialog_bgm.pcm";
+constexpr int BOSS_TITLE_BGM_TRACK = 29;
+constexpr const char* BOSS_TITLE_BGM_PATH = "romfs:/audio/boss_title_bgm.pcm";
+constexpr size_t CREDITS_BGM_LOOP_OFFSET_BYTES = {credits_loop_offset_bytes};
 constexpr size_t FIRE_BOSS_BGM_LOOP_OFFSET_BYTES = {boss_loop_offset_bytes};
 constexpr size_t FIRE_BGM_LOOP_OFFSET_BYTES = {fire_loop_offset_bytes};
 constexpr size_t SWAMP_BGM_LOOP_OFFSET_BYTES = {swamp_loop_offset_bytes};
@@ -255,6 +341,11 @@ constexpr size_t SNOW_BGM_LOOP_OFFSET_BYTES = {snow_loop_offset_bytes};
 constexpr size_t DESERT_BGM_LOOP_OFFSET_BYTES = {desert_loop_offset_bytes};
 constexpr size_t TRAIN_BGM_LOOP_OFFSET_BYTES = {train_loop_offset_bytes};
 constexpr size_t SIGMA1_BGM_LOOP_OFFSET_BYTES = {sigma1_loop_offset_bytes};
+constexpr size_t FORTRESS_BOSS1_BGM_LOOP_OFFSET_BYTES = {fortress_boss1_loop_offset_bytes};
+constexpr size_t SIGMA2_BGM_LOOP_OFFSET_BYTES = {sigma2_loop_offset_bytes};
+constexpr size_t FORTRESS_BOSS2_BGM_LOOP_OFFSET_BYTES = {fortress_boss2_loop_offset_bytes};
+constexpr size_t SIGMA3_BGM_LOOP_OFFSET_BYTES = {sigma3_loop_offset_bytes};
+constexpr size_t SIGMA4_BGM_LOOP_OFFSET_BYTES = {sigma4_loop_offset_bytes};
 
 struct AudioSfxAsset
 {{
@@ -294,6 +385,12 @@ def main():
     dlg_import = dlg.with_suffix(".ogg.import")
     size4, _ = convert(ffmpeg, dlg, OUTPUT / "dialog_bgm.pcm",
                        f"atrim=start={import_value(dlg_import, 'loop_offset')}", dlg_import, looping=True)
+    convert_intro_dialog(ffmpeg, dlg)
+    convert(ffmpeg, ASSETS / "music/BossIntro.ogg", OUTPUT / "boss_title_bgm.pcm", "volume=-6dB")
+    capcom = ASSETS / "music/Capcom.ogg"
+    capcom_size, _ = convert(ffmpeg, capcom, OUTPUT / "capcom_bgm.pcm",
+                             "volume=-5dB,afade=t=in:d=0.03")
+    print(f"Capcom BGM: {capcom_size:,} bytes")
     ttl = ASSETS / "music/MainMenu.ogg"
     size5, _ = convert(ffmpeg, ttl, OUTPUT / "title_bgm.pcm",
                        "atrim=end=60,afade=t=out:st=59.5:d=0.5", ttl.with_suffix(".ogg.import"), looping=True)
@@ -368,6 +465,63 @@ def main():
     if sigma1_loop_bytes >= sigma1_size:
         sigma1_loop_bytes = 0
     print(f"Sigma 1 BGM: {sigma1_size:,} bytes (loop offset {sigma1_loop_sec:.3f}s = {sigma1_loop_bytes:,} bytes)")
+    fb1 = ASSETS / "music/FortressBoss1.ogg"
+    fb1_import = fb1.with_suffix(".ogg.import")
+    fb1_loop_sec = float(import_value(fb1_import, "loop_offset"))
+    fb1_loop_bytes = round(fb1_loop_sec * SAMPLE_RATE) * SAMPLE_BYTES
+    fb1_size, _ = convert(ffmpeg, fb1, OUTPUT / "fortress_boss1_bgm.pcm", "anull",
+                          fb1_import, looping=True, loop_offset_bytes=fb1_loop_bytes)
+    if fb1_loop_bytes >= fb1_size:
+        fb1_loop_bytes = 0
+    print(f"Fortress Boss 1 BGM: {fb1_size:,} bytes (loop offset {fb1_loop_sec:.3f}s = {fb1_loop_bytes:,} bytes)")
+    sigma2 = ASSETS / "music/SigmaFortress2.ogg"
+    sigma2_import = sigma2.with_suffix(".ogg.import")
+    sigma2_loop_sec = float(import_value(sigma2_import, "loop_offset"))
+    sigma2_loop_bytes = round(sigma2_loop_sec * SAMPLE_RATE) * SAMPLE_BYTES
+    sigma2_size, _ = convert(ffmpeg, sigma2, OUTPUT / "sigma2_bgm.pcm", "anull",
+                             sigma2_import, looping=True, loop_offset_bytes=sigma2_loop_bytes)
+    if sigma2_loop_bytes >= sigma2_size:
+        sigma2_loop_bytes = 0
+    print(f"Sigma 2 BGM: {sigma2_size:,} bytes (loop offset {sigma2_loop_sec:.3f}s = {sigma2_loop_bytes:,} bytes)")
+    fb2 = ASSETS / "music/FortressBoss2.ogg"
+    fb2_import = fb2.with_suffix(".ogg.import")
+    fb2_loop_sec = float(import_value(fb2_import, "loop_offset"))
+    fb2_loop_bytes = round(fb2_loop_sec * SAMPLE_RATE) * SAMPLE_BYTES
+    fb2_size, _ = convert(ffmpeg, fb2, OUTPUT / "fortress_boss2_bgm.pcm", "anull",
+                          fb2_import, looping=True, loop_offset_bytes=fb2_loop_bytes)
+    if fb2_loop_bytes >= fb2_size:
+        fb2_loop_bytes = 0
+    print(f"Fortress Boss 2 BGM: {fb2_size:,} bytes (loop offset {fb2_loop_sec:.3f}s = {fb2_loop_bytes:,} bytes)")
+    sigma3 = ASSETS / "music/SigmaFortress3.ogg"
+    sigma3_import = sigma3.with_suffix(".ogg.import")
+    sigma3_loop_sec = float(import_value(sigma3_import, "loop_offset"))
+    sigma3_loop_bytes = round(sigma3_loop_sec * SAMPLE_RATE) * SAMPLE_BYTES
+    sigma3_size, _ = convert(ffmpeg, sigma3, OUTPUT / "sigma3_bgm.pcm", "anull",
+                             sigma3_import, looping=True, loop_offset_bytes=sigma3_loop_bytes)
+    if sigma3_loop_bytes >= sigma3_size:
+        sigma3_loop_bytes = 0
+    print(f"Sigma 3 BGM: {sigma3_size:,} bytes (loop offset {sigma3_loop_sec:.3f}s = {sigma3_loop_bytes:,} bytes)")
+    sigma4 = ASSETS / "music/SigmaFortress4.ogg"
+    sigma4_import = sigma4.with_suffix(".ogg.import")
+    sigma4_loop_sec = float(import_value(sigma4_import, "loop_offset"))
+    sigma4_loop_bytes = round(sigma4_loop_sec * SAMPLE_RATE) * SAMPLE_BYTES
+    sigma4_size, _ = convert(ffmpeg, sigma4, OUTPUT / "sigma4_bgm.pcm", "anull",
+                             sigma4_import, looping=True, loop_offset_bytes=sigma4_loop_bytes)
+    if sigma4_loop_bytes >= sigma4_size:
+        sigma4_loop_bytes = 0
+    print(f"Sigma 4 BGM: {sigma4_size:,} bytes (loop offset {sigma4_loop_sec:.3f}s = {sigma4_loop_bytes:,} bytes)")
+    sigma_battle = ASSETS / "music/Sigma.ogg"
+    sigma_battle_size, _ = convert(ffmpeg, sigma_battle, OUTPUT / "sigma_battle_bgm.pcm", "anull",
+                                  sigma_battle.with_suffix(".ogg.import"), looping=True)
+    print(f"Sigma battle BGM: {sigma_battle_size:,} bytes")
+    for title, name in (("SigmaWolf", "sigma_wolf"), ("Credits", "credits")):
+        track = ASSETS / f"music/{title}.ogg"
+        settings = track.with_suffix(".ogg.import")
+        loop_bytes = round(float(import_value(settings, "loop_offset")) * SAMPLE_RATE) * SAMPLE_BYTES
+        track_size, _ = convert(ffmpeg, track, OUTPUT / f"{name}_bgm.pcm", "anull", settings,
+                                looping=True, loop_offset_bytes=loop_bytes)
+        assert 0 <= loop_bytes < track_size
+        print(f"{title} BGM: {track_size:,} bytes (loop offset {loop_bytes:,} bytes)")
     fb = ASSETS / "music/BossBattle.ogg"
     fb_import = fb.with_suffix(".ogg.import")
     fb_loop_bytes = round(float(import_value(fb_import, "loop_offset")) * SAMPLE_RATE) * SAMPLE_BYTES
@@ -401,7 +555,12 @@ def main():
         for ticks in re.findall(r"^SPACE_LIFT_START\((\d+)\)$", lift_sfx, re.M)
     ]
     lift_stop = ("SPACE_LIFT_STOP", "motorStop", 0.45, "full")
-    for name, stem, gain, end in (*SFX, *lift_starts, lift_stop):
+    bolt_cuts = (ROOT / "generated/sigmawolf_bolt_audio.h").read_text(encoding="utf-8")
+    bolt_clip = next(row for row in SFX if row[0] == "SIGMAWOLF_BOLT")
+    # Godot restarts the shared bolt player on each pulse. Let the tail play on the last pulse.
+    wolf_bolts = [(f"{bolt_clip[0]}_{ticks}", bolt_clip[1], bolt_clip[2], int(ticks) / 60)
+                  for ticks in re.findall(r"^SIGMAWOLF_BOLT_CUT\((\d+)\)$", bolt_cuts, re.M)]
+    for name, stem, gain, end in (*SFX, *lift_starts, lift_stop, *wolf_bolts):
         source = ASSETS / "sounds" / f"{stem}.wav"
         target = OUTPUT / f"sfx_{name.lower()}.pcm"
         if not source.is_file() and name in OPTIONAL_SFX:
@@ -409,6 +568,13 @@ def main():
             continue
         if end == "full":
             size, converted = convert(ffmpeg, source, target, "anull")
+        elif end == "phase_step":
+            # sigma_boss_1.gd: pistonGunTimer (0.1 s) restarts one phase_in_sfx player with descending pitch.
+            # Pitch-shift first, then trim output to 0.10 s so consecutive ticks never overlap on 3DS voices.
+            rate = round(SAMPLE_RATE * SFX_PITCH[name])
+            audio_filter = (f"aresample={SAMPLE_RATE},asetrate={rate},aresample={SAMPLE_RATE},"
+                            "atrim=end=0.10,afade=t=out:st=0.088:d=0.012")
+            size, converted = convert(ffmpeg, source, target, audio_filter)
         elif name.startswith("SPACE_LIFT_START_"):
             samples = round(end * SAMPLE_RATE)
             fade_samples = round(0.012 * SAMPLE_RATE)
@@ -431,7 +597,9 @@ def main():
         converted_count += int(converted)
         rows.append(f'    {{ SFX_{name}, "romfs:/audio/{target.name}", {gain:.2f}f }},')
 
-    write_manifest(rows, fire_loop_bytes, fb_loop_bytes, swamp_loop_bytes, snow_loop_bytes, desert_loop_bytes, train_loop_bytes, sigma1_loop_bytes)
+    write_manifest(rows, fire_loop_bytes, fb_loop_bytes, swamp_loop_bytes, snow_loop_bytes, desert_loop_bytes,
+                   train_loop_bytes, sigma1_loop_bytes, fb1_loop_bytes, sigma2_loop_bytes, fb2_loop_bytes,
+                   sigma3_loop_bytes, sigma4_loop_bytes, loop_bytes)
     print(f"Intro SFX: {len(rows)} clips, {sfx_bytes:,} bytes PCM, {converted_count} audio files converted")
 
 

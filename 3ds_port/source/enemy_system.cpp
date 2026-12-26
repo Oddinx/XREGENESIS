@@ -5,6 +5,7 @@
 #include "audio.h"
 #include "enemy_common.h"
 #include "enemy_system.h"
+#include "game_state.h"
 #include "weapons.h"
 
 Enemy enemyPool[MAX_ENEMIES];
@@ -174,6 +175,15 @@ bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player)
 	return def && spawnOne(spawn, TRIGGERED_SPAWN, player, *def);
 }
 
+bool enemySystemSpawnMarked(int index, const Player& player)
+{
+	if (!s_set || index < 0 || index >= s_set->count || index >= MAX_ENEMY_SPAWNS)
+		return false;
+	const EnemySpawn& spawn = s_set->spawns[index];
+	const EnemyDef* def = s_set->defs[spawn.type];
+	return def && spawnOne(spawn, index, player, *def);
+}
+
 void enemySystemUnbind()
 {
 	s_set = nullptr;
@@ -194,7 +204,7 @@ float enemySystemUpdate(const Player& player, float dt)
 	if (!s_set)
 		return 0.0f;
 	retireFar(player);
-	if (!s_set->spawnsEnabled || s_set->spawnsEnabled())
+	if (player.hp > 0 && (!s_set->spawnsEnabled || s_set->spawnsEnabled()))
 		activate(player);
 	s_openingPending = false;
 
@@ -205,7 +215,7 @@ float enemySystemUpdate(const Player& player, float dt)
 	for (Enemy& e : enemyPool)
 		if (e.active)
 			updateOne(e, player, dt, flame);
-	const float volume = flameLoopVolume(flame);
+	const float volume = player.hp > 0 ? flameLoopVolume(flame) : 0.0f;
 	if (s_set->flameLoop)
 		enemyPlayFlameLoop(volume);
 
@@ -251,6 +261,7 @@ void enemyRetire(Enemy& e)
 
 void enemyKill(Enemy& e)
 {
+	gameStateRecordEnemyKill();
 	const EnemyDef& def = enemyDef(e);
 	def.debris(e);
 	if (def.clearsSpawn && e.spawnIndex >= 0)
@@ -389,6 +400,7 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 		case WEAPON_BUSTER:
 		case WEAPON_SWAMP:
 		case WEAPON_SNOW:
+		case WEAPON_WATER:
 			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_DESERT:
 			if (enemyDef(enemyPool[index]).weakToDesert)

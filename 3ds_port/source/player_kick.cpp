@@ -8,6 +8,7 @@
 #include "game_view.h"
 #include "player_internal.h"
 #include "props.h"
+#include "sigma2_gimmicks.h"
 #include "space_gimmicks.h"
 #include "stage_manager.h"
 #include "vfx.h"
@@ -67,7 +68,8 @@ void emitKickParticle(const Player& player)
 
 void breakFloorsUnderKick(const Player& player, float fromX, float fromY)
 {
-	if (stageManagerCurrent() != STAGE_SPACE)
+	const StageId current = stageManagerCurrent();
+	if (current != STAGE_SPACE && current != STAGE_SIGMA2)
 		return;
 	const float xOff = kickOffsetX(player.facing);
 	const collision::Rect attack = {
@@ -76,7 +78,10 @@ void breakFloorsUnderKick(const Player& player, float fromX, float fromY)
 		fmaxf(fromX, player.x) + xOff + KICK_HALF_W,
 		fmaxf(fromY, player.y) - 13.0f + KICK_HALF_H + 4.0f,
 	};
-	space::gimmicks::breakKickableFloors(attack);
+	if (current == STAGE_SPACE)
+		space::gimmicks::breakKickableFloors(attack);
+	else
+		sigma2::gimmicks::breakKickableFloors(attack);
 }
 
 void startKick(Player& player)

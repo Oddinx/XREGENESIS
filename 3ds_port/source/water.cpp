@@ -102,6 +102,17 @@ bool suppressesSmoke()
 	return s_water.contact.submerged || s_water.contact.surface;
 }
 
+bool containsPoint(float x, float y)
+{
+	for (unsigned i = 0; i < s_water.zoneCount; ++i)
+	{
+		const auto& basin = s_water.zones[i].basin;
+		if (x >= basin.left && x < basin.right && y >= basin.top && y < basin.bottom)
+			return true;
+	}
+	return false;
+}
+
 bool surfaceRayHits(float x, float fromY, float toY)
 {
 	for (unsigned i = 0; i < s_water.zoneCount; ++i)

@@ -75,10 +75,11 @@ typedef enum
 	SHOT_WATER_CHARGED,
 	SHOT_SPACE,
 	SHOT_SPACE_SHARD,
-	SHOT_SPACE_SHIELD
+	SHOT_SPACE_SHIELD,
+	SHOT_HADOUKEN
 } ShotKind;
 
-enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS, BUSTER_TRAIN_GIMMICK, BUSTER_TRAIN_BOSS, BUSTER_AIR_GIMMICK, BUSTER_AIR_BOSS, BUSTER_WATER_GIMMICK, BUSTER_WATER_BOSS, BUSTER_WATER_BOSS_ROCK, BUSTER_SPACE_GIMMICK, BUSTER_SPACE_BOSS, BUSTER_SIGMA1_GIMMICK };
+enum BusterTarget { BUSTER_NO_TARGET, BUSTER_ENEMY, BUSTER_PROP, BUSTER_BEE_BLADER, BUSTER_VILE, BUSTER_INTRO_BOSS, BUSTER_FIRE_ENTITY, BUSTER_FIRE_BOSS, BUSTER_SWAMP_GIMMICK, BUSTER_SWAMP_BOSS, BUSTER_SNOW_GIMMICK, BUSTER_SNOW_BOSS, BUSTER_DESERT_GIMMICK, BUSTER_DESERT_BOSS, BUSTER_TRAIN_GIMMICK, BUSTER_TRAIN_BOSS, BUSTER_AIR_GIMMICK, BUSTER_AIR_BOSS, BUSTER_WATER_GIMMICK, BUSTER_WATER_BOSS, BUSTER_WATER_BOSS_ROCK, BUSTER_SPACE_GIMMICK, BUSTER_SPACE_BOSS, BUSTER_SIGMA1_GIMMICK, BUSTER_VILE_BOSS, BUSTER_SIGMA1_BOSS, BUSTER_SIGMA2_GIMMICK, BUSTER_SIGMA2_BOSS, BUSTER_SIGMA3_GIMMICK, BUSTER_VILE_ONFOOT_BOSS, BUSTER_VELGUARDER_BOSS, BUSTER_SIGMA_BOSS, BUSTER_SIGMAWOLF_BOSS };
 
 constexpr int DESERT_SHOT_HIT_WORDS = 3; // One bit per Desert wall or rack.
 
@@ -112,6 +113,7 @@ typedef struct
 	bool counted;     /* the shot holds one of the simultaneous shot slots */
 	bool pierces;     /* the shot goes on after it hit a target */
 	bool grounded;    /* a falling shot came to rest on the floor */
+	bool underwater;  /* fire variants keep their underwater animation after entering a WaterLine */
 	bool spawnedNext; /* the pillar already made the next one of its wall */
 	int iteration;    /* the number of the pillar inside its wall */
 	int direction;    /* the way the wall of pillars grows: -1 or 1 */
@@ -135,6 +137,7 @@ typedef struct
 	uint32_t trainBossHits; // Piercing shots damage each boss or scrap wall once.
 	bool airBossHit;
 	bool waterBossHit;
+	bool sigmaBeamContact;     // Sigma's Damage area accepts level three on body entry.
 	uint8_t spaceBossHits;
 } PlayerShot;
 
@@ -193,6 +196,9 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 /* Move existing projectiles without updating firing input or charge. */
 void weaponsAdvanceShots(const Player* player, float dt);
 
+/* Spawn a Hadouken projectile from X's palms (piercing, 99 enemy / 64 boss damage). */
+void weaponsShootHadouken(Player* player);
+
 /* Step over the unlocked weapons the way L and R do.  A change of weapon ends the charge. */
 void weaponsCycleWeapon(int direction);
 
@@ -223,6 +229,7 @@ int weaponsShotLimit();
 
 /* The shot with the given number, NULL when there is none. */
 const PlayerShot* weaponsShotAt(int index);
+int weaponsShotAgeTicks(const PlayerShot& shot);
 
 const MuzzleFlash* weaponsMuzzleFlash(void);
 

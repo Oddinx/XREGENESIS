@@ -56,17 +56,17 @@ void setProtected(bool on)
 
 bool rayDownColliding()
 {
-	return boss.collisionEnabled && boss.y + RAY_DOWN_REACH >= SB_FLOOR_Y;
+	return boss.collisionEnabled && boss.y + RAY_DOWN_REACH >= boss.arena.floorY;
 }
 
 bool rayLeftColliding()
 {
-	return boss.x - RAY_WALL_LEN <= SB_WALL_LEFT;
+	return boss.x - RAY_WALL_LEN <= boss.arena.wallLeft;
 }
 
 bool rayRightColliding()
 {
-	return boss.x + RAY_WALL_LEN >= SB_WALL_RIGHT;
+	return boss.x + RAY_WALL_LEN >= boss.arena.wallRight;
 }
 
 void moveBody(float dt)
@@ -77,8 +77,8 @@ void moveBody(float dt)
 
 	if (boss.collisionEnabled)
 	{
-		const float minX = SB_WALL_LEFT + SB_BODY.halfW - SB_BODY.x;
-		const float maxX = SB_WALL_RIGHT - SB_BODY.halfW - SB_BODY.x;
+		const float minX = boss.arena.wallLeft + SB_BODY.halfW - SB_BODY.x;
+		const float maxX = boss.arena.wallRight - SB_BODY.halfW - SB_BODY.x;
 		if (boss.x < minX)
 		{
 			boss.x = minX;
@@ -90,16 +90,16 @@ void moveBody(float dt)
 			boss.vx = 0.0f;
 		}
 
-		const float minY = SB_CEILING_Y + 1.0f + SB_BODY.halfH - SB_BODY.y;
+		const float minY = boss.arena.ceilingY + 1.0f + SB_BODY.halfH - SB_BODY.y;
 		if (boss.y < minY)
 		{
 			boss.y = minY;
 			if (boss.vy < 0.0f)
 				boss.vy = 0.0f;
 		}
-		if (boss.y >= SB_FLOOR_Y)
+		if (boss.y >= boss.arena.floorY)
 		{
-			boss.y = SB_FLOOR_Y;
+			boss.y = boss.arena.floorY;
 			if (boss.vy > 0.0f)
 				boss.vy = 0.0f;
 			boss.onGround = true;
@@ -121,8 +121,8 @@ void applyGravity(float dt)
 
 void spawn()
 {
-	boss.x = SB_SPAWN_X;
-	boss.y = SB_SPAWN_Y - SPAWN_DROP_OFFSET;
+	boss.x = boss.arena.spawnX;
+	boss.y = boss.arena.spawnY - SPAWN_DROP_OFFSET;
 	boss.vx = boss.vy = boss.realVy = 0.0f;
 	boss.direction = -1;
 	boss.onGround = false;
@@ -132,7 +132,7 @@ void spawn()
 	boss.canShoot = true;
 	boss.canShakeFloor = true;
 	animPlay(boss.body, SB_FALL);
-	if (!boss.dialogSeen)
+	if (!boss.dialogSeen && !boss.rematch)
 		audioSetBgm(9); // PreBossBattleSong
 	setPhase(Phase::Arrival);
 }
@@ -169,7 +169,7 @@ void runIn(const Player& player)
 
 void updateArrival(float dt)
 {
-	if (!boss.collisionEnabled && std::fabs(boss.y - SB_SPAWN_Y) < 70.0f)
+	if (!boss.collisionEnabled && std::fabs(boss.y - boss.arena.spawnY) < 70.0f)
 		boss.collisionEnabled = true;
 
 	applyGravity(dt);
@@ -203,7 +203,7 @@ void updateArrival(float dt)
 	if (!boss.dialogSeen && boss.phase == Phase::Arrival && boss.arrivalDone &&
 	    boss.ticks >= SB_DIALOG_DELAY_TICKS)
 	{
-		dialogStart(spaceBossDialog, sizeof(spaceBossDialog) / sizeof(*spaceBossDialog), SB_DIALOG_OPENING);
+		dialogStart(spaceBossDialog, sizeof(spaceBossDialog) / sizeof(*spaceBossDialog));
 		setPhase(Phase::Dialogue);
 	}
 	if (boss.phase == Phase::Dialogue && dialogFinished())
@@ -226,7 +226,7 @@ void updateIntro()
 	if (boss.body.id == SB_INTRO && boss.body.frame == 20)
 		animPlay(boss.body, SB_IDLE);
 	advance(boss.body);
-	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.shownHp))
+	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.shownHp, boss.arena.bgmTrack))
 	{
 		setAction(Action::Idle);
 		setPhase(Phase::Fight);
@@ -530,7 +530,8 @@ void updateDeath()
 {
 	if (bossDeathFinished())
 	{
-		gameStateDefeatBoss(MAV_SPACE, false);
+		if (!boss.rematch)
+			gameStateDefeatBoss(MAV_SPACE, false);
 		setPhase(Phase::Exit);
 		return;
 	}
@@ -538,7 +539,7 @@ void updateDeath()
 		return;
 	advance(boss.body);
 	if (boss.body.frame >= 2)
-		bossDeathStart(boss.x, boss.y - 20.0f);
+		bossDeathStart(boss.x, boss.y - 20.0f, 330, 48, true, true, !boss.rematch);
 }
 
 } // namespace
@@ -554,6 +555,8 @@ void reset()
 	const bool seen = boss.dialogSeen;
 	boss = {};
 	boss.dialogSeen = seen;
+	boss.arena = { SB_SPAWN_X, SB_SPAWN_Y, SB_FLOOR_Y, SB_CEILING_Y, SB_WALL_LEFT, SB_WALL_RIGHT, 7 };
+	boss.rematch = false;
 	boss.hp = MAX_HP;
 	boss.direction = -1;
 	boss.mouth = { SB_MOUTH, 0, 0 };
@@ -563,6 +566,39 @@ void reset()
 	s_rng = (u32)svcGetSystemTick();
 	clearShots();
 	bindShots();
+}
+
+void startRematch(const RematchArena& arena)
+{
+	reset();
+	boss.arena = arena;
+	boss.rematch = true;
+	boss.dialogSeen = true;
+	audioStopLoops();
+	audioSetBgm(-1);
+	setPhase(Phase::Warning);
+}
+
+void clearRematch()
+{
+	clearShots();
+	boss = {};
+	boss.arena = { SB_SPAWN_X, SB_SPAWN_Y, SB_FLOOR_Y, SB_CEILING_Y, SB_WALL_LEFT, SB_WALL_RIGHT, 7 };
+}
+
+bool active()
+{
+	return boss.phase != Phase::Dormant && boss.phase != Phase::Exit;
+}
+
+bool rematchStartedDying()
+{
+	return boss.rematch && boss.phase == Phase::Dying;
+}
+
+bool rematchFinished()
+{
+	return boss.rematch && boss.phase == Phase::Exit;
 }
 
 void overrideInput(PlayerInput& input, const Player& player)
@@ -614,7 +650,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 	switch (boss.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && !doorActive() &&
+			if (!boss.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && !doorActive() &&
 			    player.x - SPACE_PLAYER_ORIGIN_X > SB_RUN_IN_X)
 			{
 				setPhase(Phase::RunIn);

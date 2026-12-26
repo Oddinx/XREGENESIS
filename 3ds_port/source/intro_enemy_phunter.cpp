@@ -3,6 +3,7 @@
 
 #include "camera.h"
 #include "intro_enemy_internal.h"
+#include "props.h"
 #include "stage.h"
 #include "vfx.h"
 
@@ -13,6 +14,15 @@ namespace {
 constexpr int PHUNTER_HP = 7;
 constexpr float PHUNTER_SPEED = 70.0f;
 constexpr WalkerBody PHUNTER_BODY = { 8.0f, 38, 16.0f, 0.0f };
+// phunter.tscn: RayCastLeftFloor at (-15, -2), RayCastRightFloor at (16, -3), default target (0, 50).
+constexpr float PHUNTER_RAY_LENGTH = 50.0f;
+
+bool phunterFloorAhead(const Enemy& e)
+{
+	const float rx = e.x + (e.dir < 0 ? -15.0f : 16.0f);
+	const float ry = e.y + (e.dir < 0 ? -2.0f : -3.0f);
+	return worldColumnSolid((int)floorf(rx), (int)floorf(ry), (int)ceilf(ry + PHUNTER_RAY_LENGTH));
+}
 
 void initPhunter(Enemy& e, const Player& player)
 {
@@ -82,6 +92,20 @@ void updatePhunter(Enemy& enemy, const Player& player, float dt)
 		{
 			play(enemy.anim, PHUNTER_RUN);
 			enemy.timer2 = 90;
+		}
+	}
+
+	// phunter.gd: turn back before RayCastLeftFloor / RayCastRightFloor leaves the ledge.
+	if (enemy.grounded && enemy.hurtTimer == 0 && !phunterFloorAhead(enemy))
+	{
+		const bool keepFacingPlayer = enemy.anim.id != PHUNTER_RUN &&
+			dx * dx + dy * dy < 150.0f * 150.0f &&
+			((dx + 18.0f < 0.0f && enemy.dir < 0) || (dx + 18.0f > 0.0f && enemy.dir > 0));
+		if (!keepFacingPlayer)
+		{
+			if (enemy.anim.id == PHUNTER_RUN)
+				play(enemy.anim, PHUNTER_IDLE);
+			enemy.dir = -enemy.dir;
 		}
 	}
 

@@ -19,6 +19,7 @@
 #include "sigma1_progression.h"
 #include "stage.h"
 #include "stage_flow.h"
+#include "upgrade_pod.h"
 #include "vfx.h"
 
 namespace sigma1 {
@@ -81,6 +82,8 @@ int s_introDelay;
 bool s_introSeen;
 bool s_introPlaying;
 bool s_shutDoorAfterVile;
+bool s_hadoukenAreaActive;
+collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 int s_lightTileX, s_lightTileY;
 u32 s_terrainTints[TERRAIN_LAYERS][LIGHT_ROWS][LIGHT_COLUMNS];
 
@@ -106,6 +109,11 @@ void resetCameraZones()
 		if (!sigma1CameraZoneInitiallyEnabled[i])
 			s_cameraZones[i].activation = { 0.0f, 0.0f, 0.0f, 0.0f };
 	}
+	// Match CameraZoneNodeVile1's left framing edge (1648.58) so enabling VileDefeated never
+	// pulls left into the corridor behind the closed Door2 or clips TallDoor off the right edge.
+	const WorldRect& vile1 = sigma1CameraZones[SIGMA1_ZONE_VILE1].limits;
+	s_cameraZones[SIGMA1_ZONE_VILE_DEFEATED].limits.left =
+		(vile1.left + vile1.right - CAMERA_WIDTH) * 0.5f;
 }
 
 u8 shadeByte(float value)
@@ -303,7 +311,7 @@ void reset(Player& player, int checkpoint, int warp)
 	resetCameraZones();
 	s_crossing = {};
 	s_life = { SIGMA1_EXTRA_LIFE, 0, 0 };
-	s_shutDoorAfterVile = false;
+	s_shutDoorAfterVile = checkpoint >= 2;
 
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
@@ -331,10 +339,25 @@ void reset(Player& player, int checkpoint, int warp)
 	propsSetExtraSolid(WALL_SLOT, true, wall.left, wall.top, wall.right, wall.bottom, false);
 	ladderBind(sigma1Ladders, sizeof(sigma1Ladders) / sizeof(*sigma1Ladders), true);
 
+	// Replicate hadouken_area.gd / upgrade_pod.gd visibility rules on every stage load/reset.
+	const bool everything = gameStateEverythingCollected();
+	const bool hasHadouken = (gameState.upgradesUnlocked & UPGRADE_HADOUKEN) != 0;
+	const bool forcePod = gameStateDebugHadoukenPod;
+	const bool podVisible = !hasHadouken && (forcePod ||
+	                        (everything && (gameState.totalDeaths == 0 || gameState.hadoukenPlatformCount >= 3)));
+	s_hadoukenAreaActive = everything && !hasHadouken && !podVisible;
+	upgradePodSetActive(podVisible, forcePod);
+	if (podVisible && upgradePodSolids(s_podSolids))
+		worldBindPodSolids(s_podSolids, UPGRADE_POD_SOLID_COUNT);
+	else
+		worldBindPodSolids(nullptr, 0);
+
 	const int slot = warp >= 0 ? warp : checkpoint;
 	const auto& target = gameflow::SIGMA1_WARP_TARGETS[slot];
 	playerResetAt(&player, target.x, target.y);
-	if (target.checkpoint >= 0 && target.checkpoint <= SIGMA1_FINAL_CHECKPOINT)
+	if (warp == SIGMA1_POD_WARP_INDEX)
+		player.facing = -1;
+	else if (target.checkpoint >= 0 && target.checkpoint <= SIGMA1_FINAL_CHECKPOINT)
 		player.facing = sigma1CheckpointFacing[target.checkpoint];
 
 	s_water = {};
@@ -345,14 +368,14 @@ void reset(Player& player, int checkpoint, int warp)
 	resetBackground(player);
 }
 
-void afterReset(int checkpoint, int)
+void afterReset(int checkpoint, int warp)
 {
 	collectiblesReset();
 	collectiblesSetStage(nullptr);
 	for (const auto& pickup : sigma1Pickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
 	s_introPlaying = false;
-	s_introDelay = checkpoint == 0 && !s_introSeen ? INTRO_DELAY_TICKS : 0;
+	s_introDelay = checkpoint == 0 && warp <= 0 && !s_introSeen && !gameStateSigma1Complete() ? INTRO_DELAY_TICKS : 0;
 	audioSetBgm(SIGMA1_BGM_TRACK);
 }
 
@@ -396,12 +419,31 @@ void updateDoors(Player& player, bool worldFrozen)
 		dialogStart(sigma1IntroLines, sizeof(sigma1IntroLines) / sizeof(*sigma1IntroLines));
 		s_introPlaying = true;
 	}
+	for (int i = 0; i < TALL_DOOR_COUNT; ++i)
+	{
+		auto& door = s_tallDoors[i];
+		const auto& placement = sigma1TallDoors[i];
+		animAdvance(door.anim, sigma1Anims, sigma1AnimSteps);
+		if (door.anim.id == placement.open && door.anim.frame >= TALL_DOOR_OPEN_CLEAR_FRAME)
+			door.solid = false;
+		else if (door.anim.id == placement.close && door.anim.frame >= TALL_DOOR_CLOSE_SOLID_FRAME)
+			door.solid = true;
+	}
 	if (worldFrozen)
+	{
+		syncSolids();
 		return;
+	}
 	if (s_introPlaying && dialogFinished())
 	{
 		s_introPlaying = false;
 		s_introSeen = true;
+	}
+	if (s_hadoukenAreaActive && player.hp > 0 &&
+	    collision::overlap(collision::playerRect(player), SIGMA1_HADOUKEN_AREA))
+	{
+		++gameState.hadoukenPlatformCount;
+		s_hadoukenAreaActive = false;
 	}
 	if (!s_shutDoorAfterVile && player.x - SIGMA1_PLAYER_ORIGIN_X > 2300.0f && player.y < -2100.0f)
 	{
@@ -417,16 +459,6 @@ void updateDoors(Player& player, bool worldFrozen)
 		s_crossing.update(placement.door, player, door.open, door.passed, door.anim.frame,
 		                  [&](bool open) { animPlay(door.anim, open ? placement.open : placement.close); },
 		                  [&] { animAdvance(door.anim, sigma1Anims, sigma1AnimSteps); });
-	}
-	for (int i = 0; i < TALL_DOOR_COUNT; ++i)
-	{
-		auto& door = s_tallDoors[i];
-		const auto& placement = sigma1TallDoors[i];
-		animAdvance(door.anim, sigma1Anims, sigma1AnimSteps);
-		if (door.anim.id == placement.open && door.anim.frame >= TALL_DOOR_OPEN_CLEAR_FRAME)
-			door.solid = false;
-		else if (door.anim.id == placement.close && door.anim.frame >= TALL_DOOR_CLOSE_SOLID_FRAME)
-			door.solid = true;
 	}
 	syncSolids();
 }
@@ -480,9 +512,9 @@ void damagePlayer(Player* player)
 	}
 }
 
-void updateAmbient(const Player& player, float dt)
+void updateAmbient(const Player& player, float dt, bool duringRespawn)
 {
-	if (freezePlayer() || player.hp <= 0)
+	if (!duringRespawn && freezePlayer())
 		return;
 	updateBackgroundVisibility(player);
 	advanceBackground(dt);

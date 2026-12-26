@@ -38,7 +38,6 @@ constexpr float WALL_HALF_W = 216.0f;
 constexpr int WALL_DAMAGE = 8;
 
 constexpr int BOX_HP = 8;
-constexpr int PLATFORM_HP = 1;
 constexpr int BOX_SECOND_BLAST_TICKS = 12;
 constexpr float BOX_GRAVITY = 800.0f;
 constexpr float BOX_MAX_FALL = 300.0f;
@@ -153,6 +152,7 @@ inline void spawnFeDebris(float x, float y, const FeDebrisPart (&parts)[N])
 	spawnFeDebris(x, y, parts, N);
 }
 void blowUp(Box& box, float x, float y, bool big);
+void updatePlatforms();
 void updateBlocks(const Player& player);
 void updateBoxes(float dt);
 void updateDoors(const Player& player);

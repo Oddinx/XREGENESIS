@@ -37,6 +37,8 @@ const char* playerAnimationName(const Player* p)
 		return "punch";
 	if (p->kickActive || p->kickRecovery)
 		return "kick";
+	if (p->hadoukenTicks > 0)
+		return "hadouken";
 	if (p->state == PLAYER_LADDER)
 	{
 		if (p->ladderPose == LADDER_TOP_UP)

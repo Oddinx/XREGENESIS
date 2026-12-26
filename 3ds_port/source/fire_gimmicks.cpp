@@ -7,6 +7,7 @@
 #include "collectibles.h"
 #include "fire_entity_internal.h"
 #include "game_state.h"
+#include "game_view.h"
 #include "gameplay_anims.h"
 #include "pickups.h"
 #include "stage.h"
@@ -45,6 +46,42 @@ void blowUp(Box& box, float x, float y, bool big)
 		vfxSpawnExplosion(x - 10.0f, y + 4.0f);
 		vfxSpawnExplosion(x + 10.0f, y - 2.0f);
 		spawnFeDebris(x, y, fePlatformDebris);
+	}
+}
+
+static bool platformRayBlocked(const Box& platform, const FePlatformRay& ray)
+{
+	const float x = platform.x + ray.x, y = platform.y + ray.y;
+	const float left = fminf(x, x + ray.dx), right = fmaxf(x, x + ray.dx);
+	const float slope = ray.dy / ray.dx;
+	for (const Wall& wall : s_walls)
+	{
+		const Rect rect = wallRect(wall);
+		const float lo = fmaxf(left, rect.left), hi = fminf(right, rect.right);
+		if (lo > hi)
+			continue;
+		const float a = y + (lo - x) * slope, b = y + (hi - x) * slope;
+		if (fmaxf(a, b) >= rect.top && fminf(a, b) <= rect.bottom)
+			return true;
+	}
+	const int steps = (int)ceilf(fabsf(ray.dx));
+	for (int i = 0; i <= steps; ++i)
+	{
+		const float t = (float)i / steps;
+		const float px = x + ray.dx * t, py = y + ray.dy * t;
+		if (stageSolidPixel((int)floorf(px), (int)floorf(py)))
+			return true;
+	}
+	return false;
+}
+
+void updatePlatforms()
+{
+	for (int i = 0; i < PLATFORM_COUNT; ++i)
+	{
+		Box& p = s_platforms[i];
+		if (p.alive && platformRayBlocked(p, fePlatformRays[i]))
+			blowUp(p, p.x, p.y, false);
 	}
 }
 
@@ -186,9 +223,6 @@ void updateBoxes(float dt)
 			pickupsTryDrop(box.x, box.y, true);
 		}
 	}
-	for (Box& p : s_platforms)
-		if (p.flash > 0)
-			--p.flash;
 }
 
 void updateDoors(const Player& player)
@@ -248,15 +282,12 @@ void updatePickups(Player* player)
 // z_index 0 to 2: behind the Chips and the Heart Tank (z_index 3).
 void drawGimmicksBack(float ox, float oy)
 {
-	C2D_ImageTint flash;
-	C2D_PlainImageTint(&flash, C2D_Color32(255, 255, 255, 255), 1.0f);
-
 	for (int i = 0; i < WALL_LIGHT_COUNT; ++i)
 	{
 		float x = feWallLights[i].x, y = feWallLights[i].y;
 		if (!inView(x - 28.0f, y - 20.0f, x + 28.0f, y + 20.0f, 0.0f))
 			continue;
-		drawLoop(FE_WALL_LIGHT, s_tick, x, y, ox, oy);
+		drawLoop(FE_WALL_LIGHT, gameview::fireBgTicks, x, y, ox, oy);
 	}
 	for (int i = 0; i < BLOCK_COUNT; ++i)
 	{
@@ -275,7 +306,7 @@ void drawGimmicksBack(float ox, float oy)
 		float x = fePlatforms[i].x, y = fePlatforms[i].y;
 		if (!inView(x - 20.0f, y - 20.0f, x + 20.0f, y + 20.0f, 0.0f))
 			continue;
-		drawLoop(FE_PLATFORM, s_tick / 1, x, y, ox, oy, false, s_platforms[i].flash ? &flash : nullptr);
+		drawLoop(FE_PLATFORM, gameview::fireBgTicks, x, y, ox, oy);
 	}
 }
 

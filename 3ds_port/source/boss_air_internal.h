@@ -1,6 +1,7 @@
 #pragma once
 
 #include "air_boss_data.h"
+#include "boss_air.h"
 #include "enemy_shot.h"
 
 namespace air::boss {
@@ -20,10 +21,11 @@ struct Encounter
 	Phase phase;
 	Action action, previous;
 	Beam beam;
+	RematchArena arena;
 	int ticks, actionTicks, beamTicks, hp, bar, invuln, direction, turnTicks, spinCooldown, windDirection;
 	int contactCooldown, smokeAnim;
 	float x, y, vy, flyStartX;
-	bool grounded, flyingHurtbox, weakness, newWeapon, dialogSeen;
+	bool grounded, flyingHurtbox, weakness, newWeapon, dialogSeen, rematch;
 	SpriteAnim body, mouth;
 };
 

@@ -140,7 +140,7 @@ void collectiblesUpdate(Player* player)
 			item.grounded = false;
 		if (!item.grounded)
 			fall(item);
-		if (!item.active || player->hp <= 0)
+		if (!item.active || !player || player->hp <= 0)
 			continue;
 		const float centre = item.feet - CENTER_HEIGHT;
 		if (covered(item.x - HALF_SIZE, centre - HALF_SIZE, item.x + HALF_SIZE, centre + HALF_SIZE))

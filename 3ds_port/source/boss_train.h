@@ -2,13 +2,24 @@
 
 #include <citro2d.h>
 
+#include "tex_loader.h"
 #include "weapons.h"
 
 namespace train::boss {
 
-bool load();
+struct RematchArena
+{
+	float spawnX, spawnY;
+	int wallSolidSlot, bgmTrack;
+};
+
+bool load(TextureMemory memory = TextureMemory::Ram);
 void exit();
 void reset();
+void startRematch(const RematchArena& arena);
+void clearRematch();
+bool rematchStartedDying();
+bool rematchFinished();
 void overrideInput(PlayerInput& input, const Player& player);
 bool locksControls();
 bool freezesWorld();

@@ -3,6 +3,7 @@
 
 #include "audio.h"
 #include "dialog.h"
+#include "game_state.h"
 #include "dialog_data.h"
 #include "tex_loader.h"
 
@@ -17,16 +18,16 @@ constexpr u8 ZERO_TICKS[5] = { 1, 7, 7, 3, 7 };
 
 C3D_Tex s_texture;
 Tex3DS_SubTexture s_sub[DLG_RECT_COUNT + 95];
+C2D_Image s_wolfPortrait[2];
 
 const DialogLine* s_lines;
 int s_count, s_line, s_ticks, s_openTicks;
 float s_progress;
 bool s_active, s_finished;
-DialogOpening s_opening;
 
 bool opening()
 {
-	return s_openTicks < s_opening.firstLineTick;
+	return s_openTicks < DIALOG_FIRST_LINE_TICK;
 }
 
 int lineLength()
@@ -58,6 +59,8 @@ u32 speakerColor(int speaker)
 		case DLG_SKYBLADE: return C2D_Color32(87, 174, 171, 255);
 		case DLG_HYDRO: return C2D_Color32(90, 205, 203, 255);
 		case DLG_STELLAR: return C2D_Color32(114, 195, 95, 255);
+		case DLG_SIGMA: return C2D_Color32(177, 105, 242, 255);
+		case DLG_SIGMA_WOLF: return C2D_Color32(177, 105, 242, 255);
 		case DLG_VILE: return C2D_Color32(176, 100, 226, 255);
 		case DLG_CAIN: return C2D_Color32(124, 235, 255, 255);
 		default: return C2D_Color32(69, 126, 255, 255);
@@ -113,6 +116,15 @@ int mugshotRect(int speaker)
 			return t < 90 ? DLG_RECT_STELLAR_0 :
 			       t >= 96 && t < 106 ? DLG_RECT_STELLAR_3 : DLG_RECT_STELLAR_2;
 		}
+		case DLG_SIGMA:
+		{
+			const int frame = s_ticks * 8 / 60;
+			if (typing())
+				return frame % 2 == 0 ? DLG_RECT_SIGMA_3 : DLG_RECT_SIGMA_0;
+			const int blink = frame % 28;
+			return DLG_RECT_SIGMA_0 + (blink == 26 ? 2 : (blink == 25 || blink == 27 ? 1 : 0));
+		}
+		case DLG_SIGMA_WOLF: return DLG_RECT_SIGMA_0;
 		case DLG_ZERO:
 		{
 			int t = s_ticks % (ZERO_TICKS[0] + ZERO_TICKS[1] + ZERO_TICKS[2] + ZERO_TICKS[3] + ZERO_TICKS[4]);
@@ -240,21 +252,27 @@ void dialogExit()
 void dialogReset()
 {
 	s_active = s_finished = false;
+	s_wolfPortrait[0] = s_wolfPortrait[1] = {};
 	s_lines = nullptr;
 	s_count = s_line = s_ticks = 0;
 	s_progress = 0.0f;
-	s_opening = {};
 	s_openTicks = 0;
 }
 
-void dialogStart(const DialogLine* lines, int count, DialogOpening animation)
+void dialogSetWolfPortrait(C2D_Image idle, C2D_Image talk)
+{
+	s_wolfPortrait[0] = idle;
+	s_wolfPortrait[1] = talk;
+}
+
+void dialogStart(const DialogLine* lines, int count, int delayTicks)
 {
 	dialogReset();
 	if (!lines || count <= 0)
 		return;
 	s_lines = lines;
 	s_count = count;
-	s_opening = animation;
+	s_openTicks = -delayTicks;
 	s_active = true;
 }
 
@@ -269,7 +287,7 @@ void dialogUpdate()
 {
 	if (!s_active)
 		return;
-	if (opening() && ++s_openTicks < s_opening.firstLineTick)
+	if (opening() && ++s_openTicks < DIALOG_FIRST_LINE_TICK)
 		return;
 	if (typing())
 	{
@@ -304,12 +322,14 @@ bool dialogInput(u32 down)
 
 static void drawBox(float x, float y, float scale)
 {
+	const int left = DIALOG_RECTS[DLG_RECT_BOX_LEFT].w;
+	const int right = DIALOG_RECTS[DLG_RECT_BOX_RIGHT].w;
 	C2D_DrawRectSolid(x + DIALOG_FILL_X * scale, y + DIALOG_FILL_Y * scale, 0.3f,
 	                  DIALOG_FILL_W * scale, DIALOG_FILL_H * scale, C2D_Color32(0, 0, 0, 185));
 	C2D_DrawImageAt(image(DLG_RECT_BOX_LEFT), x, y, 0.301f, nullptr, scale, scale);
-	drawStretched(DLG_RECT_BOX_MID, x + 100.0f * scale, y, (DIALOG_BOX_W - 200.0f) * scale,
+	drawStretched(DLG_RECT_BOX_MID, x + left * scale, y, (DIALOG_BOX_W - left - right) * scale,
 	              DIALOG_BOX_H * scale, 0.301f);
-	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), x + (DIALOG_BOX_W - 100.0f) * scale, y,
+	C2D_DrawImageAt(image(DLG_RECT_BOX_RIGHT), x + (DIALOG_BOX_W - right) * scale, y,
 	               0.301f, nullptr, scale, scale);
 }
 
@@ -322,13 +342,13 @@ void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 	const float bx = viewX + (viewWidth - bw) * 0.5f, by = viewY + viewHeight * 0.32f;
 	if (opening())
 	{
-		if (s_openTicks <= s_opening.visibleTick)
+		if (s_openTicks <= DIALOG_VISIBLE_TICK)
 			return;
-		const float scale = s_openTicks >= s_opening.fullSizeTick ? 1.0f :
-		                    float(s_openTicks - s_opening.visibleTick) /
-		                    (s_opening.fullSizeTick - s_opening.visibleTick);
-		drawBox(bx + (1.0f - scale) * s_opening.startOffsetX,
-		        by + (1.0f - scale) * s_opening.startOffsetY, scale);
+		const float scale = s_openTicks >= DIALOG_FULL_SIZE_TICK ? 1.0f :
+		                    float(s_openTicks - DIALOG_VISIBLE_TICK) /
+		                    (DIALOG_FULL_SIZE_TICK - DIALOG_VISIBLE_TICK);
+		drawBox(bx + (1.0f - scale) * DIALOG_START_OFFSET_X,
+		        by + (1.0f - scale) * DIALOG_START_OFFSET_Y, scale);
 		return;
 	}
 	drawBox(bx, by, 1.0f);
@@ -336,7 +356,15 @@ void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 	const bool portraitLeft = line.speaker == DLG_X || line.speaker == DLG_X_CLOSED;
 	const float fx = portraitLeft ? bx - 5.0f : bx + bw - 34.0f;
 	const float fy = by + 38.0f;
-	C2D_DrawImageAt(image(mugshotRect(line.speaker)), fx + 3.0f, fy + 2.0f, 0.31f);
+	const C2D_Image portrait = line.speaker == DLG_SIGMA_WOLF && s_wolfPortrait[0].tex
+	                         ? s_wolfPortrait[typing() ? (s_ticks * 8 / 60) % 2 : 0]
+	                         : image(mugshotRect(line.speaker));
+	const float portraitX = fx + 3.0f, portraitY = fy + 2.0f;
+	C2D_DrawImageAt(portrait, portraitX, portraitY, 0.31f);
+	if (portraitLeft)
+		for (const auto& layer : DIALOG_X_ARMOR)
+			if (gameState.upgradesUnlocked & layer.upgrade)
+				C2D_DrawImageAt(image(layer.rect), portraitX + layer.x2 * 0.5f, portraitY + layer.y2 * 0.5f, 0.31f);
 	C2D_DrawImageAt(image(DLG_RECT_FRAME), fx, fy, 0.32f);
 
 	const int shown = (int)s_progress < lineLength() ? (int)s_progress : lineLength();

@@ -170,6 +170,10 @@ typedef struct
 	bool punchSpent;
 	bool kickActive, kickSpent;
 	int kickRecovery, kickLandTimer;
+	int hadoukenTicks;
+	int hadoukenBuffer;
+	int hadoukenDir;
+	bool hadoukenShotPending;
 	uint32_t punchContacts[8];
 	int punchContactCount;
 
@@ -204,6 +208,9 @@ void playerHeal(Player* p, int amount);
 
 /* Take a hit if X is vulnerable. Returns whether it dealt damage. */
 bool playerDamage(Player* p, int dmg, float sourceX);
+constexpr int PLAYER_DEATH_POSE_TICKS = 36;
+constexpr int PLAYER_DEATH_TICKS = PLAYER_DEATH_POSE_TICKS + 120;
+void playerStartDeath(Player* p);
 
 /* Instant lethal hit (crush), ignoring invulnerability frames. */
 void playerKill(Player* p, float sourceX);

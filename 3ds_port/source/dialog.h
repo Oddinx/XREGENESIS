@@ -1,16 +1,17 @@
 #pragma once
 
 #include <3ds.h>
+#include <citro2d.h>
 
-enum DialogSpeaker { DLG_VILE = 0, DLG_X = 1, DLG_ZERO = 2, DLG_X_CLOSED = 3, DLG_ARSON = 4, DLG_CAIN, DLG_BOG, DLG_TUNDRION, DLG_SUBTERRA, DLG_RAIL_RACCOON, DLG_SKYBLADE, DLG_HYDRO, DLG_STELLAR };
+enum DialogSpeaker { DLG_VILE = 0, DLG_X = 1, DLG_ZERO = 2, DLG_X_CLOSED = 3, DLG_ARSON = 4, DLG_CAIN, DLG_BOG, DLG_TUNDRION, DLG_SUBTERRA, DLG_RAIL_RACCOON, DLG_SKYBLADE, DLG_HYDRO, DLG_STELLAR, DLG_SIGMA, DLG_SIGMA_WOLF };
 
 struct DialogLine { int speaker; const char* text; };
-struct DialogOpening { int visibleTick, fullSizeTick, firstLineTick; float startOffsetX, startOffsetY; };
 
 bool dialogLoad();
 void dialogExit();
 // Starts a conversation. The lines must stay valid until it ends.
-void dialogStart(const DialogLine* lines, int count, DialogOpening opening = {});
+void dialogStart(const DialogLine* lines, int count, int delayTicks = 0);
+void dialogSetWolfPortrait(C2D_Image idle, C2D_Image talk);
 void dialogReset();
 bool dialogActive();
 inline bool dialogIsActive() { return dialogActive(); }

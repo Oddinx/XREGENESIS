@@ -28,8 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ambient_palette import bake_ambient, bake_display_curve
-from extract_player_sprites import parse_sprite_frames_section, split_sections
+from ambient_palette import bake_display_curve
 
 try:
     from PIL import Image
@@ -46,19 +45,6 @@ SHEET_NAME = "mmx_character_sprites"
 SHEET_PNG = RAW_DIR / f"{SHEET_NAME}.png"
 SHEET_JSON = RAW_DIR / f"{SHEET_NAME}.json"
 CACHED_TSCN = ROOT / "tools" / ".cache" / "tscn" / f"{SHEET_NAME}.tscn"
-BUSTER_IMPORT = ROOT.parent / "Regenesisresources/.godot/imported"
-BUSTER_SHEET = (ROOT.parent / "Regenesisresources/assets/sprites/Player/XSprites/Imports"
-                / "MMX Character Sprites Buster.png")
-BUSTER_X, BUSTER_Y = 414, 0
-BUSTER2_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Buster2.png")
-GLOVE_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Gloves.png")
-BOOT_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Boots.png")
-CHEST2_SHEET = BUSTER_SHEET.with_name("MMX Character Sprites Chest2.png")
-BUSTER2_X, BUSTER2_Y = 414, 88
-BUSTER_OVERLAYS = (
-    ("x_buster", BUSTER_SHEET, BUSTER_X, BUSTER_Y),
-    ("x_buster2", BUSTER2_SHEET, BUSTER2_X, BUSTER2_Y),
-)
 
 # Exact PlayerSprite.adjusted_vert_animations from Regenesisresources/scripts/Player/player_sprite.gd.
 ADJUSTED_VERT_ANIMATIONS = {
@@ -150,18 +136,10 @@ def build_atlas() -> Path:
 
     canvas = Image.new("RGBA", (ATLAS_SIZE, ATLAS_SIZE), (0, 0, 0, 0))
     canvas.paste(sheet, (0, 0))
-    previous_bottom = 0
-    for _, art, x, y in BUSTER_OVERLAYS:
-        with Image.open(art) as src:
-            buster = src.convert("RGBA")
-        if (sheet.width > x or x + buster.width >= ATLAS_SIZE
-                or y < previous_bottom or y + buster.height >= ATLAS_SIZE):
-            raise ValueError(f"{art.name} does not fit beside the base X sheet")
-        canvas.paste(buster, (x, y))
-        previous_bottom = y + buster.height
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    bake_ambient(canvas).save(ATLAS_PNG)
+    # Keep X's source colors for the regular player renderer.
+    canvas.save(ATLAS_PNG)
     bake_display_curve(canvas).save(WATER_ATLAS_PNG)
     return ATLAS_PNG
 
@@ -305,47 +283,6 @@ def build_table(payload: dict) -> tuple[list[dict], list[dict]]:
     return frames, animations
 
 
-def buster_overlays(frames, animations, sheet, offset_x, offset_y):
-    """Align each supplied armor cel against the corresponding base cel's original canvas."""
-    matches = list(BUSTER_IMPORT.glob(f"{sheet.stem}.aseprite-*.tscn"))
-    if len(matches) != 1:
-        raise ValueError(f"Expected one imported SpriteFrames scene for {sheet.name}")
-    path = matches[0]
-    layout, clips = {}, {}
-    for section in split_sections(path.read_text(encoding="utf-8")):
-        header, body = section["header"], "\n".join(section["lines"])
-        if 'type="AtlasTexture"' in header:
-            key = re.search(r'id="([^"]+)"', header)[1]
-            layout[key] = tuple(map(int, re.search(r"region = Rect2\(([^)]+)\)", body)[1].split(",")))
-        elif 'type="SpriteFrames"' in header:
-            clips = {clip["name"]: clip["frames"] for clip in parse_sprite_frames_section(section)}
-
-    base_margins = load_atlas_margins()
-    armor_margins = load_atlas_margins(path)
-    result = []
-    with Image.open(sheet) as src:
-        alpha = src.convert("RGBA").getchannel("A")
-    for anim in animations:
-        clip = clips.get(anim["name"], ())
-        for frame_number in range(anim["count"]):
-            base = frames[anim["start"] + frame_number]
-            key = clip[frame_number]["texture"] if frame_number < len(clip) else None
-            if key is None:
-                result.append((0, 0, 0, 0, 0, 0))
-                continue
-            rect = layout[key]
-            x, y, w, h = rect
-            if not alpha.crop((x, y, x + w, y + h)).getbbox():
-                result.append((0, 0, 0, 0, 0, 0))
-                continue
-            bx, by, bw, bh = base_margins[(base["x"], base["y"], base["w"], base["h"])]
-            ax, ay, aw, ah = armor_margins[rect]
-            dx2 = 2 * (ax - bx) + base["w"] + bw - w - aw
-            dy2 = 2 * (ay - by) + base["h"] + bh - h - ah
-            result.append((x + offset_x, y + offset_y, w, h, dx2, dy2))
-    return result
-
-
 def write_header(frames: list[dict], animations: list[dict]) -> None:
     """Write the animation table as a C header."""
     lines: list[str] = []
@@ -416,17 +353,6 @@ def write_header(frames: list[dict], animations: list[dict]) -> None:
         )
     lines.append("};")
     lines.append("")
-    lines += [
-        "/* Armor cel rectangle and twice its offset from the base cel's top-left. */",
-        "struct XBusterOverlay { u16 x, y, w, h; s16 dx2, dy2; };",
-    ]
-    for name, sheet, x, y in (*BUSTER_OVERLAYS, ("x_gloves", GLOVE_SHEET, 0, 0),
-                              ("x_boots", BOOT_SHEET, 0, 0), ("x_chest2", CHEST2_SHEET, 0, 0)):
-        lines.extend([f"static const XBusterOverlay {name}[X_FRAME_COUNT] =", "{"])
-        lines.extend("\t{ %d, %d, %d, %d, %d, %d }," % row
-                     for row in buster_overlays(frames, animations, sheet, x, y))
-        lines.extend(["};", ""])
-
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     HEADER.write_text("\n".join(lines), encoding="utf-8")
 

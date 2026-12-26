@@ -49,6 +49,7 @@ CHECKPOINT_SPAWNS = (
     (1848, -752, 1),    # CP 6 (post-Desert boss)
     (2688, -1630, 1),   # CP 7 (pre-Sigma 1)
 )
+POD_WARP_SPAWN = (-275, -416)  # Right edge of the Hadouken platform, outside the pod approach rect.
 
 DYNAMIC_CAMERA_ZONES = (
     ("SIGMA1_ZONE_VILE1", "CameraZoneNodeVile1"),
@@ -196,6 +197,12 @@ constexpr StageTileAnimation sigma1TileAnimations[] = {{
     return data, report, spawn, cells["WaterBackground"], overlay_alpha
 
 
+def snap_door_solid(rect):
+    # Match Desert/Air/Train door bounds so 15.5-px doors sit flush with adjacent 16-px walls.
+    l, t, r, b = rect
+    return (math.floor(l + 1e-4), math.floor(t + 1e-4), math.ceil(r - 1e-4), math.ceil(b - 1e-4))
+
+
 def export_doors(exts, nodes, sizes):
     _, _, base = godot.parse(RES / DOOR)
     base_sizes = rect_sizes(RES / DOOR)
@@ -206,7 +213,7 @@ def export_doors(exts, nodes, sizes):
         angle = float(node.props.get("rotation", 0))
         vertical = abs(angle) > 1
         left, top, right, bottom = shape_rect(node, "CollisionShape2D", base, base_sizes, nodes, sizes)
-        solid = bounds(matrix.point(px - x, py - y) for px in (left, right) for py in (top, bottom))
+        solid = snap_door_solid(bounds(matrix.point(px - x, py - y) for px in (left, right) for py in (top, bottom)))
         polygon = "Area2D/CollisionPolygon2D"
         original = base[polygon]
         override = nodes.get(f"{node.path}/{polygon}", original)
@@ -232,7 +239,7 @@ def export_tall_doors(exts, nodes, sizes):
         angle = float(node.props.get("rotation", 0))
         vertical = abs(angle) > 1
         left, top, right, bottom = shape_rect(node, "CollisionShape2D", base, base_sizes, nodes, sizes)
-        solid = bounds(matrix.point(px - x, py - y) for px in (left, right) for py in (top, bottom))
+        solid = snap_door_solid(bounds(matrix.point(px - x, py - y) for px in (left, right) for py in (top, bottom)))
         center = matrix.point(*godot.world_pos(base["AnimatedSprite2D"], base))
         tall_doors.append((node.name, x, y, solid, vertical, center, angle))
     assert len(tall_doors) == 4
@@ -300,6 +307,7 @@ def export_warps(data, report, spawn, origin_x, doors, tall_doors, kills):
     targets = [("0 - START", 0, *spawn)]
     for i, (x, y, _) in enumerate(CHECKPOINT_SPAWNS, 1):
         targets.append((f"{i} - CHECKPOINT {i}", i, x + origin_x, y))
+    targets.append(("P - UPGRADE POD", 0, *POD_WARP_SPAWN))
     door_solids = [d[3] for d in doors] + [td[3] for td in tall_doors]
     validated = []
     for label, checkpoint, x, y in targets:
@@ -338,6 +346,12 @@ def export_navigation(exts, nodes, data, report, spawn, water_cells, overlay_alp
     _, _, player = godot.parse(RES / PLAYER)
     origin_x = int(godot.vec(player["PlayerSprite"], "position")[0])
     wall = shape_rect(nodes["Objects/NonJumpableWall"], "NonJumpableWallCollision", {}, {}, nodes, sizes)
+    pod_node = nodes["Upgrade/UpgradePod"]
+    pod_x, pod_y = godot.world_pos(pod_node, nodes)
+    pod_matrix = world_matrix(pod_node, nodes)
+    pod_mirrored = pod_matrix.a < 0.0
+    hadouken_area = shape_rect(nodes["Upgrade/OnHadoukenPlatformCounter"], "CollisionShape2D",
+                               {}, {}, nodes, sizes)
 
     pickups = []
     for scene, kind, count in ((LIFE, "PICKUP_EXTRA_LIFE", 1), (HEALTH, "PICKUP_HEALTH_LARGE", 1)):
@@ -379,6 +393,11 @@ constexpr int SIGMA1_WATER_FOREGROUND_LAYER = {LAYERS.index("WaterForeground")};
 constexpr int SIGMA1_FRONT_LAYER = {LAYERS.index("Front")};
 constexpr unsigned char SIGMA1_WATER_FOREGROUND_ALPHA = {overlay_alpha};
 constexpr collision::Rect SIGMA1_NO_CLIMB_WALL = {float_row(wall)};
+constexpr float SIGMA1_POD_X = {cpp_float(pod_x)};
+constexpr float SIGMA1_POD_Y = {cpp_float(pod_y)};
+constexpr bool SIGMA1_POD_MIRRORED = {str(pod_mirrored).lower()};
+constexpr collision::Rect SIGMA1_HADOUKEN_AREA = {float_row(hadouken_area)};
+constexpr int SIGMA1_POD_WARP_INDEX = {len(CHECKPOINT_SPAWNS) + 1};
 constexpr int SIGMA1_INTRO_DELAY = {round(60 * float(nodes["introReadyTimer"].props["wait_time"]))};
 constexpr int SIGMA1_FINAL_CHECKPOINT = {len(CHECKPOINT_SPAWNS)};
 constexpr int SIGMA1_CAMERA_ZONE_COUNT = {len(zones)};

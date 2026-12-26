@@ -2,6 +2,7 @@
 #include <cmath>
 #include <math.h>
 
+#include "audio.h"
 #include "enemy_catalog.h"
 #include "enemy_system.h"
 #include "gameplay_anims.h"
@@ -117,7 +118,10 @@ void punchStage(float left, float top, float right, float bottom, uint32_t* hits
 			return;
 		hits[sweep.index / 32] |= 1u << (sweep.index % 32);
 		if (!sweep.armored)
+		{
+			audioPlaySfx(SFX_VILE_PUNCH);
 			sigma1::gimmicks::hit(sweep.index, damage, WEAPON_BUSTER);
+		}
 	}
 }
 
@@ -240,11 +244,6 @@ void reset(int checkpoint)
 void update(const Player* player, float dt, int checkpoint)
 {
 	s_checkpoint = checkpoint;
-	if (player->hp <= 0)
-	{
-		s_enemyFlameVolume = 0.0f;
-		return;
-	}
 	++s_tick;
 	s_enemyFlameVolume = enemySystemUpdate(*player, dt);
 	fireEnemy::hoganFlamesUpdate(dt);

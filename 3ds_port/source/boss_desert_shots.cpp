@@ -6,6 +6,7 @@
 #include "audio.h"
 #include "camera.h"
 #include "desert_stage.h"
+#include "enemy_system.h"
 #include "props.h"
 #include "vfx.h"
 
@@ -125,8 +126,10 @@ bool isDesertShot(EnemyShotKind kind)
 
 void bindShots()
 {
+	const StageEnemySet* stage = enemySystemSet();
 	enemyShotsBindExtra(SHOT_DESERT_TAIL, DESERT_BOSS_SHOTS,
-	                    sizeof(DESERT_BOSS_SHOTS) / sizeof(DESERT_BOSS_SHOTS[0]));
+	                    sizeof(DESERT_BOSS_SHOTS) / sizeof(DESERT_BOSS_SHOTS[0]),
+	                    stage ? stage->shots : nullptr);
 }
 
 void clearShots(bool burst)

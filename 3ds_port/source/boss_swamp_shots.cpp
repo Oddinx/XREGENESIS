@@ -109,6 +109,11 @@ void moveHoming(Shot& s, float dt)
 	s.y += s.vy * dt;
 	if (++s.motionTicks == RISE_TICKS)
 		aimHoming(s);
+	// swamp_boss_shot.tscn GPUParticles2D: zero-gravity warm yellow-to-orange sparks around MainShot.
+	if ((s.motionTicks & 1) == 0)
+		vfxSpawnParticle(s.x + randomFloat(-5.0f, 5.0f), s.y + randomFloat(-5.0f, 5.0f),
+		                 0.0f, 0.0f, 0.0f, 0.22f,
+		                 C2D_Color32(255, 255, 110, 230), C2D_Color32(172, 87, 53, 80));
 	advance(s.anim);
 }
 
@@ -197,8 +202,8 @@ void dropParachutes()
 	{
 		Shot shot = {};
 		shot.kind = SHOT_SWAMP_PARACHUTE;
-		shot.x = randomFloat(SPAWN_X - 650.0f, SPAWN_X + 250.0f);
-		shot.y = SPAWN_Y - 200.0f;
+		shot.x = randomFloat(arenaSpawnX() - 650.0f, arenaSpawnX() + 250.0f);
+		shot.y = arenaSpawnY() - 200.0f;
 		shot.vy = (float)randomInt(60, 90);
 		shot.life = PARACHUTE_LIFE;
 		shot.anim.id = SB_BOMB;

@@ -171,9 +171,8 @@ void closeArena()
 	propsSetExtraSolid(ARENA_WALL_SLOT, true, wall.left, wall.top, wall.right, wall.bottom, false);
 }
 
-void updatePostPlayer(Player& player)
+void updatePostPlayer(Player&)
 {
-	collectiblesUpdate(&player);
 	animAdvance(s_lifeAnim, airAnims, airAnimSteps);
 }
 

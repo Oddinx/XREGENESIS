@@ -3,6 +3,7 @@
 #include "collision_rect.h"
 #include "enemy_common.h"
 #include "props.h"
+#include "vfx.h"
 
 namespace sigma1 { namespace gimmicks {
 
@@ -15,6 +16,15 @@ struct DebrisPart { int rect, offsetX, offsetY, direction; };
 struct MovingLight { Point offset, radius; float rgb[3]; unsigned mask; };
 struct ThinPlatformSpawn { Point pos; int direction; };
 struct SearchLightSpawn { Point pos; float alpha; };
+struct SearchLightCone { float x, y, w, h; unsigned char tint; };
+struct SandGrainEmitter
+{
+	Point origin, extents;
+	int rect, count;
+	float lifetime, preprocess, gravity;
+	const u8 (*ramp)[4];
+	int rampCount;
+};
 struct MovingWallSpawn
 {
 	Point pos;
@@ -113,6 +123,7 @@ extern bool destroyablePlatformGone[DESTROYABLE_PLATFORM_COUNT];
 extern ExplodingSpike explodingSpikes[EXPLODING_SPIKE_COUNT];
 extern PipeSmoke pipeSmokes[PIPE_SMOKE_COUNT];
 extern SearchLightState searchLights[SEARCH_LIGHT_COUNT];
+extern VfxStream arenaSandStream;
 
 bool loaded();
 void unbindCollision();

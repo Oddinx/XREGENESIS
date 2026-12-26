@@ -3,13 +3,27 @@
 #include <citro2d.h>
 #include "game_state.h"
 #include "player.h"
+#include "tex_loader.h"
 
 struct BusterSweep;
 
-bool fireBossLoad();
+struct FireBossRematchArena
+{
+	float spawnX, spawnY;
+	float minPlayerX;
+	int bgmTrack;
+};
+
+bool fireBossLoad(TextureMemory memory = TextureMemory::Vram);
 void fireBossExit();
 void fireBossReset();
-void fireBossUpdate(Player& player, float dt, int activeCheckpoint);
+void fireBossStartRematch(const FireBossRematchArena& arena);
+void fireBossClearRematch();
+bool fireBossWarningActive();
+bool fireBossFreezesWorld();
+bool fireBossRematchStartedDying();
+bool fireBossRematchFinished();
+void fireBossUpdate(Player& player, float dt, int activeCheckpoint, bool worldFrozen = false);
 void fireBossDamagePlayer(Player& player);
 bool fireBossLocksControls();
 void fireBossOverrideInput(PlayerInput& input, const Player& player);

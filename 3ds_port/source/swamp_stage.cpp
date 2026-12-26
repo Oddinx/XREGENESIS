@@ -164,7 +164,6 @@ void closeArena()
 
 void updatePostPlayer(Player& player, float dt)
 {
-	collectiblesUpdate(&player);
 	gimmicks::stepEffects(player, dt);
 }
 

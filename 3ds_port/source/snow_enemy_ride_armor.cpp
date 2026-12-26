@@ -96,7 +96,7 @@ Enemy* findArmor()
 void land(Enemy& e)
 {
 	animPlay(e.anim, RIDE_ARMOR_LANDING);
-	audioPlaySfx(SFX_LAND);
+	audioPlaySfx(SFX_SUIT_LAND);
 	cameraShake(1.5f);
 	smoke(e.x - 10.0f, e.y);
 	smoke(e.x + 10.0f, e.y, true);
@@ -121,6 +121,7 @@ void punchHit(const Enemy& self, int anim, int frame)
 		if (fabsf(hurt.x - px) < hurt.halfW + 8.0f && fabsf(hurt.y - py) < hurt.halfH + 8.0f)
 		{
 			s_ride.punchHits |= 1u << i;
+			audioPlaySfx(SFX_VILE_PUNCH);
 			enemyHit(target, PUNCH_DAMAGE);
 		}
 	}
@@ -170,7 +171,7 @@ void updateAnimation(Enemy& e)
 	{
 		animPlay(e.anim, RIDE_ARMOR_WALK);
 		if ((e.anim.frame == 2 || e.anim.frame == 6) && e.anim.frame != r.stepFrame)
-			audioPlaySfx(SFX_HEAVY_STEP);
+			audioPlaySfx(e.anim.frame == 2 ? SFX_SUIT_LAND : SFX_HEAVY_STEP);
 	}
 	else if (id == RIDE_ARMOR_END_DASH && e.anim.frame == 3)
 		animPlay(e.anim, RIDE_ARMOR_IDLE);
@@ -261,7 +262,7 @@ void dash(Enemy& e, const PlayerInput& in, float slow)
 		r.dashPossible = false;
 		animPlay(e.anim, RIDE_ARMOR_DASH);
 		r.dashing = true;
-		audioPlaySfx(SFX_DASH);
+		audioPlaySfx(SFX_VILE_DASH);
 		r.dashStartX = e.x;
 		e.vx = heading;
 	}
@@ -301,7 +302,7 @@ void jump(Enemy& e, const PlayerInput& in, float slow)
 			r.jumpStartY = e.y;
 			r.jumpPossible = false;
 			r.jumping = true;
-			audioPlaySfx(SFX_JUMP);
+			audioPlaySfx(SFX_SUIT_JUMP);
 			e.vy = launch;
 			animPlay(e.anim, RIDE_ARMOR_JUMP);
 		}
@@ -363,7 +364,7 @@ void board(Enemy& e, Player& player)
 	r.boarded = true;
 	r.upAge = r.jumpAge = 99;
 	animPlay(e.anim, RIDE_ARMOR_SIT_UP);
-	audioPlaySfx(SFX_MOTOR_START);
+	audioPlaySfx(SFX_RIDE_ARMOR_ACTIVATE);
 	audioSetChargeLoop(false);
 	gameStateSetWeapon(WEAPON_BUSTER);
 	player.vx = player.vy = 0.0f;
@@ -391,7 +392,7 @@ void stepOut(Enemy& e, Player& player)
 	player.state = PLAYER_JUMP;
 	r.cooldown = REBOARD_TICKS;
 	animPlay(e.anim, RIDE_ARMOR_SIT_DOWN);
-	audioPlaySfx(SFX_MOTOR_STOP);
+	audioPlaySfx(SFX_RIDE_ARMOR_DEACTIVATE);
 	gameStateSetWeapon(WEAPON_BUSTER);
 }
 
@@ -562,6 +563,7 @@ void rideDamage(Player& player)
 		return;
 	r.health -= worst;
 	r.invuln = INVULN_TICKS;
+	audioPlaySfx(SFX_HURT);
 	if (r.health <= 0)
 	{
 		r.health = 0;

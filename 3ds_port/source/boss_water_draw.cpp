@@ -25,7 +25,7 @@ void drawSlamParticles(float ox, float oy)
 	const VfxStream stream = { time, WB_SLAM_EMISSION_SECONDS };
 	constexpr WaterBossPose pose = { 0, 0, 0, 0, 1, false };
 	u32 seed = boss.slamParticleSeed;
-	for (const auto& emitter : waterBossSlamEmitters)
+	for (const auto& emitter : boss.arena.slamEmitters)
 	{
 		++seed;
 		for (int i = 0; i < emitter.amount; ++i)
@@ -50,10 +50,10 @@ void drawSlamHazards(float ox, float oy)
 	constexpr u32 color = C2D_Color32(229, 0, 107, 125);
 	for (const auto& flash : flashes)
 	{
-		const float left = std::max<float>(VIEW_X, std::round(WB_SPAWN_X + flash.left + ox));
-		const float right = std::min<float>(VIEW_RIGHT, std::round(WB_SPAWN_X + flash.right + ox));
-		const float top = std::max<float>(VIEW_Y, std::round(WB_SPAWN_Y + flash.top + oy));
-		const float bottom = std::min<float>(VIEW_BOTTOM, std::round(WB_SPAWN_Y + flash.bottom + oy));
+		const float left = std::max<float>(VIEW_X, std::round(boss.arena.spawnX + flash.left + ox));
+		const float right = std::min<float>(VIEW_RIGHT, std::round(boss.arena.spawnX + flash.right + ox));
+		const float top = std::max<float>(VIEW_Y, std::round(boss.arena.spawnY + flash.top + oy));
+		const float bottom = std::min<float>(VIEW_BOTTOM, std::round(boss.arena.spawnY + flash.bottom + oy));
 		if (left < right && top < bottom)
 			C2D_DrawRectSolid(left, top, 0.0f, right - left, bottom - top, color);
 	}
@@ -61,9 +61,9 @@ void drawSlamHazards(float ox, float oy)
 
 } // namespace
 
-bool load()
+bool load(TextureMemory memory)
 {
-	if (!texLoad("romfs:/boss_water.t3x", texture, TextureMemory::Ram))
+	if (!texLoad("romfs:/boss_water.t3x", texture, memory))
 		return false;
 	for (int i = 0; i < RECT_COUNT; ++i)
 	{

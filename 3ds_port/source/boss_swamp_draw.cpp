@@ -7,6 +7,7 @@
 #include "boss_death.h"
 #include "boss_hit_fx.h"
 #include "boss_hud.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "tex_loader.h"
 
@@ -77,58 +78,86 @@ void drawBeam(float ox, float oy)
 	drawBeamFrame(bog.beam, x, y, right);
 }
 
-void drawGlow(float x, float y, float radius, u32 color, bool& additive)
+void drawGlowEllipse(float x, float y, float rx, float ry, u32 color, bool& additive)
 {
-	if (x + radius < VIEW_X || x - radius >= VIEW_RIGHT || y + radius < VIEW_Y || y - radius >= VIEW_BOTTOM)
+	if (x + rx < VIEW_X || x - rx >= VIEW_RIGHT || y + ry < VIEW_Y || y - ry >= VIEW_BOTTOM)
 		return;
 	if (!additive)
 	{
 		C2D_Flush();
+		C3D_SetScissor(GPU_SCISSOR_NORMAL, TOP_HEIGHT - VIEW_BOTTOM, TOP_WIDTH - VIEW_RIGHT,
+		               TOP_HEIGHT - VIEW_Y, TOP_WIDTH - VIEW_X);
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
 		additive = true;
 	}
 	const C2D_Image light = gameview::radialLight;
 	C2D_ImageTint tint;
 	C2D_PlainImageTint(&tint, color, 1.0f);
-	C2D_DrawImageAt(light, roundf(x - radius), roundf(y - radius), 0.0f, &tint,
-	                2.0f * radius / light.subtex->width, 2.0f * radius / light.subtex->height);
+	C2D_DrawImageAt(light, roundf(x - rx), roundf(y - ry), 0.0f, &tint,
+	                2.0f * rx / light.subtex->width, 2.0f * ry / light.subtex->height);
+}
+
+void drawGlow(float x, float y, float radius, u32 color, bool& additive)
+{
+	drawGlowEllipse(x, y, radius, radius, color, additive);
 }
 
 void drawGlows(float ox, float oy)
 {
+	if (!gameState.lightsEnabled)
+		return;
 	bool additive = false;
 	if (bog.action == Action::LaserFire)
 	{
-		constexpr float RADIUS = 42.0f; // Bog's 64 px round gradient at scale 1.3.
+		// LaserMain/LaserLightBack (swamp_boss.tscn: color 255,241,165, energy 0.5 along beam)
+		const float beamMidX = bog.x + bog.direction * 220.0f + ox;
+		drawGlowEllipse(beamMidX, bog.y - 19.0f + oy, 320.0f, 68.0f,
+		                C2D_Color32(255, 241, 165, 86), additive);
+		constexpr float RADIUS = 42.0f; // Bog's 64 px round gradient at scale 1.3 (energy 2.71 + ambient).
 		drawGlow(bog.x + bog.direction * 22.0f + ox, bog.y - 17.0f + oy,
-		         RADIUS, C2D_Color32(255, 228, 173, 88), additive);
+		         RADIUS, C2D_Color32(255, 228, 173, 145), additive);
 	}
 	if (bog.phase == Phase::Fight || bog.phase == Phase::Dying)
 	{
-		constexpr float RADIUS = 4.8f; // CopterShot's 64 px GlowLight at scale 0.15.
+		constexpr float COPTER_RADIUS = 4.8f; // CopterShot's 64 px GlowLight at scale 0.15.
 		for (int i = 0; i < MAX_ENEMY_SHOTS; ++i)
 		{
 			const Shot& shot = enemyShotAt(i);
-			if (!shot.active || shot.kind != SHOT_SWAMP_COPTER_BOMB)
+			if (!shot.active)
 				continue;
-			const float energy = copterGlowEnergy(shot);
-			if (energy > 0.0f)
-				drawGlow(shot.x + ox, shot.y + oy, RADIUS,
-				         C2D_Color32(255, 0, 0, (u8)(255.0f * energy + 0.5f)), additive);
+			if (shot.kind == SHOT_SWAMP_COPTER_BOMB)
+			{
+				const float energy = copterGlowEnergy(shot);
+				if (energy > 0.0f)
+					drawGlow(shot.x + ox, shot.y + oy, COPTER_RADIUS,
+					         C2D_Color32(255, 0, 0, (u8)(255.0f * energy + 0.5f)), additive);
+			}
+			else if (shot.kind == SHOT_SWAMP_HOMING && !shot.hit)
+			{
+				// swamp_boss_shot.tscn: BackLight (252,186,107, scale 0.6 on 256px) + SelfLight (1.1).
+				drawGlow(shot.x + ox, shot.y + oy, 52.0f, C2D_Color32(252, 186, 107, 82), additive);
+			}
+			else if (shot.kind == SHOT_SWAMP_PARACHUTE)
+			{
+				// parachute_bomb.tscn: SelfLight/WorldLight at (-1, 8).
+				drawGlow(shot.x - 1.0f + ox, shot.y + 8.0f + oy, 12.0f,
+				         C2D_Color32(255, 235, 190, 42), additive);
+			}
 		}
 	}
 	if (!additive)
 		return;
 	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
 } // namespace
 
-bool load()
+bool load(TextureMemory memory)
 {
-	if (!texLoad("romfs:/boss_swamp.t3x", bodyTexture, TextureMemory::Vram) ||
+	if (!texLoad("romfs:/boss_swamp.t3x", bodyTexture, memory) ||
 	    !texLoad("romfs:/boss_swamp_beam.t3x", beamTexture, TextureMemory::Ram))
 		return false;
 	for (int i = 0; i < RECT_COUNT; ++i)
@@ -143,7 +172,6 @@ bool load()
 
 void exit()
 {
-	clearTitle();
 	clearShots(false);
 	enemyShotsBindExtra(SHOT_SWAMP_PARACHUTE, nullptr, 0);
 	bog = {};
@@ -180,7 +208,6 @@ void draw(float ox, float oy)
 {
 	if (bog.phase < Phase::Appear || bog.phase == Phase::Exit || bossDeathSpriteHidden())
 		return;
-	drawBeam(ox, oy);
 	C2D_ImageTint tint;
 	const C2D_ImageTint* use = nullptr;
 	if (bog.phase == Phase::Dying)
@@ -189,6 +216,8 @@ void draw(float ox, float oy)
 		use = bossHitTint(tint, bog.invuln, INVULN_TICKS, C2D_Color32(163, 184, 255, 255), bog.weakness);
 	const float x = bog.x + ox, y = bog.y + oy - 24.0f;
 	drawSprite(bog.body, x, y, bog.direction > 0, use);
+	// swamp_boss.tscn: LaserMain has z_index = 6 (in front of SwampBoss body).
+	drawBeam(ox, oy);
 	drawGlows(ox, oy);
 	if (bog.phase == Phase::Dialogue && dialogSpeakerTalking(DLG_BOG))
 		drawSprite(bog.mouth, x - 24.0f, y + 8.0f);
@@ -201,11 +230,6 @@ void draw(float ox, float oy)
 
 void drawHud(float viewX, float viewY, float viewWidth, float viewHeight)
 {
-	if (titleActive())
-	{
-		drawTitle(viewX, viewY, viewWidth, viewHeight);
-		return;
-	}
 	if (bog.phase == Phase::Warning)
 		bossHud::drawWarning(bog.ticks, viewX, viewY, viewWidth, viewHeight);
 	if (bog.phase < Phase::Intro || bog.phase == Phase::Exit || bossDeathFinished())

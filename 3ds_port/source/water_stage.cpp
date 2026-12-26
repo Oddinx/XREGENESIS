@@ -347,9 +347,9 @@ void drawDoors(float offsetX, float offsetY)
 	}
 }
 
-void updateAmbient(const Player& player, float dt)
+void updateAmbient(const Player& player, float dt, bool duringRespawn)
 {
-	if (!freezePlayer())
+	if (duringRespawn || !freezePlayer())
 	{
 		advanceBackground(player, dt, s_finalCheckpoint);
 		if (chargeLevel(player) > 0)

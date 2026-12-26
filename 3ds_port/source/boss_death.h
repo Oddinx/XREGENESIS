@@ -4,14 +4,23 @@
 
 #include <citro2d.h>
 
+struct BossDeathPresentation
+{
+	int whiteFullTick, whiteReleaseTick, whiteClearTick;
+	void (*drawRays)(float x, float y, int tick);
+};
+
 void bossDeathReset();
 void bossDeathStart(float centerX, float centerY, int dyingTicks = 330, int hitstopTicks = 48,
-                    bool whiteFade = true, bool radialFx = true, bool playOutro = true);
-void bossDeathStartExitTeleport();
+                    bool whiteFade = true, bool radialFx = true, bool playOutro = true,
+                    bool genericEffects = true, const BossDeathPresentation* presentation = nullptr);
+void bossDeathSetCenter(float centerX, float centerY);
+void bossDeathStartExitTeleport(bool keepDeathPresentation = false);
 
 bool bossDeathActive();
 bool bossDeathHitstop();
 bool bossDeathFinished();
+int bossDeathElapsedTicks(); // Negative during hitstop.
 bool bossDeathSpriteHidden();
 bool bossDeathSpriteTint(C2D_ImageTint& outTint);
 const char* bossDeathPlayerAnim();

@@ -271,7 +271,7 @@ void initEntities()
 	for (int i = 0; i < BOX_COUNT; ++i)
 		s_boxes[i] = { true, BOX_HP, 0, 0, feBoxes[i].x, feBoxes[i].y, 0.0f };
 	for (int i = 0; i < PLATFORM_COUNT; ++i)
-		s_platforms[i] = { true, PLATFORM_HP, 0, 0, fePlatforms[i].x, fePlatforms[i].y, 0.0f };
+		s_platforms[i] = { true, 0, 0, 0, fePlatforms[i].x, fePlatforms[i].y, 0.0f };
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		s_doors[i] = { false, false, {} };
@@ -327,7 +327,7 @@ C2D_Image feImage(int rect)
 	return image(rect);
 }
 
-void feReset()
+void feReset(const Player* player)
 {
 	audioSetLoop(SFX_FIRE_LOOP, false);
 	initEntities();
@@ -340,8 +340,8 @@ void feReset()
 	s_solidCount = 0;
 	if (s_loaded)
 	{
-		s_focusX = (cameraLeft() + cameraRight()) * 0.5f;
-		s_focusY = (cameraTop() + cameraBottom()) * 0.5f;
+		s_focusX = player ? player->x : (cameraLeft() + cameraRight()) * 0.5f;
+		s_focusY = player ? player->y : (cameraTop() + cameraBottom()) * 0.5f;
 		rebuildSolids();
 	}
 }
@@ -361,10 +361,10 @@ void feUpdate(Player* player, float dt, int activeCheckpoint, bool worldFrozen)
 	s_focusY = player->y;
 	updateBlocks(*player);
 	updateWalls(player, dt);
+	updatePlatforms();
 	updateBoxes(dt);
 	updateDoors(*player);
 	updatePickups(player);
-	collectiblesUpdate(player);
 	rebuildSolids();
 	feEnemiesUpdate(*player, dt, activeCheckpoint, s_focusX, s_focusY);
 	// Push X out if a dropping Bar Waying overlapped him, then refresh solids for playerUpdate.
@@ -502,46 +502,30 @@ void feTraceBuster(BusterSweep& sweep)
 		float y = s_boxes[i].y;
 		sweep.test(x - 23.0f, y - 26.0f, x + 23.0f, y + 23.0f, BUSTER_FIRE_ENTITY, i, false);
 	}
-	for (int i = 0; i < PLATFORM_COUNT; ++i)
-	{
-		if (!s_platforms[i].alive)
-			continue;
-		Rect r = platformRect(fePlatforms[i].x, fePlatforms[i].y);
-		sweep.test(r.left, r.top, r.right, r.bottom, BUSTER_FIRE_ENTITY, BOX_COUNT + i, false);
-	}
 }
 
 int feBusterHp(int index)
 {
-	if (index < BOX_COUNT)
-		return s_boxes[index].hp;
-	if (index < BOX_COUNT + PLATFORM_COUNT)
-		return s_platforms[index - BOX_COUNT].hp;
-	return 0;
+	return index >= 0 && index < BOX_COUNT ? s_boxes[index].hp : 0;
 }
 
 void feApplyBuster(int index, int damage, WeaponId weapon)
 {
-	/* Boxes and platforms take the damage of the shot whatever weapon fired it. */
 	(void)weapon;
-	if (index >= BOX_COUNT + PLATFORM_COUNT)
+	if (index < 0 || index >= BOX_COUNT)
 		return;
-	bool platform = index >= BOX_COUNT;
-	Box& box = platform ? s_platforms[index - BOX_COUNT] : s_boxes[index];
+	Box& box = s_boxes[index];
 	if (!box.alive)
 		return;
-	if (!platform)
-		startBoxHitFlash(box.flash);
+	startBoxHitFlash(box.flash);
 	if (damage < box.hp)
 	{
 		box.hp -= damage;
-		if (platform)
-			box.flash = 6;
 		audioPlaySfx(SFX_ENEMY_HIT);
 		return;
 	}
 	box.hp = 0;
-	blowUp(box, box.x, box.y, !platform);
+	blowUp(box, box.x, box.y, true);
 	rebuildSolids();
 }
 
@@ -562,7 +546,7 @@ void feDraw(const C2D_Image* images, float ox, float oy)
 	if (!s_loaded)
 		return;
 	drawGimmicksFront(images, ox, oy);
-	feEnemiesDraw(images, ox, oy, s_tick);
+	feEnemiesDraw(images, ox, oy);
 }
 
 void feDrawDoors(float ox, float oy)

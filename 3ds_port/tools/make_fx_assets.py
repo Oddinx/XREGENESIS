@@ -42,6 +42,7 @@ from pathlib import Path
 
 import audit_godot_stage as godot
 from ambient_palette import bake_ambient
+from make_fire_boss_assets import BossAtlas
 
 try:
     from PIL import Image, ImageFilter
@@ -93,6 +94,7 @@ SOURCES = (
         "animations": (
             ("default", "charge1"),
             ("shotHit", "charge1Hit"),
+            ("protectedHit", "charge1ProtectedHit"),
         ),
     },
     {
@@ -101,6 +103,7 @@ SOURCES = (
             ("startingShot", "charge2Start"),
             ("default", "charge2"),
             ("shotHit", "charge2Hit"),
+            ("protectedHit", "charge2ProtectedHit"),
         ),
     },
     {
@@ -114,8 +117,7 @@ SOURCES = (
         ),
     },
     {
-        # ... and the three small ones.  The underwater animations are left out (no water
-        # on the 3DS); the floor animation is the flame a fireball leaves on the ground.
+        # The floor animation is the flame a fireball leaves on the ground.
         "scene": "scenes/FX/Shots/standard_fire_shot.tscn",
         "animations": (
             ("initialShot", "fireStart"),
@@ -168,6 +170,11 @@ SOURCES = (
         "scene": "scenes/FX/small_smoke.tscn",
         "animations": (("default", "battonBoneSmoke"),),
     },
+    {
+        "scene": "scenes/FX/player_dying.tscn",
+        "sprite_frames": "SpriteFrames_2xmkj",
+        "animations": (("default", "playerDeathOrb"),),
+    },
 )
 
 SWAMP_SOURCES = (
@@ -217,6 +224,18 @@ DESERT_SOURCES = (
     },
 )
 
+UNDERWATER_FIRE_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/standard_fire_shot.tscn",
+        "animations": (("defaultUnderwater", "fireUnderwater"), ("shotHitUnderwater", "fireHitUnderwater")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charged_fire_shot.tscn",
+        "animations": (("defaultUnderwater", "firePillarUnderwater"),
+                       ("fallingUnderwater", "firePillarFallUnderwater")),
+    },
+)
+
 AIR_SHOT_SOURCES = (
     {
         "scene": "scenes/FX/Shots/standard_air_shot.tscn",
@@ -256,6 +275,14 @@ SPACE_SOURCES = (
     },
 )
 
+HADOUKEN_SOURCES = (
+    {
+        "scene": "scenes/FX/Shots/hadouken.tscn",
+        "animations": (("default", "hadouken"), ("shotHit", "hadoukenHit")),
+        "keep_blank_frames": True,
+    },
+)
+
 AIR_SOURCES = AIR_SHOT_SOURCES + (
     {
         "scene": "scenes/FX/punch_spark.tscn",
@@ -282,7 +309,14 @@ TRAIN_SOURCES = (
     {
         "scene": "scenes/FX/Shots/charge_shot_lvl3.tscn",
         "sprite_frames": "SpriteFrames_c7e87",
+        "keep_blank_frames": True,
         "animations": (("default", "chargeBeamCore"), ("fade", "chargeBeamFade")),
+    },
+    {
+        "scene": "scenes/FX/Shots/charge_shot_lvl3.tscn",
+        "sprite_frames": "SpriteFrames_j1lyr",
+        "keep_blank_frames": True,
+        "animations": (("fade", "chargeBeamDisperse"),),
     },
     {
         "scene": "scenes/Player/player.tscn",
@@ -805,6 +839,170 @@ constexpr unsigned char desertConeRamps[][2][64][4] = {{
 """
 
 
+def append_desert_burst(frames, first_frame):
+    """Export the charged shot's full-size flash masks and radial emitters."""
+    import audit_godot_stage as godot
+    from make_desert_stage_assets import particle_ramp, particle_resource, particle_values, sub_id
+    from make_gameplay_assets import sections
+    from make_swamp_stage_assets import cpp_float, row, rows
+
+    scene = RESOURCES / DESERT_SOURCES[1]["scene"]
+    exts, _, nodes = godot.parse(scene)
+    blocks = dict(sections(scene.read_text(encoding="utf-8")))
+    flash = nodes["DesertBossShotFlash"]
+    _, _, base = godot.parse(RESOURCES / godot.res_path(flash.instance, exts))
+    parsed = parse_scene(scene, sub_id(flash.props["sprite_frames"]))
+    clip, = parsed["animations"]
+    ox, oy = godot.vec(base["."], "offset")
+    opacity = particle_values(flash.props["modulate"])[3]
+    pivots = []
+    with Image.open(resolve_texture(clip["texture"])) as source:
+        alpha = source.convert("RGBA").getchannel("A")
+        for frame in clip["frames"]:
+            x, y, w, h = (frame[key] for key in ("x", "y", "w", "h"))
+            mask = alpha.crop((x, y, x + w, y + h)).point(lambda a: round(a * opacity))
+            left, top, right, bottom = mask.getbbox()
+            mask = mask.crop((left, top, right, bottom))
+            image = Image.merge("RGBA", (mask, mask, mask, Image.new("L", mask.size, 255)))
+            pivots.append(row([str(first_frame + len(frames)), cpp_float(ox + (left + right - w) * 0.5),
+                               cpp_float(oy + (top + bottom - h) * 0.5)]))
+            frames.append({"image": image, "w": image.width, "h": image.height, "duration": 1})
+
+    placements = []
+    for suffix in ("", "2", "3", "4"):
+        node = nodes["DesertBossShotFlash" + suffix]
+        assert particle_values(node.props["modulate"])[3] == opacity
+        placements.append(row(map(cpp_float, (*godot.vec(node, "position"), float(node.props["rotation"])))))
+
+    emitters, ramps = [], []
+    for name, count in (("Particles", 48), ("Particles2", 32)):
+        props = nodes[f"AnimatedSprite2D/{name}"].props
+        material = particle_resource(blocks, "ParticleProcessMaterial", props["process_material"])
+        assert count <= int(props["amount"]) and float(material["spread"]) == 180
+        jitter = float(props.get("explosiveness", 0))
+        values = [float(props["lifetime"]), float(props.get("speed_scale", 1)), (1 - jitter),
+                  float(material["initial_velocity_min"]), float(material["initial_velocity_max"]),
+                  float(material["scale_min"]), float(material.get("scale_max", 1))]
+        emitters.append(row([str(count), *map(cpp_float, values)]))
+        ramps.append(rows(particle_ramp(blocks, material["color_ramp"], (1, 1, 1, 1))))
+
+    light = nodes["WorldLight"]
+    flash_light = base["WorldLight"]
+    light_image = RESOURCES / godot.res_path(light.props["texture"], exts)
+    with Image.open(light_image) as source:
+        radius = source.width * 0.5
+    headings = [math.tau * (i + 0.5) / 64 for i in range(64)]
+    return f"""// Generated by make_fx_assets.py from charged_desert_shot.tscn.
+#pragma once
+
+constexpr float DESERT_BURST_FLASH_FPS = {cpp_float(clip['speed'])};
+constexpr float DESERT_ORB_LIGHT_RADIUS = {cpp_float(radius * float(light.props['texture_scale']))};
+constexpr float DESERT_BURST_LIGHT_RADIUS = {cpp_float(radius * float(flash_light.props['texture_scale']))};
+constexpr DesertConeFlashFrame desertBurstFrames[] = {{
+{rows(pivots)}
+}};
+struct DesertBurstFlash {{ float x, y, angle; }};
+constexpr DesertBurstFlash desertBurstFlashes[] = {{
+{rows(placements)}
+}};
+struct DesertBurstEmitter {{
+    int count;
+    float lifetime, speedScale, emissionSpan, minSpeed, maxSpeed, minScale, maxScale;
+}};
+constexpr DesertBurstEmitter desertBurstEmitters[] = {{
+{rows(emitters)}
+}};
+constexpr DesertConeHeading desertBurstHeadings[] = {{
+{rows(row(map(cpp_float, (math.cos(a), math.sin(a)))) for a in headings)}
+}};
+constexpr unsigned char desertBurstRamps[][64][4] = {{
+{rows('{' + ramp + '}' for ramp in ramps)}
+}};
+"""
+
+
+def weapon_world_light_data():
+    from make_desert_stage_assets import particle_values
+    from make_swamp_stage_assets import cpp_float
+
+    light_rows = []
+    for stage, kind, charged in (
+        ("air", "AIR", False), ("air", "AIR_CHARGED", True),
+        ("fire", "FIRE", False), ("fire", "FIRE_CHARGED", True),
+        ("train", "TRAIN", False), ("train", "TRAIN_CHARGED", True),
+        ("water", "WATER", False), ("water", "WATER_CHARGED", True),
+        ("snow", "SNOW", False), ("snow", "SNOW_CHARGED", True),
+        ("space", "SPACE", False), ("space", "SPACE_SHARD", False), ("space", "SPACE_SHIELD", True),
+        ("swamp", "SWAMP", False), ("swamp", "SWAMP_SHIELD", True),
+    ):
+        variant = "charged" if charged else "standard"
+        suffix = "2" if kind == "SPACE_SHARD" else ""
+        scene = RESOURCES / f"scenes/FX/Shots/{variant}_{stage}_shot{suffix}.tscn"
+        exts, _, nodes = godot.parse(scene)
+        node = nodes["WorldLight"]
+        props = node.props
+        if "texture" in props:
+            texture = godot.res_path(props["texture"], exts)
+        else:
+            base_exts, _, base = godot.parse(RESOURCES / godot.res_path(node.instance, exts))
+            texture = godot.res_path(base["."].props["texture"], base_exts)
+        with Image.open(RESOURCES / texture) as image:
+            scale = float(props["texture_scale"])
+            sx, sy = godot.vec(node, "scale", (1, 1))
+            rx, ry = image.width * sx * scale / 2, image.height * sy * scale / 2
+        x, y = godot.vec(node, "position")
+        rgb = particle_values(props.get("color", "Color(1, 1, 1, 1)"))[:3]
+        script = (RESOURCES / godot.res_path(nodes["."].props["script"], exts)).read_text(encoding="utf-8")
+        energies = [float(value or 0) for value in re.findall(
+            r'world_light\.energy = (?:(\d+\.\d+) \+ )?GameManager\.ambient_level', script)]
+        assert len(energies) == 2, scene
+        period = max(1, round(60 * float(nodes["lightFlickerTimer"].props["wait_time"])))
+        values = ", ".join(map(cpp_float, (x, y, rx, ry, *rgb, *energies)))
+        light_rows.append(f"    case SHOT_{kind}: return {{ {values}, {period} }};")
+    cases = "\n".join(light_rows)
+    return f"""// Generated from the Godot weapon WorldLight nodes and their flicker scripts.
+#pragma once
+
+struct WeaponWorldLight {{
+    float x, y, radiusX, radiusY, r, g, b, high, low;
+    int period;
+}};
+
+inline WeaponWorldLight weaponWorldLight(ShotKind kind)
+{{
+    switch (kind)
+    {{
+{cases}
+    case SHOT_FIRE_MAIN: return weaponWorldLight(SHOT_FIRE);
+    default: return {{}};
+    }}
+}}
+"""
+
+
+def append_weapon_trail(frames, animations, name, scene_path, emitter):
+    from godot_timeline import property_value
+    from make_desert_stage_assets import particle_resource, sub_id
+    from make_gameplay_assets import sections
+
+    scene = RESOURCES / scene_path
+    exts, _, nodes = godot.parse(scene)
+    blocks = dict(sections(scene.read_text(encoding="utf-8")))
+    texture_id = sub_id(nodes[emitter].props["texture"])
+    texture = blocks[f'sub_resource type="AnimatedTexture" id="{texture_id}"']
+    material = particle_resource(blocks, "ParticleProcessMaterial", nodes[emitter].props["process_material"])
+    scale = (float(material.get("scale_min", 1)) + float(material.get("scale_max", 1))) / 2
+    start = len(frames)
+    count = int(property_value(texture, "frames"))
+    for i in range(count):
+        with Image.open(RESOURCES / godot.res_path(property_value(texture, f"frame_{i}/texture"), exts)) as source:
+            image = source.convert("RGBA")
+        image = image.resize(tuple(max(1, round(size * scale)) for size in image.size), Image.Resampling.NEAREST)
+        duration = round(1000 * float(property_value(texture, f"frame_{i}/duration")))
+        frames.append({"image": image, "w": image.width, "h": image.height, "duration": duration})
+    animations.append({"name": name, "start": start, "count": count, "loop": True, "speed": 10.0})
+
+
 # --------------------------------------------------------------------------
 # The output
 # --------------------------------------------------------------------------
@@ -907,6 +1105,18 @@ def main() -> int:
     print(f"tex3ds:    {tex3ds}")
 
     frames, animations = build_animation_list()
+    death_orb = next(anim for anim in animations if anim["name"] == "playerDeathOrb")
+    death_frames = range(death_orb["start"], death_orb["start"] + death_orb["count"])
+    death_images = {}
+    for index in death_frames:
+        frame = frames[index]
+        image = frame_image(frame, death_images)
+        left, top, right, bottom = image.getchannel("A").getbbox()
+        # Remove transparent padding symmetrically to preserve Godot's pivot.
+        x = min(left, image.width - right)
+        y = min(top, image.height - bottom)
+        cropped = image.crop((x, y, image.width - x, image.height - y))
+        frame.update(image=cropped, w=cropped.width, h=cropped.height)
     lights = {
         "FX_LIGHT_RADIAL_FRAME": build_light_radial(),
         "FX_STREETLIGHT_BEAM_FRAME": build_streetlight_beam(),
@@ -926,6 +1136,14 @@ def main() -> int:
 
     # Light masks are pasted after grading the gameplay effects.
     canvas = bake_ambient(build_atlas(frames, placed, size))
+    fire_cache = {}
+    for anim in animations:
+        if anim["name"].startswith("fire"):
+            for index in range(anim["start"], anim["start"] + anim["count"]):
+                canvas.paste(frame_image(frames[index], fire_cache), placed[index])
+    # Preserve the cyan and white highlights of the self-lit death orbs.
+    for index in death_frames:
+        canvas.paste(frames[index]["image"], placed[index])
     # The table of the animations holds the place of the frame in the atlas.
     for index, frame in enumerate(frames):
         frame["x"], frame["y"] = placed[index]
@@ -953,7 +1171,7 @@ def main() -> int:
     swamp_rects = pack_frames(swamp_frames, swamp_size)
     assert swamp_rects is not None, "Swamp FX must fit in the 256x256 atlas"
     swamp_png = BUILD_DIR / "swamp_weapon_fx.png"
-    bake_ambient(build_atlas(swamp_frames, swamp_rects, swamp_size)).save(swamp_png)
+    build_atlas(swamp_frames, swamp_rects, swamp_size).save(swamp_png)
     pack_texture(swamp_png, tex3ds, ROMFS_DIR / "swamp_weapon_fx.t3x", "rgba5551")
     light_frames["FX_SWAMP_FIRST_FRAME"] = len(frames)
     light_frames["FX_SWAMP_ATLAS_SIZE"] = swamp_size
@@ -965,11 +1183,13 @@ def main() -> int:
     animations.extend(swamp_anims)
 
     snow_frames, snow_anims = build_animation_list(SNOW_SOURCES)
+    append_weapon_trail(snow_frames, snow_anims, "snowChargeTrail", SNOW_SOURCES[1]["scene"],
+                        "AnimatedSprite2D/GPUParticlesRight")
     snow_size = 128
     snow_rects = pack_frames(snow_frames, snow_size)
     assert snow_rects is not None, "Snow FX must fit in the 128x128 atlas"
     snow_png = BUILD_DIR / "snow_weapon_fx.png"
-    bake_ambient(build_atlas(snow_frames, snow_rects, snow_size)).save(snow_png)
+    build_atlas(snow_frames, snow_rects, snow_size).save(snow_png)
     pack_texture(snow_png, tex3ds, ROMFS_DIR / "snow_weapon_fx.t3x", "rgba5551")
     light_frames["FX_SNOW_FIRST_FRAME"] = len(frames)
     light_frames["FX_SNOW_ATLAS_SIZE"] = snow_size
@@ -981,42 +1201,25 @@ def main() -> int:
     animations.extend(snow_anims)
 
     desert_frames, desert_anims = build_animation_list(DESERT_SOURCES)
-    with Image.open(RESOURCES / "assets/sprites/Enemies/desert_boss/desertBlastSprite.png") as blast_src:
-        blast_rgba = blast_src.convert("RGBA")
-        blast_start = len(desert_frames)
-        for i in range(5):
-            tile = blast_rgba.crop((i * 182, 0, (i + 1) * 182, 140))
-            scaled = tile.resize((91, 70), Image.Resampling.BILINEAR)
-            rotated = scaled.rotate(150.0, resample=Image.Resampling.BILINEAR, expand=True)
-            bbox = rotated.getbbox()
-            if bbox:
-                rotated = rotated.crop(bbox)
-            desert_frames.append({
-                "image": rotated,
-                "w": rotated.width,
-                "h": rotated.height,
-                "duration": max(1, int(round(1000.0 / 41.0))),
-            })
-        desert_anims.append({
-            "name": "desertBlast",
-            "start": blast_start,
-            "count": 5,
-            "loop": False,
-            "speed": 41.0,
-        })
-    unlit_start = len(desert_frames)
+    # The orb and impact cels use their own light mask in Godot. Keep their
+    # source palette instead of baking the Intro stage's ambient tint into them.
+    unlit_start = next(anim["start"] for anim in desert_anims if anim["name"] == "desertCharged")
     desert_cone = append_desert_cone(desert_frames, len(frames))
-    desert_size = 256
-    desert_rects = pack_frames(desert_frames, desert_size)
-    assert desert_rects is not None, "Desert FX must fit in the 256x256 atlas"
+    desert_burst = append_desert_burst(desert_frames, len(frames))
+    desert_width, desert_height = 512, 256
+    desert_rects = pack_frames(desert_frames, desert_width - 1, desert_height - 1)
+    assert desert_rects is not None, "Desert FX must fit in the 512x256 atlas"
     desert_png = BUILD_DIR / "desert_weapon_fx.png"
-    desert_atlas = bake_ambient(build_atlas(desert_frames[:unlit_start], desert_rects, desert_size))
-    for i in range(unlit_start, len(desert_frames)):
-        desert_atlas.paste(desert_frames[i]["image"], desert_rects[i])
+    desert_atlas = Image.new("RGBA", (desert_width, desert_height))
+    desert_cache = {}
+    for index, frame in enumerate(desert_frames):
+        image = frame_image(frame, desert_cache)
+        desert_atlas.paste(bake_ambient(image) if index < unlit_start else image, desert_rects[index])
     desert_atlas.save(desert_png)
     pack_texture(desert_png, tex3ds, ROMFS_DIR / "desert_weapon_fx.t3x", "rgba5551")
     light_frames["FX_DESERT_FIRST_FRAME"] = len(frames)
-    light_frames["FX_DESERT_ATLAS_SIZE"] = desert_size
+    light_frames["FX_DESERT_ATLAS_WIDTH"] = desert_width
+    light_frames["FX_DESERT_ATLAS_HEIGHT"] = desert_height
     for index, frame in enumerate(desert_frames):
         frame["x"], frame["y"] = desert_rects[index]
     for anim in desert_anims:
@@ -1025,16 +1228,33 @@ def main() -> int:
     animations.extend(desert_anims)
 
     train_frames, train_anims = build_animation_list(TRAIN_SOURCES)
+    append_weapon_trail(train_frames, train_anims, "trainTrail", TRAIN_SOURCES[0]["scene"],
+                        "AnimatedSprite2D/GPUParticles2D")
     train_size = 256
-    train_rects = pack_frames(train_frames, train_size)
-    assert train_rects is not None, "Train FX must fit in the 256x256 atlas"
+    train_atlas = BossAtlas(train_size, train_size)
+    train_image_cache = {}
+    train_slots = []
+    for anim in train_anims:
+        for index in range(anim["start"], anim["start"] + anim["count"]):
+            image = frame_image(train_frames[index], train_image_cache)
+            # The full Buster beam has its own lighting in Godot.
+            if not anim["name"].startswith(("chargeBeam", "train")):
+                image = bake_ambient(image)
+            train_slots.append(train_atlas.add(image))
+    beam_exts, _, beam_nodes = godot.parse(RESOURCES / "scenes/FX/Shots/charge_shot_lvl3.tscn")
+    tail_texture = godot.res_path(beam_nodes["BlastBeam2"].props["texture"], beam_exts)
+    with Image.open(resolve_texture(tail_texture)) as tail:
+        train_slots.append(train_atlas.add(tail.convert("RGBA")))
+        light_frames["FX_CHARGE_BEAM_TAIL_FRAME"] = len(frames) + len(train_frames)
+        train_frames.append({"w": tail.width, "h": tail.height, "duration": 1})
+    train_atlas.layout(bounds=(train_size, train_size))
     train_png = BUILD_DIR / "train_weapon_fx.png"
-    bake_ambient(build_atlas(train_frames, train_rects, train_size)).save(train_png)
+    train_atlas.image.save(train_png)
     pack_texture(train_png, tex3ds, ROMFS_DIR / "train_weapon_fx.t3x", "rgba5551")
     light_frames["FX_TRAIN_FIRST_FRAME"] = len(frames)
     light_frames["FX_TRAIN_ATLAS_SIZE"] = train_size
     for index, frame in enumerate(train_frames):
-        frame["x"], frame["y"] = train_rects[index]
+        frame["x"], frame["y"], _, _ = train_atlas.rects[train_slots[index]]
     for anim in train_anims:
         anim["start"] += len(frames)
     frames.extend(train_frames)
@@ -1055,13 +1275,8 @@ def main() -> int:
         air_frames.append({"image": frame, "w": frame.width, "h": frame.height, "duration": 18})
     air_anims.append({"name": "punchParticle", "start": particle_start, "count": particle_count,
                       "loop": 0, "speed": 1000.0 / 18.0})
-    gloves_index = len(air_frames)
-    light_frames["FX_AIR_GLOVES_FRAME"] = len(frames) + gloves_index
-    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Gloves.png") as src:
-        gloves = src.convert("RGBA")
-    air_frames.append({"image": bake_ambient(gloves), "w": gloves.width, "h": gloves.height, "duration": 0})
     air_rects = pack_frames(air_frames, air_size - 1)
-    assert air_rects is not None, "Air FX and gloves must fit in the 512x512 atlas"
+    assert air_rects is not None, "Air FX must fit in the 512x512 atlas"
     for index, frame in enumerate(air_frames):
         x, y = air_rects[index]
         assert 0 <= x < x + frame["w"] < air_size and 0 <= y < y + frame["h"] < air_size
@@ -1080,25 +1295,18 @@ def main() -> int:
     })
     water_frames, water_anims = build_animation_list(water_sources)
     light_frames["FX_WATER_FIRST_FRAME"] = len(frames)
-    light_frames["FX_WATER_BOOTS_FRAME"] = len(frames) + len(water_frames)
-    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Boots.png") as src:
-        boots = bake_ambient(src.convert("RGBA"))
     water_width, water_height = 512, 256
-    places = pack_frames(water_frames, water_width - boots.width - 1, water_height - 1)
-    assert places is not None, "Water shots and boots must fit in the 512x256 atlas"
+    places = pack_frames(water_frames, water_width - 1, water_height - 1)
+    assert places is not None, "Water shots must fit in the 512x256 atlas"
     light_frames["FX_WATER_ATLAS_WIDTH"] = water_width
     light_frames["FX_WATER_ATLAS_HEIGHT"] = water_height
     water_atlas = Image.new("RGBA", (water_width, water_height))
-    assert boots.width < water_width and boots.height < water_height
-    water_atlas.paste(boots, (0, 0))
     water_images = {}
     for index, frame in enumerate(water_frames):
         x, y = places[index]
-        x += boots.width
         assert x + frame["w"] < water_width and y + frame["h"] < water_height
         frame["x"], frame["y"] = x, y
         water_atlas.paste(frame_image(frame, water_images), (x, y))
-    water_frames.append({"x": 0, "y": 0, "w": boots.width, "h": boots.height, "duration": 0})
     water_png = BUILD_DIR / "water_weapon_fx.png"
     water_atlas.save(water_png)
     pack_texture(water_png, tex3ds, ROMFS_DIR / "water_weapon_fx.t3x", "rgba5551")
@@ -1114,25 +1322,18 @@ def main() -> int:
     space_frames.append({"image": ring_img, "w": ring_img.width, "h": ring_img.height, "duration": 1000})
     space_anims.append({"name": "spaceShieldRing", "start": ring_start, "count": 1, "loop": 0, "speed": 1.0})
     light_frames["FX_SPACE_FIRST_FRAME"] = len(frames)
-    light_frames["FX_SPACE_CHEST2_FRAME"] = len(frames) + len(space_frames)
-    with Image.open(RESOURCES / "assets/sprites/Player/XSprites/Imports/MMX Character Sprites Chest2.png") as src:
-        chest2 = bake_ambient(src.convert("RGBA"))
     space_width, space_height = 512, 128
-    space_places = pack_frames(space_frames, space_width - chest2.width - 1, space_height - 1)
-    assert space_places is not None, "Space shots and Chest2 armor must fit in the 512x128 atlas"
+    space_places = pack_frames(space_frames, space_width - 1, space_height - 1)
+    assert space_places is not None, "Space shots must fit in the 512x128 atlas"
     light_frames["FX_SPACE_ATLAS_WIDTH"] = space_width
     light_frames["FX_SPACE_ATLAS_HEIGHT"] = space_height
     space_atlas = Image.new("RGBA", (space_width, space_height))
-    assert chest2.width < space_width and chest2.height < space_height
-    space_atlas.paste(chest2, (0, 0))
     space_images = {}
     for index, frame in enumerate(space_frames):
         x, y = space_places[index]
-        x += chest2.width
         assert x + frame["w"] < space_width and y + frame["h"] < space_height
         frame["x"], frame["y"] = x, y
-        space_atlas.paste(bake_ambient(frame_image(frame, space_images)), (x, y))
-    space_frames.append({"x": 0, "y": 0, "w": chest2.width, "h": chest2.height, "duration": 0})
+        space_atlas.paste(frame_image(frame, space_images), (x, y))
     space_png = BUILD_DIR / "space_weapon_fx.png"
     space_atlas.save(space_png)
     pack_texture(space_png, tex3ds, ROMFS_DIR / "space_weapon_fx.t3x", "rgba5551")
@@ -1140,8 +1341,48 @@ def main() -> int:
         anim["start"] += len(frames)
     frames.extend(space_frames)
     animations.extend(space_anims)
+
+    hadouken_frames, hadouken_anims = build_animation_list(HADOUKEN_SOURCES)
+    light_frames["FX_HADOUKEN_FIRST_FRAME"] = len(frames)
+    hadouken_width, hadouken_height = 256, 128
+    hadouken_places = pack_frames(hadouken_frames, hadouken_width - 1, hadouken_height - 1)
+    assert hadouken_places is not None, "Hadouken shots must fit in the 256x128 atlas"
+    light_frames["FX_HADOUKEN_ATLAS_WIDTH"] = hadouken_width
+    light_frames["FX_HADOUKEN_ATLAS_HEIGHT"] = hadouken_height
+    hadouken_atlas = Image.new("RGBA", (hadouken_width, hadouken_height))
+    hadouken_images = {}
+    for index, frame in enumerate(hadouken_frames):
+        x, y = hadouken_places[index]
+        assert x + frame["w"] < hadouken_width and y + frame["h"] < hadouken_height
+        frame["x"], frame["y"] = x, y
+        hadouken_atlas.paste(bake_ambient(frame_image(frame, hadouken_images)), (x, y))
+    hadouken_png = BUILD_DIR / "hadouken_fx.png"
+    hadouken_atlas.save(hadouken_png)
+    pack_texture(hadouken_png, tex3ds, ROMFS_DIR / "hadouken_fx.t3x", "rgba5551")
+    for anim in hadouken_anims:
+        anim["start"] += len(frames)
+    frames.extend(hadouken_frames)
+    animations.extend(hadouken_anims)
+
+    underwater_frames, underwater_anims = build_animation_list(UNDERWATER_FIRE_SOURCES)
+    underwater_size = 256
+    underwater_rects = pack_frames(underwater_frames, underwater_size - 1)
+    assert underwater_rects is not None, "Underwater fire FX must fit in the 256x256 atlas"
+    underwater_png = BUILD_DIR / "underwater_fire_fx.png"
+    build_atlas(underwater_frames, underwater_rects, underwater_size).save(underwater_png)
+    pack_texture(underwater_png, tex3ds, ROMFS_DIR / "underwater_fire_fx.t3x", "rgba5551")
+    light_frames["FX_UNDERWATER_FIRE_FIRST_FRAME"] = len(frames)
+    light_frames["FX_UNDERWATER_FIRE_ATLAS_SIZE"] = underwater_size
+    for index, frame in enumerate(underwater_frames):
+        frame["x"], frame["y"] = underwater_rects[index]
+    for anim in underwater_anims:
+        anim["start"] += len(frames)
+    frames.extend(underwater_frames)
+    animations.extend(underwater_anims)
     write_header(frames, animations, size, light_frames)
     (HEADER.parent / "desert_cone_data.h").write_text(desert_cone, encoding="ascii")
+    (HEADER.parent / "desert_burst_data.h").write_text(desert_burst, encoding="ascii")
+    (HEADER.parent / "weapon_world_light_data.h").write_text(weapon_world_light_data(), encoding="ascii")
 
     print(f"atlas:     {ATLAS_T3X} ({ATLAS_T3X.stat().st_size} bytes, {size}x{size})")
     print(

@@ -30,7 +30,7 @@ struct UpgradePodDef
 	float installOffsetX;
 	const char* installingAnim;
 	const char* installedAnim;
-	void (*onInstall)();
+	void (*onPaidInstall)();  // Optional chip settlement after a regular purchase.
 	bool (*updateDemo)(Player&, int ticks, const char*& pose);
 };
 
@@ -38,6 +38,8 @@ struct UpgradePodDef
 bool upgradePodLoad(const UpgradePodDef& def);
 void upgradePodExit();
 void upgradePodReset();
+void upgradePodSetActive(bool active, bool freeInstall);
+bool upgradePodActive();
 
 // True for frames owned by the pod, including the frame that returns control.
 bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame);

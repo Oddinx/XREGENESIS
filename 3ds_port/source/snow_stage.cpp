@@ -161,11 +161,6 @@ void constrainPlayer(Player& player)
 	}
 }
 
-void updatePostPlayer(Player& player)
-{
-	collectiblesUpdate(&player);
-}
-
 void updateAmbient(const Player&, float)
 {
 	animAdvance(s_lifeAnim, snowAnims, snowAnimSteps);

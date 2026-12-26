@@ -19,7 +19,7 @@
 constexpr int MAX_DEBRIS = 40;
 constexpr int MAX_EXPLOSIONS = 24;
 
-enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS, DEBRIS_DESERT_GIMMICKS, DEBRIS_DESERT_ENEMIES, DEBRIS_DESERT_BOSS, DEBRIS_TRAIN_GIMMICKS, DEBRIS_TRAIN_ENEMIES, DEBRIS_TRAIN_BOSS, DEBRIS_AIR_GIMMICKS, DEBRIS_AIR_ENEMIES, DEBRIS_AIR_BOSS, DEBRIS_WATER_GIMMICKS, DEBRIS_WATER_ENEMIES, DEBRIS_WATER_BOSS, DEBRIS_SPACE_GIMMICKS, DEBRIS_SPACE_ENEMIES, DEBRIS_SPACE_BOSS, DEBRIS_SIGMA1_GIMMICKS, DEBRIS_SIGMA1_ENEMIES };
+enum DebrisSheet { DEBRIS_GAMEPLAY, DEBRIS_PROPS, DEBRIS_BEE_BLADER, DEBRIS_INTRO_BOSS, DEBRIS_FIRE_ENTITIES, DEBRIS_FIRE_BOSS, DEBRIS_SWAMP_GIMMICKS, DEBRIS_SWAMP_ENEMIES, DEBRIS_SNOW_GIMMICKS, DEBRIS_SNOW_ENEMIES, DEBRIS_SNOW_BOSS, DEBRIS_DESERT_GIMMICKS, DEBRIS_DESERT_ENEMIES, DEBRIS_DESERT_BOSS, DEBRIS_TRAIN_GIMMICKS, DEBRIS_TRAIN_ENEMIES, DEBRIS_TRAIN_BOSS, DEBRIS_AIR_GIMMICKS, DEBRIS_AIR_ENEMIES, DEBRIS_AIR_BOSS, DEBRIS_WATER_GIMMICKS, DEBRIS_WATER_ENEMIES, DEBRIS_WATER_BOSS, DEBRIS_SPACE_GIMMICKS, DEBRIS_SPACE_ENEMIES, DEBRIS_SPACE_BOSS, DEBRIS_SIGMA1_GIMMICKS, DEBRIS_SIGMA1_ENEMIES, DEBRIS_SIGMA1_BOSS, DEBRIS_SIGMA2_GIMMICKS, DEBRIS_SIGMA2_ENEMIES, DEBRIS_SIGMA2_BOSS, DEBRIS_SIGMA3_GIMMICKS, DEBRIS_SIGMA3_ENEMIES, DEBRIS_VELGUARDER, DEBRIS_SIGMA4_SIGMA };
 
 // The stage draws this effect from its own atlas; the shared pool moves and expires it.
 constexpr int VFX_WATER_BUBBLE = -2;
@@ -92,9 +92,12 @@ const Debris* vfxDebrisAt(int index);
 /* Gameplay-sheet explosion animations (shared by enemies, bosses, props, and stage objects). */
 void vfxSpawnExplosion(float x, float y, bool flip = false);
 // Godot's EnemyExplosion scene raises its sprite from the supplied spawn position.
-void vfxSpawnLitEnemyExplosion(float x, float spawnY, bool flip);
+void vfxSpawnLitEnemyExplosion(float x, float spawnY, bool flip, float depth = 0.0f, bool lit = true);
 void vfxUpdateExplosions();
-void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2D_Image radialLight);
+float vfxRoundLightAt(float dx, float dy, float radius, const u8* profile, int size);
+float vfxExplosionLightAt(float x, float y, float radius, const u8* profile, int size);
+void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2D_Image radialLight,
+                       bool writeDepth = true);
 
 /* The number of effects that are alive. */
 int vfxCount(void);

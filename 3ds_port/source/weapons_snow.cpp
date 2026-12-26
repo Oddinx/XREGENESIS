@@ -38,6 +38,7 @@ int s_straightAnim;
 int s_angleAnim;
 int s_hitAnim;
 int s_chargedAnim;
+int s_chargeTrail;
 
 } // namespace
 
@@ -48,6 +49,7 @@ void snowWeaponReset()
 	s_angleAnim = vfxFindAnim("snowAngle");
 	s_hitAnim = vfxFindAnim("snowHit");
 	s_chargedAnim = vfxFindAnim("snowCharged");
+	s_chargeTrail = vfxFindAnim("snowChargeTrail");
 }
 
 PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted)
@@ -65,12 +67,14 @@ PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted
 	shot->vx = direction * STANDARD_X_SPEED;
 	shot->vy = aim * STANDARD_Y_SPEED;
 	shot->flip = (direction < 0) ^ (aim > 0);
-	shot->anim = shot->startAnim = s_startAnim;
 	shot->flyAnim = aim == 0 ? s_straightAnim : s_angleAnim;
+	shot->anim = shot->startAnim = aim == 0 ? s_startAnim : shot->flyAnim;
 	shot->hitAnim = s_hitAnim;
 	shot->life = SHOT_LIFE;
-	shot->delay = STANDARD_START_DELAY;
+	shot->delay = aim == 0 ? STANDARD_START_DELAY : 0.0f;
+	shot->flying = aim != 0;
 	shot->hitW = shot->hitH = STANDARD_HIT_SIZE;
+	shot->drawOffsetY = -1.0f;
 	return shot;
 }
 
@@ -114,7 +118,7 @@ static bool snowShootCharged(Player* p)
 	shot->kind = SHOT_SNOW_CHARGED;
 	shot->damage = CHARGED_DAMAGE;
 	shot->counted = true;
-	shot->x = x + direction * 8.0f;
+	shot->x = x + (direction > 0 ? 20.0f : -14.0f) + (p->facing < 0 ? 12.0f : -12.0f);
 	shot->y = y + (p->wallSliding ? -5.0f : 0.0f);
 	shot->vx = direction * CHARGED_SPEED;
 	shot->vy = 0.0f;
@@ -126,6 +130,7 @@ static bool snowShootCharged(Player* p)
 	shot->delay = CHARGED_START_DELAY;
 	shot->hitW = CHARGED_HIT_W;
 	shot->hitH = CHARGED_HIT_H;
+	shot->drawOffsetY = -1.0f;
 
 	audioPlaySfx(SFX_ICE_BREAK2);
 	cameraShake(1.0f);
@@ -173,6 +178,10 @@ bool snowUpdateShot(PlayerShot& shot, const Player*, float dt)
 	shot.x += shot.vx * dt;
 	shot.y += shot.vy * dt;
 	vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
+	if (shot.kind == SHOT_SNOW_CHARGED && weaponsShotAgeTicks(shot) % 3 == 0 &&
+	    gameStateOptions().environmentParticles)
+		vfxSpawn(s_chargeTrail, shot.x + (shot.flip ? 14.0f : -18.0f), shot.y - 1.0f,
+		         0.0f, -12.0f, shot.flip, 0.2f);
 
 	if (s_targetsEnabled &&
 	    (shot.x < (float)cameraLeft() - 32.0f ||
@@ -188,19 +197,19 @@ bool snowUpdateShot(PlayerShot& shot, const Player*, float dt)
 			struck = hitTargets(shot, fromX, shot.x);
 		else if (s_demoTarget && s_demoTarget(shot.x, shot.y, shot.hitW * 0.5f))
 		{
-			stopShot(&shot, shot.x, HIT_TIME);
+			snowImpact(shot, shot.x);
 			audioPlaySfx(SFX_ENEMY_HIT);
 			struck = true;
 		}
-		if (struck)
-		{
-			if (shot.hit)
-				shot.life = fminf(shot.life, HIT_TIME);
-			else
-				return false;
-		}
+		if (struck && !shot.hit)
+			return false;
 	}
 	return true;
+}
+
+void snowImpact(PlayerShot& shot, float x)
+{
+	stopShot(&shot, x + (shot.kind == SHOT_SNOW_CHARGED ? 8.0f : 0.0f), HIT_TIME);
 }
 
 } // namespace weapons

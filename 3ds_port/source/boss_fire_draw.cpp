@@ -67,24 +67,26 @@ void drawLava(float ox, float oy)
 	++s_anim;
 	if (!s_lava.active)
 		return;
-	const float baseX = MIDDLE_X - 3.0f + ox;
-	const float baseY = FB_SPAWN_Y + lavaOffsetY() + oy;
+	const float baseX = arenaMiddleX() - 3.0f + ox;
+	const float baseY = arenaSpawnY() + lavaOffsetY() + oy;
 	for (const FireBossLavaCell& cell : fireBossLavaCells)
 	{
-		const float x = baseX + cell.x * (float)FB_LAVA_TILE + FB_LAVA_TILE * 0.5f;
-		const float y = baseY + cell.y * (float)FB_LAVA_TILE + FB_LAVA_TILE * 0.5f;
+		const float x = floorf(baseX + cell.x * (float)FB_LAVA_TILE);
+		const float y = floorf(baseY + cell.y * (float)FB_LAVA_TILE);
 		if (x < -32.0f || x > 420.0f || y < -32.0f || y > 260.0f)
 			continue;
-		drawRect(fireBossLavaFrames[cell.first + (s_anim / cell.ticks) % cell.count], x, y, false,
-		         nullptr, 0.0f);
+		const int rect = fireBossLavaFrames[cell.first + (s_anim / cell.ticks) % cell.count];
+		// Use negative scale rather than swapping subtexture top/bottom, which Citro2D treats as a 90-degree rotated atlas entry.
+		C2D_DrawImageAt({ &s_texture, &s_subtextures[rect] }, x, y, 0.0f, nullptr,
+		                (cell.flip & 1) ? -1.0f : 1.0f, (cell.flip & 2) ? -1.0f : 1.0f);
 	}
 }
 
 } // namespace
 
-bool drawLoad()
+bool drawLoad(TextureMemory memory)
 {
-	if (!texLoad("romfs:/boss_fire.t3x", s_texture, TextureMemory::Vram))
+	if (!texLoad("romfs:/boss_fire.t3x", s_texture, memory))
 		return false;
 	for (int i = 0; i < RECT_COUNT; ++i)
 	{
@@ -149,9 +151,12 @@ void fireBossDraw(float ox, float oy)
 		if (b.active)
 			drawFrame(b.walking ? FB_BABY_WALK : FB_BABY_SPAWN, b.pb.frame, b.x + ox,
 			          b.y - 16.0f + oy, b.dir > 0);
+	// fire_blast.tscn places AnimatedSprite2D at Vector2(26, 0), cancelling the -28 px trim offset
+	// so the flame bar stays centered on bl.x (aligned with its hitbox, SelfLight, and WorldLight).
 	for (const Blast& bl : s_blasts)
 		if (bl.life > 0)
-			drawFrame(FB_BLAST, bl.pb.frame, bl.x + ox, bl.y + oy, bl.dir > 0);
+			drawFrame(FB_BLAST, bl.pb.frame, bl.x + (bl.dir > 0 ? -26.0f : 26.0f) + ox, bl.y + oy,
+			          bl.dir > 0);
 	for (const Shot& s : s_shots)
 	{
 		if (s.life <= 0)
@@ -172,10 +177,11 @@ void fireBossDraw(float ox, float oy)
 
 void fireBossDrawForeground(float ox, float oy)
 {
-	drawLava(ox, oy);
+	// In Godot, LavaShot (z = 4 + 9 = 13) and LavaSpark (z = 0) draw behind RisingLava (z = 11 + 2..3 = 13..14).
 	for (const Spark& s : s_sparks)
 		if (s.life > 0)
 			drawRect(FB_PARTICLE_RECTS[s.kind], s.x + ox, s.y + oy, false, nullptr, 0.0f);
+	drawLava(ox, oy);
 }
 
 void fireBossDrawHud(float viewX, float viewY, float viewWidth)
@@ -232,14 +238,19 @@ void fireBossDrawLights(float ox, float oy, C2D_Image radialLight)
 	if (s_b.action == Action::FireBlast && s_b.anim == FB_SUMMON_BLAST && s_b.visible)
 		glow(s_b.x, body + 22.0f, 48.0f, 48.0f, 1.52f);
 	if (s_b.action == Action::RisingLava && s_b.partT > 0)
-		glow(lavaMouthX(), lavaMouthY() + 12.0f + 88.0f, 64.0f, 128.0f, 2.0f);
-	// FireBlast WorldLight (253,102,79, scale 1x0.2, texture_scale 1.4) + SelfLight center contrast.
+		glow(lavaMouthX(), lavaMouthY() + 12.0f + 56.0f, 44.0f, 72.0f, 0.75f);
+	// RisingLava PointLight2D (GradientTexture2D_roay3) softly warms the crust and wall just above the surface.
+	if (s_lava.active)
+		glowColor(arenaMiddleX() - 3.0f, arenaSpawnY() + lavaOffsetY() - 8.0f, 176.0f, 26.0f,
+		          C2D_Color32(255, 130, 50, 38));
+	// FireBlast WorldLight (253,102,79, scale 1x0.2, texture_scale 1.4, energy 5.0 + ambient)
+	// + SelfLight (white, scale 1x0.2, texture_scale 1.3, energy 0.8 + ambient) brightening the flame core.
 	for (const Blast& bl : s_blasts)
 	{
 		if (bl.life <= 0)
 			continue;
-		glowColor(bl.x, bl.y, 180.0f, 38.0f, C2D_Color32(253, 102, 79, 130));
-		glowColor(bl.x, bl.y, 140.0f, 22.0f, C2D_Color32(255, 220, 140, 95));
+		glowColor(bl.x, bl.y, 180.0f, 46.0f, C2D_Color32(253, 92, 68, 125));
+		glowColor(bl.x, bl.y, 135.0f, 16.0f, C2D_Color32(255, 215, 110, 105));
 	}
 	// FireBossShot & FireBossShotFlash warm WorldLight halos.
 	for (const Shot& s : s_shots)

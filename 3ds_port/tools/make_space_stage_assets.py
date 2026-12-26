@@ -199,7 +199,6 @@ constexpr float SPACE_POD_Y = {cpp_float(pod_position[1])};
 constexpr int SPACE_MID_LAYER = {LAYERS.index("Mid")};
 constexpr int SPACE_FRONT_LAYER = {LAYERS.index("Front")};
 constexpr collision::Rect SPACE_NO_CLIMB_WALL = {float_row(wall)};
-constexpr int SPACE_INTRO_DELAY = {round(60 * float(nodes["introReadyTimer"].props["wait_time"]))};
 struct SpaceDoorPlacement
 {{
     BossDoorDef door;

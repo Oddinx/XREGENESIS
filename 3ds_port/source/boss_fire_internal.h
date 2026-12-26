@@ -8,6 +8,7 @@
 #include "boss_fire_data.h"
 #include "camera.h"
 #include "player.h"
+#include "tex_loader.h"
 #include "weapons.h"
 
 namespace fireBoss {
@@ -60,6 +61,9 @@ struct Boss
 	int idleT, hoverT, blastT, blastActT, shotT, baby1T, baby2T, baby3T;
 	int lavaCdT, lavaT, partT, resumeT;
 	int shotCount, blastDir, dashDir, attackDir, moveTicks, barShown;
+	bool rematch;
+	float spawnX, spawnY, minPlayerX;
+	int bgmTrack;
 };
 
 struct Shot
@@ -112,6 +116,11 @@ struct Lava
 };
 
 extern Boss s_b;
+inline float arenaSpawnX() { return s_b.spawnX; }
+inline float arenaSpawnY() { return s_b.spawnY; }
+inline float arenaMiddleX() { return s_b.spawnX - FB_ROOM_MIDDLE_OFFSET; }
+inline float arenaOffFloorY() { return s_b.spawnY - FB_HOVER_HEIGHT; }
+inline float arenaWallY() { return s_b.spawnY - FB_WALL_HEIGHT; }
 extern Shot s_shots[MAX_SHOTS];
 extern Blast s_blasts[MAX_BLASTS];
 extern Baby s_babies[MAX_BABIES];
@@ -143,7 +152,7 @@ float lavaOffsetY();
 WorldRect lavaHitRect();
 
 // boss_fire_draw.cpp
-bool drawLoad();
+bool drawLoad(TextureMemory memory);
 void drawFree();
 float lavaMouthX();
 float lavaMouthY();

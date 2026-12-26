@@ -45,7 +45,7 @@
 #define STAGE_MAX_CELLS   (1024 * 128)
 
 /* Maximum number of tile layers in a loaded stage. */
-#define STAGE_LAYER_COUNT 7
+#define STAGE_LAYER_COUNT 8
 
 /* The biggest number of the shapes of the collision the stage code can
  * hold.  The shape 0 is the empty shape: a cell that carries it is free.
@@ -107,6 +107,10 @@ void stageUnload(void);
 
 /* The stage, NULL when it could not be read. */
 const Stage* stageGet(void);
+
+// The caller owns the alternate map and its shape table until restored or unloaded.
+void stageSetCollisionOverride(const unsigned char* grid,
+                               const unsigned short (*shapes)[STAGE_TILE_SIZE], int shapeCount);
 
 /* The picture of a tile of the atlas. */
 C2D_Image stageTileImage(int number);

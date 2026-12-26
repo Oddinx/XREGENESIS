@@ -24,9 +24,11 @@ constexpr int MAX_EXTRA_SOLIDS = 16;
 struct ExtraSolid { bool active, climbable; float left, top, right, bottom; };
 ExtraSolid s_extraSolids[MAX_EXTRA_SOLIDS];
 struct SolidSet { const collision::Rect* rects; int count; };
-SolidSet s_solidSets[2]; // Stage gimmicks and the shared upgrade pod.
+SolidSet s_solidSets[3]; // Stage gimmicks, the shared upgrade pod, and active boss pistons.
 const StageDeck* s_stageDecks;
 int s_stageDeckCount;
+const StageDeck* s_bossDecks;
+int s_bossDeckCount;
 bool s_ignoreStageSolids;
 
 int solidCount(const SolidSet& set)
@@ -59,10 +61,21 @@ void worldBindPodSolids(const collision::Rect* solids, int count)
 	s_solidSets[1] = { solids, count };
 }
 
+void worldBindBossSolids(const collision::Rect* solids, int count)
+{
+	s_solidSets[2] = { solids, count };
+}
+
 void worldBindStageDecks(const StageDeck* decks, int count)
 {
 	s_stageDecks = decks;
 	s_stageDeckCount = count;
+}
+
+void worldBindBossDecks(const StageDeck* decks, int count)
+{
+	s_bossDecks = decks;
+	s_bossDeckCount = count;
 }
 
 void worldIgnoreStageSolids(bool ignore)
@@ -263,6 +276,12 @@ float propsRideDelta(float left, float right, float feet, bool pixelAligned)
 		if (right > deck.left && left < deck.right && fabsf(feet - deck.previousTop) < 0.5f)
 			return stageDeckRideDelta(deck, left, right, feet);
 	}
+	for (int i = 0; i < s_bossDeckCount; ++i)
+	{
+		const StageDeck& deck = s_bossDecks[i];
+		if (right > deck.left && left < deck.right && fabsf(feet - deck.previousTop) < 0.5f)
+			return stageDeckRideDelta(deck, left, right, feet);
+	}
 	uint32_t mask = slotsAcross(left, right);
 	while (mask)
 	{
@@ -285,6 +304,17 @@ bool propsMovingDeckLanding(float left, float right, float prevFeetY, float curr
 	for (int i = 0; i < s_stageDeckCount; ++i)
 	{
 		const StageDeck& deck = s_stageDecks[i];
+		if (right > deck.left && left < deck.right && prevFeetY <= deck.previousTop &&
+		    currFeetY >= deck.top && (falling || deck.top < deck.previousTop) &&
+		    (!found || deck.top < topY))
+		{
+			topY = deck.top;
+			found = true;
+		}
+	}
+	for (int i = 0; i < s_bossDeckCount; ++i)
+	{
+		const StageDeck& deck = s_bossDecks[i];
 		if (right > deck.left && left < deck.right && prevFeetY <= deck.previousTop &&
 		    currFeetY >= deck.top && (falling || deck.top < deck.previousTop) &&
 		    (!found || deck.top < topY))

@@ -335,7 +335,7 @@ void drawFlashes(float ox, float oy)
 void bindShots()
 {
 	const StageEnemySet* stage = enemySystemSet();
-	enemyShotsBindExtra(SHOT_WATER_BOSS_ORB, SHOTS, sizeof(SHOTS) / sizeof(*SHOTS), stage->shots);
+	enemyShotsBindExtra(SHOT_WATER_BOSS_ORB, SHOTS, sizeof(SHOTS) / sizeof(*SHOTS), stage ? stage->shots : nullptr);
 }
 
 void clearShots(bool shatterRocks)
@@ -393,7 +393,7 @@ void spawnStomp(bool rocks, bool lastBeat)
 	spawnBubble(boss.x, boss.y);
 	constexpr Velocity bubbles[] = {{250, 180}, {-50, 200}, {75, 150}, {180, 50}, {20, 25}};
 	for (const auto& offset : bubbles)
-		spawnBubble(WB_SPAWN_X + offset.x, WB_SPAWN_Y + offset.y);
+		spawnBubble(boss.arena.spawnX + offset.x, boss.arena.spawnY + offset.y);
 
 	constexpr Velocity smallBubbles[] = {{15, 0}, {19, -5}, {11, 3}};
 	for (const auto& offset : smallBubbles)
@@ -402,10 +402,10 @@ void spawnStomp(bool rocks, bool lastBeat)
 	if (rocks)
 		for (int i = 0; i < 6; ++i)
 		{
-			const float y = WB_SPAWN_Y - 290.0f - i * 14.0f;
-			spawnRock(WB_SPAWN_X - 115.0f + randomBelow(93), y);
-			spawnRock(WB_SPAWN_X + 215.0f + randomBelow(82), y);
-			spawnRock(WB_SPAWN_X + 28.0f + randomBelow(123), y);
+			const float y = boss.arena.spawnY - 290.0f - i * 14.0f;
+			spawnRock(boss.arena.spawnX - 115.0f + randomBelow(93), y);
+			spawnRock(boss.arena.spawnX + 215.0f + randomBelow(82), y);
+			spawnRock(boss.arena.spawnX + 28.0f + randomBelow(123), y);
 		}
 }
 

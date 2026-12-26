@@ -45,6 +45,7 @@ void collectiblesSpawn(int kind, int id, float x, float y);
 /* The hooks of the stage that owns the items; pass NULL to go back to the defaults. */
 void collectiblesSetStage(const CollectibleStage* stage);
 
+// A null player advances gravity and animation without collecting items.
 void collectiblesUpdate(Player* player);
 // Optional sprite renderer. The position is the centre of the chip in world pixels.
 using CollectibleChipDraw = void (*)(C2D_Image, float x, float y, float offsetX, float offsetY);

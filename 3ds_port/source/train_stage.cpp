@@ -170,9 +170,8 @@ void damagePlayer(Player* player)
 	}
 }
 
-void updatePostPlayer(Player& player)
+void updatePostPlayer(Player&)
 {
-	collectiblesUpdate(&player);
 	if (--s_shakeTimer <= 0)
 	{
 		s_shakeTimer = TRAIN_SHAKE_TICKS;

@@ -17,7 +17,7 @@ bool doorActive(int* direction, bool* walking);
 void updateDoors(Player& player, bool worldFrozen);
 void walkThroughDoor(Player& player, int direction, float dt);
 void constrainPlayer(Player& player);
-void updateAmbient(const Player& player, float dt);
+void updateAmbient(const Player& player, float dt, bool duringRespawn);
 void drawParallax();
 void drawDoors(float offsetX, float offsetY);
 void drawPickups(const C2D_Image* images, float offsetX, float offsetY);

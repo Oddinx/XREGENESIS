@@ -92,6 +92,7 @@ const ShotDef FIRE_SHOTS[SHOT_KIND_COUNT] = {
 
 float s_focusX, s_focusY;
 int s_checkpoint;
+unsigned s_animationTick;
 
 bool spawnsEnabled()
 {
@@ -208,6 +209,7 @@ void spawnFeShot(bool cannon, float x, float y, float vx, float vy)
 void feEnemiesReset()
 {
 	enemySystemBind(FIRE_SET, false);
+	s_animationTick = 0;
 	hoganFlamesReset();
 }
 
@@ -218,6 +220,7 @@ void feEnemiesUpdate(const Player& player, float dt, int activeCheckpoint, float
 	s_focusX = focusX;
 	s_focusY = focusY;
 	s_checkpoint = activeCheckpoint;
+	++s_animationTick;
 	enemySystemUpdate(player, dt);
 	hoganFlamesUpdate(dt);
 }
@@ -257,10 +260,10 @@ void feEnemiesKillInRect(float left, float top, float right, float bottom)
 	}
 }
 
-void feEnemiesDraw(const C2D_Image* images, float ox, float oy, unsigned tick)
+void feEnemiesDraw(const C2D_Image* images, float ox, float oy)
 {
 	if (fireBound())
-		enemySystemDraw(images, ox, oy, tick);
+		enemySystemDraw(images, ox, oy, s_animationTick);
 }
 
 void feEnemiesDrawFlames(float ox, float oy)

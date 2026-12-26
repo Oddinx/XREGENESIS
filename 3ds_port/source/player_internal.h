@@ -30,7 +30,6 @@
 #define PLAYER_KNOCKBACK_Y (-100.0f)
 #define PLAYER_HURT_FRAMES 24
 #define PLAYER_INVULN_FRAMES 114
-#define PLAYER_DEATH_FRAMES 24
 
 /* The same lerp as the one of the script of the original game. */
 static inline float lerpf(float a, float b, float w)

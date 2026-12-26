@@ -92,6 +92,7 @@ enum SfxId
 	SFX_ENEMY_SOUND13,
 	SFX_BEEP,
 	SFX_RIDE_ARMOR_ACTIVATE,
+	SFX_RIDE_ARMOR_DEACTIVATE,
 	SFX_SUIT_JUMP,
 	SFX_SUIT_LAND,
 	SFX_SPACE_PLATFORM_BEEP_MID,
@@ -108,6 +109,40 @@ enum SfxId
 	SFX_SPACE_BOSS_SHOT_7,
 	SFX_SPACE_SHIELD_END,
 	SFX_PUNCH_KICK,
+	SFX_ENEMY_DASH,
+	SFX_PHASE_IN,
+	SFX_PHASE_IN_1,
+	SFX_PHASE_IN_2,
+	SFX_PHASE_IN_3,
+	SFX_PHASE_IN_4,
+	SFX_PHASE_IN_5,
+	SFX_PHASE_IN_6,
+	SFX_PHASE_IN_7,
+	SFX_PHASE_IN_8,
+	SFX_PHASE_IN_9,
+	SFX_HADOUKEN,
+	SFX_SIGMA2_PHASE_IN,
+	SFX_PHASE_OUT,
+	SFX_BABY_PHASE,
+	SFX_SIGMA2_LASER,
+	SFX_LIGHTNING_STRIKE,
+	SFX_VELGUARDER_HOWL,
+	SFX_VELGUARDER_ICE1,
+	SFX_VELGUARDER_ICE2,
+	SFX_SIGMA_CHARGE_UP,
+	SFX_SIGMA_BIG_SWING,
+	SFX_SIGMAWOLF_BOLT,
+#define SIGMAWOLF_BOLT_CUT(ticks) SFX_SIGMAWOLF_BOLT_##ticks,
+#include "sigmawolf_bolt_audio.h"
+#undef SIGMAWOLF_BOLT_CUT
+	SFX_SIGMAWOLF_PAW_CHARGE,
+	SFX_SIGMA_DEATH_EXPLOSION,
+	SFX_ENDING_FORTRESS_BLAST,
+	SFX_INTRO_DATA_SCREEN,
+	SFX_SHINE,
+	SFX_CLICK,
+	SFX_PLAYER_DYING,
+	SFX_ENEMY_SHOT_FIRED,
 	SFX_ROTOR_LOOP,
 	SFX_GUN_LOOP,
 	SFX_MOTOR_LOOP,
@@ -130,6 +165,7 @@ void audioSetPaused(bool paused);
 void audioUpdate();
 void audioPlaySfx(SfxId id);
 void audioPlaySfxAtVolume(SfxId id, float volumeScale);
+void audioRestartExplosionSfx(SfxId id, float volumeScale);
 // Starting or stopping the loop also ends the one-shot charge buildup.
 void audioSetChargeLoop(bool active);
 // Start or stop one of the looping boss sounds (SFX_ROTOR_LOOP, SFX_GUN_LOOP).

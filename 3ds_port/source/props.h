@@ -42,9 +42,11 @@ bool worldBoxSolid(float x0, float y0, float x1, float y1);
 // Stage-owned, pixel-aligned live bounds. Empty rectangles make retired slots inert.
 void worldBindStageSolids(const collision::Rect* solids, int count);
 void worldBindPodSolids(const collision::Rect* solids, int count);
+void worldBindBossSolids(const collision::Rect* solids, int count);
 // Live platform tops share the player's existing carry and landing sweeps.
 struct StageDeck { float left, right, previousTop, top; };
 void worldBindStageDecks(const StageDeck* decks, int count);
+void worldBindBossDecks(const StageDeck* decks, int count);
 // Enemies whose Godot mask lacks the gimmick layer (Swamp spider) walk through the stage solids.
 void worldIgnoreStageSolids(bool ignore);
 // Stage-owned solid bounds. Non-climbable bounds still block physical movement.

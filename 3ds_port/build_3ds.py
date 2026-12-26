@@ -100,9 +100,10 @@ def build_environment(devkitpro):
 
 def build_assets():
     """Turn the extracted sheet into the texture and the animation table."""
-    command = [sys.executable, str(ROOT / "tools" / "make_x_assets.py")]
-    print("+ " + " ".join(command))
-    subprocess.run(command, cwd=str(ROOT), check=True)
+    for script in ("make_x_assets.py", "make_x_armor_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / script)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), check=True)
 
 
 def build_lighting_assets(devkitpro):
@@ -113,7 +114,7 @@ def build_lighting_assets(devkitpro):
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
 def build_fx_assets(devkitpro):
-    """Pack shared effects, special weapon sprites and the Air gloves."""
+    """Pack shared effects and special weapon sprites."""
     command = [sys.executable, str(ROOT / "tools" / "make_fx_assets.py")]
     print("+ " + " ".join(command))
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
@@ -209,8 +210,32 @@ def build_space_assets(devkitpro):
 
 def build_sigma1_assets(devkitpro):
     env = dict(os.environ, DEVKITPRO=str(devkitpro))
-    command = [sys.executable, str(ROOT / "tools" / "make_sigma1_stage_assets.py")]
+    for name in ("make_sigma1_stage_assets.py", "make_vile_boss_assets.py", "make_sigma1_boss_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / name)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
+def build_sigma2_assets(devkitpro):
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    for name in ("make_sigma2_stage_assets.py", "make_sigma2_boss_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / name)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
+def build_sigma3_assets(devkitpro):
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
+    for name in ("make_sigma3_stage_assets.py", "make_vile_onfoot_boss_assets.py"):
+        command = [sys.executable, str(ROOT / "tools" / name)]
+        print("+ " + " ".join(command))
+        subprocess.run(command, cwd=str(ROOT), env=env, check=True)
+
+
+def build_sigma4_assets(devkitpro):
+    command = [sys.executable, str(ROOT / "tools" / "make_sigma4_stage_assets.py")]
     print("+ " + " ".join(command))
+    env = dict(os.environ, DEVKITPRO=str(devkitpro))
     subprocess.run(command, cwd=str(ROOT), env=env, check=True)
 
 
@@ -380,6 +405,17 @@ def main():
     build_water_assets(devkitpro)
     build_space_assets(devkitpro)
     build_sigma1_assets(devkitpro)
+    build_sigma2_assets(devkitpro)
+    build_sigma3_assets(devkitpro)
+    build_sigma4_assets(devkitpro)
+    for boss in ("velguarder", "sigma", "sigmawolf"):
+        command = [sys.executable, str(ROOT / "tools" / f"make_{boss}_boss_assets.py")]
+        subprocess.run(command, cwd=ROOT, env={**os.environ, "DEVKITPRO": str(devkitpro)}, check=True)
+    for script in ("make_game_intro_assets.py", "make_save_slots_assets.py",
+                   "make_main_menu_assets.py", "make_game_ending_assets.py",
+                   "make_results_menu_assets.py", "make_boss_title_assets.py"):
+        subprocess.run([sys.executable, str(ROOT / "tools" / script)],
+                       cwd=ROOT, env={**os.environ, "DEVKITPRO": str(devkitpro)}, check=True)
     build_gameplay_assets(devkitpro)
     build_props_assets(devkitpro)
     build_beeblader_assets(devkitpro)

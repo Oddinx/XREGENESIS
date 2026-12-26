@@ -30,7 +30,6 @@ ANIMATIONS = {
         for clip, suffix in (("default", "FLY"), ("hit", "HIT"))
     },
     "scenes/FX/boss_shot_flash.tscn": {"default": "FLASH"},
-    "scenes/Boss_Intros/swamp_boss_intro.tscn": {"idle": "TITLE_IDLE", "intro": "TITLE_REVEAL"},
 }
 BEAM_ANIMATIONS = {
     BODY: {
@@ -107,16 +106,6 @@ def main():
         with Image.open(bars / filename) as src:
             image = src.convert("RGBA")
             rect_ids[name] = body.add(image.crop(crop) if crop else image)
-
-    title = SOURCE / "assets/sprites/BossIntros"
-    for name, filename in (("TITLE_BAR", "redBarBackground.png"), ("TITLE_TRIANGLE", "PurpleTriangle.png"),
-                           ("TITLE_SIGMA", "SigmaLogo.png"), ("TITLE_NAME", "bogSnapper.png")):
-        with Image.open(title / filename) as src:
-            image = src.convert("RGBA")
-            if image.width > 384:
-                left = (image.width - 384) // 2
-                image = image.crop((left, 0, left + 384, image.height))
-            rect_ids[name] = body.add(image)
 
     beam = FitAtlas(1024, 1024)
     rect_offset = len(body.rects)

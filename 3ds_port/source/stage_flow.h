@@ -67,9 +67,19 @@ static constexpr int SPACE_WARP_COUNT = sizeof(SPACE_WARP_TARGETS) / sizeof(SPAC
 #include "sigma1_warps.h"
 
 static constexpr int SIGMA1_WARP_COUNT = sizeof(SIGMA1_WARP_TARGETS) / sizeof(SIGMA1_WARP_TARGETS[0]);
+#include "sigma2_warps.h"
+
+static constexpr int SIGMA2_WARP_COUNT = sizeof(SIGMA2_WARP_TARGETS) / sizeof(SIGMA2_WARP_TARGETS[0]);
+#include "sigma3_warps.h"
+
+static constexpr int SIGMA3_WARP_COUNT = sizeof(SIGMA3_WARP_TARGETS) / sizeof(SIGMA3_WARP_TARGETS[0]);
+#include "sigma4_warps.h"
+
+static constexpr int SIGMA4_WARP_COUNT = sizeof(SIGMA4_WARP_TARGETS) / sizeof(SIGMA4_WARP_TARGETS[0]);
 static constexpr int WARP_COUNT = INTRO_WARP_COUNT + FIRE_WARP_COUNT + SWAMP_WARP_COUNT +
                                   SNOW_WARP_COUNT + DESERT_WARP_COUNT + TRAIN_WARP_COUNT + AIR_WARP_COUNT +
-                                  WATER_WARP_COUNT + SPACE_WARP_COUNT + SIGMA1_WARP_COUNT;
+                                  WATER_WARP_COUNT + SPACE_WARP_COUNT + SIGMA1_WARP_COUNT + SIGMA2_WARP_COUNT +
+                                  SIGMA3_WARP_COUNT + SIGMA4_WARP_COUNT;
 
 inline bool isFire() { return stageManagerCurrent() == STAGE_FIRE; }
 int warpBase();
@@ -90,22 +100,26 @@ struct StageFrame
 	bool freezePlayer;
 };
 
-enum class StageFinish { None, StageSelect, WeaponObtain };
+enum class StageFinish { None, StageSelect, WeaponObtain, Results, Ending };
 
 void initStageFlow();
 StageId stageForMenuEvent(MenuEvent event);
 bool startStage(StageId id, int& animIndex);
-void resetStage(Player& player, int activeCheckpoint, int warp = -1);
+void resetStage(Player& player, int activeCheckpoint, int warp = -1, bool respawning = false);
 
-StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFrame);
+bool stageEntryWaiting();
+StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFrame, bool entering = false);
 void updateStagePrePlayer(Player& player, int activeCheckpoint, u32 down, const StageFrame& frame);
 void constrainStagePlayer(Player& player);
 bool stageDoorFreezesAnimation();
 float stageDoorAnimationScale();
 bool inInstantDeathArea(const Player& player);
+void updateStagePresentation(const Player& player, bool duringRespawn = false);
+void updateStageEnemiesAfterDeath(const Player& player, int checkpoint);
+void updateStageRespawn(Player& player);
 void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckpoint, const StageFrame& frame);
 
-StageFinish finishStage(u32 down);
+StageFinish finishStage();
 const char* stagePlayerAnim(const Player& player);
 
 } // namespace gameflow

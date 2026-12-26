@@ -68,6 +68,7 @@ void cameraSetZones(const CameraZone* zones, int count);
 /* A null encounter restores the normal zone while retaining its bridge framing rules. */
 void cameraSetEncounterZone(const CameraZone* zone, int replacedZone);
 void cameraShake(float strength);
+void cameraShakeAt(float strength, float worldX, float worldY, bool verticalOnly = false);
 
 /* Put the camera on X. */
 void cameraReset(float playerX, float playerY);

@@ -2,15 +2,16 @@
 
 import math
 import re
+from pathlib import Path
 
 from PIL import Image
 
 import audit_godot_stage as godot
 import make_stage_assets as stage
 from box_assets import bake_box_frames, bake_box_hit
-from make_desert_stage_assets import shape_rect
+from make_desert_stage_assets import particle_ramp, particle_resource, particle_values, shape_rect
 from make_fire_boss_assets import BossAtlas
-from make_gameplay_assets import pack_animations, table_rows
+from make_gameplay_assets import pack_animations, sections, table_rows
 from make_lighting_assets import world_matrix
 from make_snow_stage_assets import pow2, rect_sizes
 from make_swamp_stage_assets import cpp_float, float_row, modulation, row, rows, sub_id
@@ -58,6 +59,133 @@ def rect_from_matrix(matrix, size):
 
 def ray_row(origin, delta):
     return row([float_row(origin), float_row(delta)])
+
+
+def export_search_light(tex3ds, sl_exts, sl_base, sl_placements, spot_rgb):
+    """Export SearchLight's smooth LA8 cone sprite, stacked alphas, and unclamped PointLight2D cones."""
+    sl_sprite = sl_base["."]
+    sl_offset = godot.vec(sl_sprite, "offset")
+    cones = [n for n in sl_base.values() if n.type == "PointLight2D" and n.parent == "."]
+    assert len(cones) == 3
+
+    tex_path = "assets/sprites/Gradients/triangleGradientSoft.png"
+    with Image.open(RES / tex_path) as src:
+        grad = src.convert("L")
+        gw, gh = grad.size
+        gdata = grad.tobytes()
+
+        def sample(cx, cy, w, h, x, y):
+            u = (x - cx) / w + 0.5
+            v = (y - cy) / h + 0.5
+            if not (0.0 <= u < 1.0 and 0.0 <= v < 1.0):
+                return 0.0
+            return gdata[int(v * gh) * gw + int(u * gw)] / 255.0
+
+        # Peak row of triangleGradientSoft.png (center column maximum).
+        col_x = gw // 2
+        peak_row = max(range(gh), key=lambda y: gdata[y * gw + col_x])
+        max_g = gdata[peak_row * gw + col_x] / 255.0
+        peak_v = peak_row / gh
+
+        ambient_base = 1.0 - AMBIENT_LEVEL
+        raw_cones = []
+        placed = []
+        cone_rows = []
+        for n in cones:
+            assert godot.res_path(n.props["texture"], sl_exts) == tex_path
+            assert n.props.get("range_item_cull_mask", "1") == "2048"
+            assert float(n.props.get("rotation", 0.0)) == 0.0
+            cx, cy = godot.vec(n, "position")
+            sx, sy = godot.vec(n, "scale", (1.0, 1.0))
+            ts = float(n.props.get("texture_scale", 1.0))
+            energy = float(n.props.get("energy", 1.0))
+            w, h = gw * ts * sx, gh * ts * sy
+            raw_cones.append((cx, cy, w, h, energy))
+
+            py_peak = cy + (peak_v - 0.5) * h
+            running = ambient_base
+            for px, py, pw, ph, pk in placed:
+                running *= 1.0 + min(1.0, pk * sample(px, py, pw, ph, cx, py_peak))
+            k = energy / running
+            # Split strong cones so TexEnv stage 4 output (4 * tint * g) never clips at 1.0.
+            passes = max(1, math.ceil((k * max_g) / 0.95))
+            k_sub = ((1.0 + k * max_g) ** (1.0 / passes) - 1.0) / max_g if passes > 1 else k
+            tint = min(255, max(1, round((k_sub / 4.0) * 255.0)))
+            k_eff = (tint / 255.0) * 4.0
+            for _ in range(passes):
+                placed.append((cx, cy, w, h, k_eff))
+                cone_rows.append(row([cpp_float(cx), cpp_float(cy), cpp_float(w), cpp_float(h), str(tint)]))
+
+        # Bake smooth 8-bit alpha + per-pixel Godot PointLight2D luminance into a 128x128 LA8 texture (32 KiB RAM).
+        sl_img = sprite_image(sl_exts, sl_sprite)
+        sw, sh = sl_img.size
+        pixels = sl_img.load()
+        base_rgb = None
+        gains = [[0.0] * sw for _ in range(sh)]
+        max_gain = ambient_base
+        for py in range(sh):
+            ly = sl_offset[1] - sh * 0.5 + py + 0.5
+            for px in range(sw):
+                r, g, b, a = pixels[px, py]
+                if a == 0:
+                    continue
+                if base_rgb is None:
+                    base_rgb = (r, g, b)
+                lx = sl_offset[0] - sw * 0.5 + px + 0.5
+                gain = ambient_base + sum(e * sample(cx, cy, w, h, lx, ly) for cx, cy, w, h, e in raw_cones)
+                gains[py][px] = gain
+                if gain > max_gain:
+                    max_gain = gain
+        assert base_rgb is not None
+
+        baked = Image.new("RGBA", (sw, sh))
+        bpix = baked.load()
+        for py in range(sh):
+            for px in range(sw):
+                _, _, _, a = pixels[px, py]
+                if a == 0:
+                    continue
+                lum = min(255, round((gains[py][px] / max_gain) * 255.0))
+                bpix[px, py] = (lum, lum, lum, a)
+
+        tex_size, pad = 128, 1
+        inner = tex_size - 2 * pad
+        canvas = Image.new("RGBA", (tex_size, tex_size))
+        canvas.paste(baked.resize((inner, inner), Image.Resampling.LANCZOS), (pad, pad))
+        export_texture(tex3ds, "sigma1_searchlight", canvas, fmt="la8")
+
+    # Background3 repeats every 512 px, stacking SearchLight2/3 (z=-4) behind sand and SearchLight (z=-3) over sand.
+    back_trans, front_trans = 1.0, 1.0
+    sl_rows = []
+    for n in sl_placements:
+        px, py = godot.vec(n, "position")
+        mod = n.props.get("modulate", sl_sprite.props["modulate"])
+        alpha = float(mod[6:-1].split(",")[-1])
+        sl_rows.append(row([float_row((px, py)), cpp_float(alpha)]))
+        if int(n.props.get("z_index", 0)) > 0:
+            front_trans *= 1.0 - alpha
+        else:
+            back_trans *= 1.0 - alpha
+
+    spot_f = [c / 255.0 for c in spot_rgb]
+    lit_rgb = [min(255, round(c * s * max_gain)) for c, s in zip(base_rgb, spot_f)]
+    ambient_rgb = [min(255, round(c * s * ambient_base)) for c, s in zip(base_rgb, spot_f)]
+    unlit_rgb = [min(255, round(c * s)) for c, s in zip(base_rgb, spot_f)]
+    back_alpha = round((1.0 - back_trans) * 255.0)
+    front_alpha = round((1.0 - front_trans) * 255.0)
+
+    return (
+        f"constexpr Point SEARCH_LIGHT_SIZE = {float_row((sw, sh))};\n"
+        f"constexpr Point SEARCH_LIGHT_OFFSET = {float_row(sl_offset)};\n"
+        f"constexpr int SEARCH_LIGHT_TEX_SIZE = {tex_size}, SEARCH_LIGHT_TEX_PAD = {pad};\n"
+        f"constexpr unsigned char SEARCH_LIGHT_LIT_RGB[] = {row(map(str, lit_rgb))};\n"
+        f"constexpr unsigned char SEARCH_LIGHT_AMBIENT_RGB[] = {row(map(str, ambient_rgb))};\n"
+        f"constexpr unsigned char SEARCH_LIGHT_UNLIT_RGB[] = {row(map(str, unlit_rgb))};\n"
+        f"constexpr unsigned char SEARCH_LIGHT_BACK_ALPHA = {back_alpha};\n"
+        f"constexpr unsigned char SEARCH_LIGHT_FRONT_ALPHA = {front_alpha};\n"
+        + table("SearchLightCone", "searchLightCones", cone_rows)
+        + table("SearchLightSpawn", "searchLightSpawns", sl_rows)
+    )
 
 
 def timer_ticks(scene_nodes, path):
@@ -220,6 +348,45 @@ def export_debris(atlas):
     )
 
 
+def export_arena_sand(atlas, nodes):
+    """Export FX/FallingSand3 (Desert boss rematch arena pillar sand stream)."""
+    blocks = dict(sections((RES / LEVEL).read_text(encoding="utf-8")))
+    arena = nodes["FX/FallingSand3"]
+    texture = RES / "assets/sprites/Map/DesertLevel/sand.png"
+    import_path = particle_resource(blocks, "CompressedTexture2D", arena.props["texture"])["load_path"]
+    assert Path(import_path.strip('"')).name.startswith(texture.name + "-")
+    with Image.open(texture) as source:
+        sprite = source.convert("RGBA")
+    alpha = sprite.getchannel("A")
+    histogram = alpha.histogram()[1:]
+    mean_opacity = sum(i * n for i, n in enumerate(histogram, 1)) / (255 * sum(histogram))
+    # Keep the fine grains in RGBA5551 and apply their mean opacity through the ramp tint.
+    sprite.putalpha(alpha.point([0] + [255] * 255))
+    rect = atlas.add(sprite)
+
+    props = arena.props
+    material = particle_resource(blocks, "ParticleProcessMaterial", props["process_material"])
+    assert material["emission_shape"] == "3" and "initial_velocity_max" not in material
+    extents = tuple(a * b for a, b in zip(particle_values(material["emission_box_extents"]),
+                                          particle_values(material["emission_shape_scale"])))
+    gx, gravity, gz = particle_values(material["gravity"])
+    assert gx == gz == 0
+    ramp = particle_ramp(blocks, material["color_ramp"], (1, 1, 1, mean_opacity))
+    fields = [
+        float_row(godot.world_pos(arena, nodes)),
+        float_row(extents[:2]),
+        str(rect),
+        props["amount"],
+        *map(cpp_float, (float(props["lifetime"]), float(props["preprocess"]), gravity)),
+        "arenaSandRamp",
+        str(len(ramp)),
+    ]
+    return (
+        f"constexpr unsigned char arenaSandRamp[][4] = {{\n{rows(ramp)}\n}};\n"
+        f"constexpr SandGrainEmitter arenaSand = {row(fields)};\n"
+    )
+
+
 def rotate_wall_lights(path, animation, _frame, image):
     if path == MOVING_WALL_VERTICAL:
         return image.transpose(Image.Transpose.ROTATE_270)
@@ -321,18 +488,10 @@ def export_gimmicks(tex3ds, exts, nodes, write_header):
     esp_shape = esp_base["InstantDeath/Damage/CollisionShape2D"]
     spike_damage = rect_from_matrix(world_matrix(esp_shape, esp_base), esp_sizes[sub_id(esp_shape.props["shape"])])
 
-    # SearchLight sprite & parallax spawns.
+    # SearchLight smooth LA8 sprite, PointLight2D cones & parallax spawns.
     sl_exts, _, sl_base = scenes[SEARCH_LIGHT]
-    sl_sprite = sl_base["."]
-    sl_rect = atlas.add(sprite_image(sl_exts, sl_sprite))
-    sl_offset = godot.vec(sl_sprite, "offset")
     spot_rgb = modulation(nodes["Parallax/Background3/SpotLights"])
-    sl_rows = []
-    for n in placements[SEARCH_LIGHT]:
-        px, py = godot.vec(n, "position")
-        mod = n.props.get("modulate", sl_sprite.props["modulate"])
-        alpha = float(mod[6:-1].split(",")[-1])
-        sl_rows.append(row([float_row((px, py)), cpp_float(alpha)]))
+    sl_code = export_search_light(tex3ds, sl_exts, sl_base, placements[SEARCH_LIGHT], spot_rgb)
 
     # MovingWallDown (crusher) & MovingWallVertical art.
     mwd_exts, _, mwd_base = scenes[MOVING_WALL_DOWN]
@@ -340,8 +499,9 @@ def export_gimmicks(tex3ds, exts, nodes, write_header):
     mwv_exts, _, mwv_base = scenes[MOVING_WALL_VERTICAL]
     mwv_art = export_vertical_wall_art(atlas, mwv_exts, mwv_base)
 
-    # Debris sprites.
+    # Debris sprites & Desert boss arena falling sand.
     debris_code = export_debris(atlas)
+    arena_sand_code = export_arena_sand(atlas, nodes)
 
     # Pack atlas cleanly with 1-px gutter inside power-of-two bounds.
     atlas.layout(bounds=(atlas.image.width - 1, atlas.image.height - 1))
@@ -472,11 +632,9 @@ constexpr AnimStep animSteps[] = {{
         + f"constexpr float PIPE_SMOKE_OFFSET_Y = {cpp_float(pipe_smoke_y)};\n"
         + f"constexpr int PIPE_SMOKE_INITIAL_TICKS = {pipe_smoke_init};\n"
         + table("Point", "pipeSmokeSpawns", (float_row(godot.world_pos(n, nodes)) for n in placements[PIPE_SMOKE]))
-        + f"constexpr int SEARCH_LIGHT_RECT = {sl_rect};\n"
-        + f"constexpr Point SEARCH_LIGHT_OFFSET = {float_row(sl_offset)};\n"
-        + f"constexpr unsigned char SEARCH_LIGHT_SPOT_RGB[] = {row(map(str, spot_rgb))};\n"
-        + table("SearchLightSpawn", "searchLightSpawns", sl_rows)
+        + sl_code
         + debris_code
+        + arena_sand_code
     )
     write_header("gimmicks_data", data)
     print(f"Sigma 1 gimmicks: {sum(counts.values())} instances, {len(atlas.rects)} sprites, "

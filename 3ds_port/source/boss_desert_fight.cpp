@@ -22,14 +22,14 @@ constexpr float BABY_CENTER_Y = -16.0f;
 constexpr int BABY_CHECK_TICKS = 15;
 constexpr int BABY_CONTACT_DAMAGE = 2;
 
-struct BabyPos { float x, y; };
-constexpr BabyPos BABY_SPAWNS[MAX_BABIES] = {
-	{ SPAWN_X - 265.0f, SPAWN_Y + 40.0f },
-	{ SPAWN_X - 233.0f, SPAWN_Y + 71.0f },
-	{ SPAWN_X - 201.0f, SPAWN_Y + 105.0f },
-	{ SPAWN_X - 107.0f, SPAWN_Y + 104.0f },
-	{ SPAWN_X - 74.0f,  SPAWN_Y + 71.0f },
-	{ SPAWN_X - 42.0f,  SPAWN_Y + 39.0f },
+struct BabyPos { float dx, dy; };
+constexpr BabyPos BABY_OFFSETS[MAX_BABIES] = {
+	{ -265.0f, 40.0f },
+	{ -233.0f, 71.0f },
+	{ -201.0f, 105.0f },
+	{ -107.0f, 104.0f },
+	{ -74.0f,  71.0f },
+	{ -42.0f,  39.0f },
 };
 
 void flipDirection()
@@ -118,7 +118,7 @@ void updateIdle(const Player& player)
 		return;
 	}
 	advance(b.body);
-	if ((b.x < SPAWN_X - 250.0f && b.direction == -1) || (b.x >= SPAWN_X && b.direction == 1))
+	if ((b.x < arenaSpawnX() - 250.0f && b.direction == -1) || (b.x >= arenaSpawnX() && b.direction == 1))
 		flipDirection();
 	if (b.idleTimer > 0)
 	{
@@ -140,19 +140,19 @@ void updateMove(const Player& player)
 	{
 		if (b.pos == BossPos::Center)
 		{
-			b.pos = (px < CENTER_X) ? BossPos::Left : BossPos::Right;
+			b.pos = (px < arenaCenterX()) ? BossPos::Left : BossPos::Right;
 			animPlay(b.body, DSB_BURY);
 			b.hurtOn = false;
 			triggerShakeAndSound();
 		}
-		else if (((px < CENTER_X && b.pos == BossPos::Left) || (px > CENTER_X && b.pos == BossPos::Right)) && !b.moveToCenter)
+		else if (((px < arenaCenterX() && b.pos == BossPos::Left) || (px > arenaCenterX() && b.pos == BossPos::Right)) && !b.moveToCenter)
 		{
 			animPlay(b.body, DSB_BURY);
 			b.hurtOn = false;
 			triggerShakeAndSound();
 		}
-		else if ((b.pos == BossPos::Right && px < LEFT_X + 35.0f) ||
-		         (b.pos == BossPos::Left && px > RIGHT_X - 35.0f) || b.moveToCenter)
+		else if ((b.pos == BossPos::Right && px < arenaLeftX() + 35.0f) ||
+		         (b.pos == BossPos::Left && px > arenaRightX() - 35.0f) || b.moveToCenter)
 		{
 			b.moveToCenter = true;
 			animPlay(b.body, DSB_BURY);
@@ -188,14 +188,15 @@ void updateUnbury(const Player& player)
 	{
 		if (b.moveToCenter)
 		{
-			b.x = (px < CENTER_X) ? (CENTER_X + 40.0f) : (CENTER_X - 40.0f);
-			b.y = CENTER_Y;
+			b.x = (px < arenaCenterX()) ? (arenaCenterX() + 40.0f) : (arenaCenterX() - 40.0f);
+			b.y = arenaCenterY();
 			facePlayer(player);
 			b.moveToCenter = false;
 			b.pos = BossPos::Center;
 			if (!playerInBottomArea(player))
 			{
-				gimmicks::startCrushers();
+				if (b.arena.onCrush)
+					b.arena.onCrush();
 				b.crushTimer = CRUSH_TICKS;
 			}
 		}
@@ -204,14 +205,14 @@ void updateUnbury(const Player& player)
 			if (b.pos == BossPos::Right)
 			{
 				b.pos = BossPos::Left;
-				b.x = LEFT_X;
-				b.y = SPAWN_Y;
+				b.x = arenaLeftX();
+				b.y = arenaSpawnY();
 			}
 			else
 			{
 				b.pos = BossPos::Right;
-				b.x = RIGHT_X;
-				b.y = SPAWN_Y;
+				b.x = arenaRightX();
+				b.y = arenaSpawnY();
 			}
 			flipDirection();
 		}
@@ -342,9 +343,9 @@ void spawnBaby(const Player& player)
 	if (subterra.babyCount >= 2)
 		return;
 	int idx = -1;
-	if (!subterra.babies[0].active && subterra.x < CENTER_X)
+	if (!subterra.babies[0].active && subterra.x < arenaCenterX())
 		idx = 0;
-	else if (!subterra.babies[5].active && subterra.x > CENTER_X)
+	else if (!subterra.babies[5].active && subterra.x > arenaCenterX())
 		idx = 5;
 	else if (!subterra.babies[0].active)
 		idx = 0;
@@ -370,8 +371,8 @@ void spawnBaby(const Player& player)
 	baby.active = true;
 	baby.emerging = true;
 	baby.hp = BABY_MAX_HP;
-	baby.x = BABY_SPAWNS[idx].x;
-	baby.y = BABY_SPAWNS[idx].y;
+	baby.x = arenaSpawnX() + BABY_OFFSETS[idx].dx;
+	baby.y = arenaSpawnY() + BABY_OFFSETS[idx].dy;
 	baby.direction = ((player.x - PLAYER_GODOT_X_OFFSET) + 13.0f < baby.x) ? -1 : 1;
 	baby.anim = { DSB_BABY_UNBURY, 0, 0 };
 	++subterra.babyCount;

@@ -7,6 +7,7 @@
 #include "boss_death.h"
 #include "boss_hud.h"
 #include "camera.h"
+#include "desert_gimmicks.h"
 #include "dialog.h"
 #include "game_state.h"
 #include "vfx.h"
@@ -63,14 +64,32 @@ void appear()
 		{
 			animPlay(subterra.body, DSB_IDLE);
 			subterra.canShake = true;
-			enter(Phase::Dialogue);
-			dialogStart(desertBossDialog, sizeof(desertBossDialog) / sizeof(desertBossDialog[0]));
+			if (subterra.rematch)
+			{
+				enter(Phase::Intro);
+				audioSetBgm(-1);
+				animPlay(subterra.body, DSB_INTRO);
+			}
+			else
+			{
+				enter(Phase::Dialogue);
+				dialogStart(desertBossDialog, sizeof(desertBossDialog) / sizeof(desertBossDialog[0]));
+			}
 		}
 	}
 	else
 	{
-		enter(Phase::Dialogue);
-		dialogStart(desertBossDialog, sizeof(desertBossDialog) / sizeof(desertBossDialog[0]));
+		if (subterra.rematch)
+		{
+			enter(Phase::Intro);
+			audioSetBgm(-1);
+			animPlay(subterra.body, DSB_INTRO);
+		}
+		else
+		{
+			enter(Phase::Dialogue);
+			dialogStart(desertBossDialog, sizeof(desertBossDialog) / sizeof(desertBossDialog[0]));
+		}
 	}
 }
 
@@ -86,7 +105,7 @@ void updateIntro()
 		advance(subterra.body);
 	}
 
-	if (bossHud::updateBarFill(subterra.ticks, MAX_HP, subterra.bar))
+	if (bossHud::updateBarFill(subterra.ticks, MAX_HP, subterra.bar, subterra.arena.bgmTrack))
 	{
 		enter(Phase::Fight);
 		subterra.action = Action::Idle;
@@ -111,7 +130,7 @@ void updateDeath()
 			vfxSpawnDebris(DSB_TAIL_RIGHT_RECT, subterra.x - 15.0f, subterra.y - 40.0f, -1, DEBRIS_DESERT_BOSS);
 		else
 			vfxSpawnDebris(DSB_TAIL_LEFT_RECT, subterra.x + 15.0f, subterra.y - 40.0f, 1, DEBRIS_DESERT_BOSS);
-		bossDeathStart(subterra.x, subterra.y - 24.0f);
+		bossDeathStart(subterra.x, subterra.y - 24.0f, 330, 48, true, true, !subterra.rematch);
 	}
 }
 
@@ -185,7 +204,7 @@ bool playerInBottomArea(const Player& player)
 {
 	const float px = (player.x - PLAYER_GODOT_X_OFFSET) + 19.0f;
 	const float py = player.y - 8.0f;
-	return px > CENTER_X - 40.0f && px < CENTER_X + 40.0f && py > SPAWN_Y + 50.0f;
+	return px > arenaCenterX() - 40.0f && px < arenaCenterX() + 40.0f && py > arenaSpawnY() + 50.0f;
 }
 
 void reset()
@@ -195,6 +214,8 @@ void reset()
 	bindShots();
 	resetBabies();
 	subterra = {};
+	subterra.arena = { SPAWN_X, SPAWN_Y, 7, gimmicks::startCrushers };
+	subterra.rematch = false;
 	subterra.x = SPAWN_X;
 	subterra.y = SPAWN_Y;
 	subterra.pos = BossPos::Right;
@@ -206,6 +227,46 @@ void reset()
 	subterra.body.id = DSB_UNBURY;
 	subterra.mouth.id = DSB_MOUTH;
 	rng = (uint32_t)svcGetSystemTick();
+}
+
+void startRematch(const RematchArena& arena)
+{
+	reset();
+	subterra.arena = arena;
+	subterra.rematch = true;
+	subterra.x = arena.spawnX;
+	subterra.y = arena.spawnY;
+	audioSetBgm(-1);
+	enter(Phase::Warning);
+}
+
+void clearRematch()
+{
+	clearBlast();
+	clearShots(false);
+	resetBabies();
+	subterra = {};
+	subterra.arena = { SPAWN_X, SPAWN_Y, 7, gimmicks::startCrushers };
+}
+
+bool active()
+{
+	return subterra.phase != Phase::Dormant && subterra.phase != Phase::Exit;
+}
+
+bool warningActive()
+{
+	return subterra.phase == Phase::Warning;
+}
+
+bool rematchStartedDying()
+{
+	return subterra.rematch && subterra.phase == Phase::Dying;
+}
+
+bool rematchFinished()
+{
+	return subterra.rematch && subterra.phase == Phase::Exit;
 }
 
 void overrideInput(PlayerInput& input, const Player& player)
@@ -234,7 +295,7 @@ bool newWeaponObtain()
 
 bool usesArenaHud()
 {
-	return subterra.phase >= Phase::RunIn && !bossDeathFinished();
+	return subterra.phase >= Phase::RunIn && subterra.phase != Phase::Exit && !bossDeathFinished();
 }
 
 void updateDialogue()
@@ -262,14 +323,19 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 	}
 	updateLowHealthPulse(player, dt);
 	if (bossDeathFinished() && b.phase == Phase::Dying)
-		gameStateDefeatBoss(MAV_DESERT);
+	{
+		if (b.rematch)
+			enter(Phase::Exit);
+		else
+			gameStateDefeatBoss(MAV_DESERT);
+	}
 
 	++b.ticks;
 	const float x = player.x - PLAYER_GODOT_X_OFFSET;
 	switch (b.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X)
+			if (!b.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && x > RUN_IN_X)
 				enter(Phase::RunIn);
 			break;
 		case Phase::RunIn:
@@ -295,7 +361,8 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 				animPlay(b.body, DSB_UNBURY);
 				b.canShake = true;
 				sandPuff(b.x, b.y, 6);
-				audioSetBgm(9);
+				if (!b.rematch)
+					audioSetBgm(9);
 			}
 			break;
 		case Phase::Appear:

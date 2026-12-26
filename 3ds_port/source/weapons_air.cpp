@@ -86,6 +86,7 @@ void hitWaveTargets(PlayerShot& shot, float fromX)
 	sweep.halfW = shot.hitW * 0.5f;
 	sweep.halfH = shot.hitH * 0.5f;
 	sweep.weapon = shot.weapon;
+	sweep.shotKind = shot.kind;
 	uint32_t contacts[MAX_SHOT_HITS];
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
@@ -102,7 +103,10 @@ void hitWaveTargets(PlayerShot& shot, float fromX)
 		{
 			const bool charged = shot.kind == SHOT_AIR_CHARGED;
 			const bool weakness = sweep.target == BUSTER_DESERT_BOSS && sweep.index == 0;
-			hitWeaponTarget(shot, sweep, weakness ? (charged ? 8 : 6) : (charged ? 3 : 2));
+			const int bossDamage = weakness ? (charged ? 8 : 6) : (charged ? 3 : 2);
+			const bool boss = hitWeaponTarget(shot, sweep, bossDamage, true);
+			if (!sweep.armored)
+				audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 		}
 		contacts[sweep.skipCount] = id;
 		sweep.skipTarget[sweep.skipCount] = sweep.target;

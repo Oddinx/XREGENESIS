@@ -22,7 +22,7 @@ void feExit();
 C2D_Image feImage(int rect);
 
 /* Put every entity back to its authored state (pickups stay collected). */
-void feReset();
+void feReset(const Player* player = nullptr);
 
 /* Rebuilds the solid list after an enemy changed it (e.g. a Bar Waying dying). */
 void feRefreshSolids();

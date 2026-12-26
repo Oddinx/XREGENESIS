@@ -183,6 +183,12 @@ void drawParallax()
 {
 	if (!s_textures)
 		return;
+	const bool maskSearchLight = gameState.lightsEnabled && s_showLowerBg &&
+	                             gimmicks::searchLightsActive() && gameview::spotlight.subtex;
+	bool lowerMaskActive = false;
+	bool haveSearchLights = false;
+	float spotCenterX = 0.0f, spotCenterY = 0.0f, spotRepeatX = 0.0f;
+
 	for (size_t i = 0; i < sizeof(sigma1ParallaxLayers) / sizeof(*sigma1ParallaxLayers); ++i)
 	{
 		const auto& layer = sigma1ParallaxLayers[i];
@@ -190,14 +196,66 @@ void drawParallax()
 			continue;
 		if (layer.group == 2 && !s_showBossRoom)
 			continue;
-		drawLayer(layer);
-		if (i == 2) // Background3 (SpotLights) owns the sweeping SearchLight children.
+		if (layer.group == 1 && maskSearchLight && !lowerMaskActive)
 		{
-			const float centerX = layer.offset[0] - layer.factor[0] * camPixelX;
-			const float centerY = layer.offset[1] - layer.factor[1] * camPixelY;
-			gimmicks::drawSearchLights(centerX, centerY, layer.period[0]);
+			// Tag opaque texels of Background4..0 (light_mask 2048) in the depth buffer
+			// so SearchLight's PointLight2D cones never bleed onto the starry sky (light_mask 1).
+			C2D_Flush();
+			C3D_AlphaTest(true, GPU_GREATER, 0);
+			C3D_DepthMap(true, 0.0f, gimmicks::SEARCH_LIGHT_DEPTH);
+			C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_ALL);
+			lowerMaskActive = true;
+		}
+		else if (layer.group != 1)
+		{
+			if (lowerMaskActive)
+			{
+				C2D_Flush();
+				C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+				C3D_DepthMap(true, -1.0f, 0.0f);
+				C3D_AlphaTest(false, GPU_ALWAYS, 0);
+				lowerMaskActive = false;
+			}
+			if (haveSearchLights)
+			{
+				gimmicks::drawSearchLightsFront(spotCenterX, spotCenterY, spotRepeatX);
+				haveSearchLights = false;
+			}
+		}
+
+		drawLayer(layer);
+		if (i == 2) // Background3 (SpotLights) owns SearchLight2/3 (z = -4) and SearchLight (z = -3).
+		{
+			spotCenterX = layer.offset[0] - layer.factor[0] * camPixelX;
+			spotCenterY = layer.offset[1] - layer.factor[1] * camPixelY;
+			spotRepeatX = layer.period[0];
+			haveSearchLights = true;
+			if (gimmicks::searchLightsActive())
+			{
+				if (lowerMaskActive)
+				{
+					C2D_Flush();
+					C3D_AlphaTest(false, GPU_ALWAYS, 0);
+				}
+				gimmicks::drawSearchLightsBack(spotCenterX, spotCenterY, spotRepeatX, lowerMaskActive);
+				if (lowerMaskActive)
+				{
+					C3D_AlphaTest(true, GPU_GREATER, 0);
+					C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_ALL);
+				}
+			}
 		}
 	}
+
+	if (lowerMaskActive)
+	{
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+		C3D_DepthMap(true, -1.0f, 0.0f);
+		C3D_AlphaTest(false, GPU_ALWAYS, 0);
+	}
+	if (haveSearchLights)
+		gimmicks::drawSearchLightsFront(spotCenterX, spotCenterY, spotRepeatX);
 }
 
 } // namespace sigma1

@@ -33,6 +33,7 @@ def write_dialogs():
         "WATER_POD_UNLOCKED": "Water_Level/upgrade_unlocked.tres",
         "SPACE_POD_LOCKED": "Space_Level/upgrade_locked.tres",
         "SPACE_POD_UNLOCKED": "Space_Level/upgrade_unlocked.tres",
+        "SIGMA1_POD_UNLOCKED": "Sigma1_Level/upgrade_unlocked.tres",
     }
     with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as src:
         english = {row["key"]: row["en"] for row in csv.DictReader(src)}

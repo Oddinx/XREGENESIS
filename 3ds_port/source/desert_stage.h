@@ -27,7 +27,6 @@ bool doorActive(int* direction, bool* walking);
 void updatePrePlayer(Player& player, bool worldFrozen);
 void walkThroughDoor(Player& player, int direction, float dt);
 void constrainPlayer(Player& player);
-void updatePostPlayer(Player& player);
 void updateWaterEffects(const Player& player, const water::Contact& previous, const water::Contact& current);
 void updateAmbient(const Player& player, float dt);
 

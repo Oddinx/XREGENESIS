@@ -23,6 +23,8 @@ constexpr unsigned TERRAIN_RECEIVER_MASK =
 
 C3D_Tex s_texture;
 Tex3DS_SubTexture s_subtextures[ART_COUNT];
+C3D_Tex s_searchLightTex;
+Tex3DS_SubTexture s_searchLightSubtex;
 bool s_loaded;
 
 SpriteAnim s_largeBoxAnim;
@@ -108,16 +110,19 @@ void drawLitVerticalWall(float cx, float cy, bool rotated, float ox, float oy)
 		}
 	}
 
+	const float scale = rotated ? -1.0f : 1.0f;
 	lighting::beginWaterScaledTint();
 	C2D_SetTintMode(C2D_TintMult);
 	for (int j = 0; j < ROWS; ++j)
 	{
 		for (int i = 0; i < COLS; ++i)
 		{
-			const int u0 = rotated ? uv.width - xs[i] : xs[i];
-			const int u1 = rotated ? uv.width - xs[i + 1] : xs[i + 1];
-			const int v0 = rotated ? uv.height - ys[j] : ys[j];
-			const int v1 = rotated ? uv.height - ys[j + 1] : ys[j + 1];
+			// Keep part.left < part.right and part.top > part.bottom; Citro2D treats inverted
+			// subtexture bounds as a 90-degree-rotated Tex3DS sheet entry and swaps U/V.
+			const int u0 = rotated ? uv.width - xs[i + 1] : xs[i];
+			const int u1 = rotated ? uv.width - xs[i] : xs[i + 1];
+			const int v0 = rotated ? uv.height - ys[j + 1] : ys[j];
+			const int v1 = rotated ? uv.height - ys[j] : ys[j + 1];
 			const Tex3DS_SubTexture part = {
 				static_cast<u16>(xs[i + 1] - xs[i]), static_cast<u16>(ys[j + 1] - ys[j]),
 				uv.left + u0 * du, uv.top - v0 * dv,
@@ -128,7 +133,7 @@ void drawLitVerticalWall(float cx, float cy, bool rotated, float ox, float oy)
 			C2D_SetImageTint(&tint, C2D_TopRight, colors[j][i + 1], 1.0f);
 			C2D_SetImageTint(&tint, C2D_BotLeft, colors[j + 1][i], 1.0f);
 			C2D_SetImageTint(&tint, C2D_BotRight, colors[j + 1][i + 1], 1.0f);
-			C2D_DrawImageAt({ &s_texture, &part }, left + xs[i], top + ys[j], 0.0f, &tint);
+			C2D_DrawImageAt({ &s_texture, &part }, left + xs[i], top + ys[j], 0.0f, &tint, scale, scale);
 		}
 	}
 	lighting::endWaterScaledTint();
@@ -222,6 +227,20 @@ bool load()
 		exit();
 		return false;
 	}
+	if (!texLoad("romfs:/sigma1_searchlight.t3x", s_searchLightTex, TextureMemory::Ram) ||
+	    s_searchLightTex.width != SEARCH_LIGHT_TEX_SIZE || s_searchLightTex.height != SEARCH_LIGHT_TEX_SIZE)
+	{
+		exit();
+		return false;
+	}
+	C3D_TexSetFilter(&s_searchLightTex, GPU_LINEAR, GPU_LINEAR);
+	const float uv0 = float(SEARCH_LIGHT_TEX_PAD) / SEARCH_LIGHT_TEX_SIZE;
+	const float uv1 = float(SEARCH_LIGHT_TEX_SIZE - SEARCH_LIGHT_TEX_PAD) / SEARCH_LIGHT_TEX_SIZE;
+	s_searchLightSubtex = {
+		static_cast<u16>(SEARCH_LIGHT_TEX_SIZE - 2 * SEARCH_LIGHT_TEX_PAD),
+		static_cast<u16>(SEARCH_LIGHT_TEX_SIZE - 2 * SEARCH_LIGHT_TEX_PAD),
+		uv0, 1.0f - uv0, uv1, 1.0f - uv1,
+	};
 	for (int i = 0; i < ART_COUNT; ++i)
 	{
 		const ArtRect& r = artRects[i];
@@ -240,7 +259,9 @@ void exit()
 		return;
 	unbindCollision();
 	C3D_TexDelete(&s_texture);
+	C3D_TexDelete(&s_searchLightTex);
 	s_texture = {};
+	s_searchLightTex = {};
 	s_loaded = false;
 }
 
@@ -325,35 +346,35 @@ void submitLights()
 	}
 }
 
-void drawSearchLights(float centerX, float centerY, float repeatX)
+bool searchLightsActive()
 {
-	if (!s_loaded || !searchLights[0].active)
-		return;
-	const C2D_Image sprite = image(SEARCH_LIGHT_RECT);
-	if (!sprite.subtex)
-		return;
-	const float w = sprite.subtex->width, h = sprite.subtex->height;
+	return s_loaded && searchLights[0].active;
+}
+
+static void drawSearchLightSprites(float centerX, float centerY, float repeatX,
+                                   const unsigned char (&rgb)[3], u8 alpha, C2D_TintMode mode)
+{
+	const float w = SEARCH_LIGHT_SIZE.x, h = SEARCH_LIGHT_SIZE.y;
 	const float reach = hypotf(w * 0.5f + fabsf(SEARCH_LIGHT_OFFSET.x), h * 0.5f + fabsf(SEARCH_LIGHT_OFFSET.y));
 	const float pivotY = centerY + searchLightSpawns[0].pos.y;
 	if (pivotY + reach <= 0.0f || pivotY - reach >= VIEW_HEIGHT)
 		return;
 
-	const float ambient = ambientGain();
-	const u8 rgb = static_cast<u8>(roundf(SEARCH_LIGHT_SPOT_RGB[0] * ambient));
-	const u8 alpha = static_cast<u8>(roundf(searchLightSpawns[0].alpha * 255.0f));
-	C2D_ImageTint tint;
-	C2D_SetTintMode(C2D_TintMult);
-	C2D_PlainImageTint(&tint, C2D_Color32(rgb, rgb, rgb, alpha), 1.0f);
-
+	const float snappedPivotY = roundf(pivotY);
 	const float originX = centerX + searchLightSpawns[0].pos.x;
 	const float firstX = repeatX > 0.0f ? originX - floorf((originX + reach) / repeatX) * repeatX : originX;
 	const float stepX = repeatX > 0.0f ? repeatX : VIEW_WIDTH + reach * 2.0f;
+	const C2D_Image sprite = { &s_searchLightTex, &s_searchLightSubtex };
+
+	C2D_ImageTint tint;
+	C2D_SetTintMode(mode);
+	C2D_PlainImageTint(&tint, C2D_Color32(rgb[0], rgb[1], rgb[2], alpha), 1.0f);
 	for (float px = firstX; px - reach < VIEW_WIDTH; px += stepX)
 	{
 		if (px + reach > 0.0f)
 		{
 			const C2D_DrawParams params = {
-				{ VIEW_X + roundf(px), VIEW_Y + roundf(pivotY), w, h },
+				{ VIEW_X + roundf(px), VIEW_Y + snappedPivotY, w, h },
 				{ w * 0.5f - SEARCH_LIGHT_OFFSET.x, h * 0.5f - SEARCH_LIGHT_OFFSET.y },
 				0.0f, searchLights[0].angle,
 			};
@@ -364,6 +385,150 @@ void drawSearchLights(float centerX, float centerY, float repeatX)
 	}
 	C2D_Flush();
 	C2D_SetTintMode(C2D_TintSolid);
+}
+
+void drawSearchLightsBack(float centerX, float centerY, float repeatX, bool depthMasked)
+{
+	if (!s_loaded || !searchLights[0].active)
+		return;
+	if (depthMasked)
+	{
+		// On Background4/3 (depth == SEARCH_LIGHT_DEPTH), draw at ambient so Pass 1 lights
+		// tower + SearchLight2/3 together without double-lighting.
+		C3D_DepthTest(true, GPU_EQUAL, GPU_WRITE_COLOR);
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_AMBIENT_RGB,
+		                       SEARCH_LIGHT_BACK_ALPHA, C2D_TintSolid);
+		// On starry sky around the spire (depth != SEARCH_LIGHT_DEPTH), draw pre-lit.
+		C3D_DepthTest(true, GPU_NOTEQUAL, GPU_WRITE_COLOR);
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_LIT_RGB,
+		                       SEARCH_LIGHT_BACK_ALPHA, C2D_TintMult);
+	}
+	else if (gameState.lightsEnabled)
+	{
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_LIT_RGB,
+		                       SEARCH_LIGHT_BACK_ALPHA, C2D_TintMult);
+	}
+	else
+	{
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_UNLIT_RGB,
+		                       SEARCH_LIGHT_BACK_ALPHA, C2D_TintSolid);
+	}
+}
+
+void drawSearchLightsFront(float centerX, float centerY, float repeatX)
+{
+	if (!s_loaded || !searchLights[0].active)
+		return;
+	const float angle = searchLights[0].angle;
+	const float pivotY = centerY + searchLightSpawns[0].pos.y;
+	const float snappedPivotY = roundf(pivotY);
+	const float originX = centerX + searchLightSpawns[0].pos.x;
+
+	// Pass 1: 3 PointLight2D cones (range_item_cull_mask 2048) masked to Background4..0 via depth.
+	const C2D_Image mask = gameview::spotlight;
+	if (gameState.lightsEnabled && mask.subtex)
+	{
+		float coneReach = 0.0f;
+		for (const SearchLightCone& cone : searchLightCones)
+		{
+			const float r = hypotf(cone.x, cone.y) + hypotf(cone.w, cone.h) * 0.5f;
+			if (r > coneReach)
+				coneReach = r;
+		}
+		if (pivotY + coneReach > 0.0f && pivotY - coneReach < VIEW_HEIGHT)
+		{
+			const float c = cosf(angle), s = sinf(angle);
+			const float firstX = repeatX > 0.0f
+				? originX - floorf((originX + coneReach) / repeatX) * repeatX
+				: originX;
+			const float stepX = repeatX > 0.0f ? repeatX : VIEW_WIDTH + coneReach * 2.0f;
+
+			lighting::beginWaterScaledTint();
+			C2D_SetTintMode(C2D_TintMult);
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
+			C3D_DepthMap(true, 0.0f, SEARCH_LIGHT_DEPTH);
+			C3D_DepthTest(true, GPU_EQUAL, GPU_WRITE_COLOR);
+
+			for (const SearchLightCone& cone : searchLightCones)
+			{
+				const float dx = cone.x * c - cone.y * s;
+				const float dy = cone.x * s + cone.y * c;
+				const float extent = hypotf(cone.w, cone.h) * 0.5f;
+				const float sx = cone.w / mask.subtex->width;
+				const float sy = cone.h / mask.subtex->height;
+				const float cy = VIEW_Y + snappedPivotY + dy;
+				if (cy + extent <= VIEW_Y || cy - extent >= VIEW_BOTTOM)
+					continue;
+				C2D_ImageTint coneTint;
+				C2D_PlainImageTint(&coneTint, C2D_Color32(cone.tint, cone.tint, cone.tint, 255), 1.0f);
+				for (float px = firstX; px - coneReach < VIEW_WIDTH; px += stepX)
+				{
+					const float cx = VIEW_X + roundf(px) + dx;
+					if (cx + extent > VIEW_X && cx - extent < VIEW_RIGHT)
+						C2D_DrawImageAtRotated(mask, cx, cy, 0.0f, angle, &coneTint, sx, sy);
+					if (repeatX <= 0.0f)
+						break;
+				}
+			}
+
+			lighting::endWaterScaledTint();
+			C2D_SetTintMode(C2D_TintSolid);
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+			               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+			C3D_DepthMap(true, -1.0f, 0.0f);
+			C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+		}
+	}
+
+	// Pass 2: SearchLight Sprite2D (z_index = -3, in front of Background4..0 and sky).
+	if (gameState.lightsEnabled)
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_LIT_RGB,
+		                       SEARCH_LIGHT_FRONT_ALPHA, C2D_TintMult);
+	else
+		drawSearchLightSprites(centerX, centerY, repeatX, SEARCH_LIGHT_UNLIT_RGB,
+		                       SEARCH_LIGHT_FRONT_ALPHA, C2D_TintSolid);
+}
+
+void drawArenaSand(float ox, float oy)
+{
+	if (!s_loaded || arenaSandStream.lastEmission < 0.0f ||
+	    arenaSandStream.time - arenaSandStream.lastEmission >= arenaSand.lifetime)
+		return;
+	const C2D_Image sprite = image(arenaSand.rect);
+	const float halfW = sprite.subtex->width * 0.5f, halfH = sprite.subtex->height * 0.5f;
+	const float width = arenaSand.extents.x + halfW, height = arenaSand.extents.y + halfH;
+	const float fall = 0.5f * arenaSand.gravity * arenaSand.lifetime * arenaSand.lifetime;
+	const Point origin = arenaSand.origin;
+	if (origin.x + ox + width <= VIEW_X || origin.x + ox - width >= VIEW_RIGHT ||
+	    origin.y + oy + fall + height <= VIEW_Y || origin.y + oy - height >= VIEW_BOTTOM)
+		return;
+
+	const u8 brightness = static_cast<u8>(roundf(ambientGain() * 255.0f));
+	const float rampSpeed = (arenaSand.rampCount - 1) / arenaSand.lifetime;
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+	C2D_SetTintMode(C2D_TintMult);
+	for (int i = 0; i < arenaSand.count; ++i)
+	{
+		VfxStreamParticle particle;
+		if (!vfxSampleStream(arenaSandStream, arenaSand.lifetime, arenaSand.count, i, 0xDA5948B1u, particle))
+			continue;
+		const float x = origin.x + particle.offsetX * arenaSand.extents.x;
+		const float y = origin.y + particle.offsetY * arenaSand.extents.y +
+		                0.5f * arenaSand.gravity * particle.age * particle.age;
+		const float left = roundf(x - halfW + ox), top = roundf(y - halfH + oy);
+		if (left >= VIEW_RIGHT || left + sprite.subtex->width <= VIEW_X ||
+		    top >= VIEW_BOTTOM || top + sprite.subtex->height <= VIEW_Y)
+			continue;
+		const u8* rgba = arenaSand.ramp[static_cast<int>(particle.age * rampSpeed + 0.5f)];
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32(rgba[0] * brightness / 255, rgba[1] * brightness / 255,
+		                                      rgba[2] * brightness / 255, rgba[3]), 1.0f);
+		C2D_DrawImageAt(sprite, left, top, 0.0f, &tint);
+	}
+	C2D_Flush();
+	C2D_SetTintMode(C2D_TintSolid);
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
 void drawBack(float ox, float oy)

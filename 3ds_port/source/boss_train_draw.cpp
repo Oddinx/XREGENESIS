@@ -22,9 +22,9 @@ const TrainBossStep& currentFrame(const SpriteAnim& anim)
 
 } // namespace
 
-bool load()
+bool load(TextureMemory memory)
 {
-	if (!texLoad("romfs:/boss_train.t3x", texture, TextureMemory::Ram))
+	if (!texLoad("romfs:/boss_train.t3x", texture, memory))
 		return false;
 	for (int i = 0; i < RECT_COUNT; ++i)
 	{

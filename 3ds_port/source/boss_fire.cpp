@@ -31,6 +31,10 @@ void resetState()
 	s_b = {};
 	s_b.phase = Phase::Dormant;
 	s_b.hp = MAX_HP;
+	s_b.spawnX = FB_SPAWN_X;
+	s_b.spawnY = FB_SPAWN_Y;
+	s_b.minPlayerX = PLAYER_MIN_X;
+	s_b.bgmTrack = 7;
 	s_b.x = FB_SPAWN_X;
 	s_b.y = FB_SPAWN_Y;
 	s_b.anim = FB_TELEPORT_IN;
@@ -61,10 +65,20 @@ void updateAppear()
 	}
 	else if (s_b.phaseTicks > 60)
 	{
-		s_b.phase = Phase::Dialogue;
-		s_b.phaseTicks = 0;
-		audioSetBgm(9);
-		dialogStart(FIRE_BOSS_DIALOG, (int)(sizeof(FIRE_BOSS_DIALOG) / sizeof(FIRE_BOSS_DIALOG[0])));
+		if (s_b.rematch)
+		{
+			s_b.phase = Phase::Intro;
+			s_b.phaseTicks = 0;
+			audioSetBgm(-1);
+			setAnim(FB_INTRO);
+		}
+		else
+		{
+			s_b.phase = Phase::Dialogue;
+			s_b.phaseTicks = 0;
+			audioSetBgm(9);
+			dialogStart(FIRE_BOSS_DIALOG, (int)(sizeof(FIRE_BOSS_DIALOG) / sizeof(FIRE_BOSS_DIALOG[0])));
+		}
 	}
 }
 
@@ -89,7 +103,7 @@ void updateIntro()
 		s_b.phaseTicks = 0;
 		s_b.action = Action::Idle;
 		s_b.onGround = true;
-		audioSetBgm(7);
+		audioSetBgm(s_b.bgmTrack);
 	}
 }
 
@@ -102,7 +116,7 @@ void updateDying()
 		{
 			s_b.tankSpawned = true;
 			vfxSpawnDebris(FB_TANK_RECT, s_b.x, s_b.y - 51.0f, 1, DEBRIS_FIRE_BOSS);
-			bossDeathStart(s_b.x, s_b.y - 26.0f);
+			bossDeathStart(s_b.x, s_b.y - 26.0f, 330, 48, true, true, !s_b.rematch);
 		}
 		return;
 	}
@@ -128,10 +142,10 @@ void updateBabyPlayer(Player& player)
 
 using namespace fireBoss;
 
-bool fireBossLoad()
+bool fireBossLoad(TextureMemory memory)
 {
 	resetState();
-	return drawLoad();
+	return drawLoad(memory);
 }
 
 void fireBossExit()
@@ -144,6 +158,49 @@ void fireBossReset()
 	audioStopLoops();
 	resetState();
 	cameraSetEncounterZone(nullptr, -1);
+}
+
+void fireBossStartRematch(const FireBossRematchArena& arena)
+{
+	bossDeathReset();
+	resetState();
+	s_b.rematch = true;
+	s_b.spawnX = arena.spawnX;
+	s_b.spawnY = arena.spawnY;
+	s_b.minPlayerX = arena.minPlayerX;
+	s_b.bgmTrack = arena.bgmTrack;
+	s_b.x = arena.spawnX;
+	s_b.y = arena.spawnY;
+	s_b.phase = Phase::Warning;
+	s_b.phaseTicks = 0;
+	audioSetBgm(-1);
+}
+
+void fireBossClearRematch()
+{
+	audioStopLoops();
+	resetState();
+}
+
+bool fireBossWarningActive()
+{
+	return s_b.phase == Phase::Warning;
+}
+
+bool fireBossFreezesWorld()
+{
+	return s_b.phase >= Phase::Warning && s_b.phase != Phase::Fight &&
+	       s_b.phase != Phase::Done && (s_b.phase != Phase::Dying || !bossDeathActive());
+}
+
+bool fireBossRematchStartedDying()
+{
+	return s_b.rematch && s_b.phase == Phase::Dying;
+}
+
+bool fireBossRematchFinished()
+{
+	return s_b.rematch && s_b.phase == Phase::Done;
 }
 
 void fireBossOverrideInput(PlayerInput& input, const Player&)
@@ -164,24 +221,27 @@ bool fireBossLocksControls()
 
 void fireBossLimitPlayer(Player& player)
 {
-	if (s_b.phase >= Phase::Appear && player.x < PLAYER_MIN_X)
-		player.x = PLAYER_MIN_X;
+	if (s_b.phase >= Phase::Appear && s_b.phase != Phase::Done && player.x < s_b.minPlayerX)
+		player.x = s_b.minPlayerX;
 }
 
 bool fireBossStageClear()
 {
-	return s_b.phase == Phase::Done && s_b.phaseTicks >= CLEAR_DELAY;
+	return !s_b.rematch && s_b.phase == Phase::Done && s_b.phaseTicks >= CLEAR_DELAY;
 }
 
-void fireBossUpdate(Player& player, float dt, int activeCheckpoint)
+void fireBossUpdate(Player& player, float dt, int activeCheckpoint, bool worldFrozen)
 {
+	if (s_b.rematch && player.hp <= 0)
+		return;
 	s_pl = &player;
 	++s_b.phaseTicks;
-	fxUpdate(dt);
+	if (!worldFrozen || s_b.phase != Phase::Fight)
+		fxUpdate(dt);
 	switch (s_b.phase)
 	{
 		case Phase::Dormant:
-			if (activeCheckpoint == FINAL_CHECKPOINT && player.hp > 0 && player.onGround &&
+			if (!s_b.rematch && activeCheckpoint == FINAL_CHECKPOINT && player.hp > 0 && player.onGround &&
 			    player.x > FB_RUN_IN_X)
 			{
 				s_b.phase = Phase::RunIn;
@@ -243,7 +303,8 @@ void fireBossUpdate(Player& player, float dt, int activeCheckpoint)
 			updateIntro();
 			break;
 		case Phase::Fight:
-			fightTick(player, dt);
+			if (!worldFrozen)
+				fightTick(player, dt);
 			break;
 		case Phase::Dying:
 			updateDying();
@@ -284,7 +345,7 @@ void fireBossDamagePlayer(Player& player)
 	{
 		const WorldRect r = lavaHitRect();
 		if (overlaps(player, r.left, r.top, r.right, r.bottom))
-			playerDamage(&player, LAVA_DAMAGE, MIDDLE_X);
+			playerDamage(&player, LAVA_DAMAGE, arenaMiddleX());
 	}
 }
 

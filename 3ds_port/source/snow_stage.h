@@ -15,7 +15,6 @@ bool freezePlayer();
 bool doorActive(int* direction, bool* walking);
 void updatePrePlayer(Player& player, float dt, bool worldFrozen);
 void constrainPlayer(Player& player);
-void updatePostPlayer(Player& player);
 void updateAmbient(const Player&, float dt);
 
 void setupDraw();

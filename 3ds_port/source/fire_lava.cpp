@@ -2,6 +2,7 @@
 #include <math.h>
 
 #include "fire_entity_internal.h"
+#include "game_view.h"
 
 // FlowingWallLava furnace windows (z = -2 / -1, drawn behind Back tiles so the 4 corner brackets frame them).
 namespace
@@ -143,7 +144,7 @@ void feDrawFlowLava(float ox, float oy)
 	if (!fireEntity::s_loaded)
 		return;
 	constexpr int FLOW_COUNT = (int)(sizeof(feFlowLava) / sizeof(feFlowLava[0]));
-	const float simSec = (float)fireEntity::s_tick / 60.0f;
+	const float visualSeconds = gameview::fireBgTicks * STEP_TIME;
 	bool drewAny = false;
 
 	for (int w = 0; w < FLOW_COUNT; ++w)
@@ -170,7 +171,7 @@ void feDrawFlowLava(float ox, float oy)
 		drewAny = true;
 
 		for (int l = 0; l < 3; ++l)
-			drawLayer(LAYERS[l], w, l, r, simSec, ox, oy);
+			drawLayer(LAYERS[l], w, l, r, visualSeconds, ox, oy);
 	}
 	if (drewAny)
 	{

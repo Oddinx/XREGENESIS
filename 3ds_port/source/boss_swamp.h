@@ -1,17 +1,26 @@
 #pragma once
 
+#include "tex_loader.h"
 #include "weapons.h"
 
 namespace swamp::boss {
 
-bool load();
+struct RematchArena
+{
+	float spawnX, spawnY;
+	int bgmTrack;
+};
+
+bool load(TextureMemory memory = TextureMemory::Vram);
 void exit();
 void reset();
+void startRematch(const RematchArena& arena);
+void clearRematch();
+bool warningActive();
+bool rematchStartedDying();
+bool rematchFinished();
 void update(Player& player, int checkpoint, float dt, bool worldFrozen);
 void updateDialogue();
-void startTitle();
-bool titleActive();
-void updateTitle(uint32_t down);
 void overrideInput(PlayerInput& input, const Player& player);
 bool locksControls();
 bool freezesWorld();

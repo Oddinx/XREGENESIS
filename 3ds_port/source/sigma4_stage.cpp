@@ -1,0 +1,328 @@
+#include "sigma4_stage.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "audio.h"
+#include "boss_sigmawolf.h"
+#include "audio_manifest.h"
+#include "collectibles.h"
+#include "enemy_common.h"
+#include "game_state.h"
+#include "game_view.h"
+#include "ladder.h"
+#include "lighting.h"
+#include "player_internal.h"
+#include "props.h"
+#include "sigma4_art.h"
+#include "sigma4_collision.h"
+#include "sigma4_internal.h"
+#include "sigma4_lights.h"
+#include "sigma4_progression.h"
+#include "stage.h"
+#include "stage_flow.h"
+
+namespace sigma4 {
+namespace {
+
+using namespace gameview;
+
+constexpr int DOOR_SLOT = 0;
+constexpr int WALL_FIRST_SLOT = 1;
+constexpr int CAMERA_ZONES = sizeof(sigma4CameraZones) / sizeof(*sigma4CameraZones);
+constexpr int WALL_COUNT = sizeof(sigma4NoClimbWalls) / sizeof(*sigma4NoClimbWalls);
+constexpr float DOOR_WALK_SPEED = 20.0f;
+constexpr unsigned BACK_MASK = 4, FLOOR_MASK = 16, PLAYER_MASK = 2;
+constexpr int LIGHT_COLUMNS = VIEW_WIDTH / STAGE_TILE_SIZE + 2;
+constexpr int LIGHT_ROWS = (VIEW_HEIGHT + STAGE_TILE_SIZE - 1) / STAGE_TILE_SIZE + 2;
+
+enum class LightFade { Idle, Down, Up };
+
+CameraZone s_zones[CAMERA_ZONES];
+BossDoorCrossing s_crossing;
+SpriteAnim s_doorAnim, s_doorFx[2], s_lifeAnim, s_swingAnim;
+bool s_doorOpen, s_doorPassed, s_checkpointDoor, s_finalArena;
+float s_ambient, s_swingAngle;
+LightFade s_fade;
+int s_tileX, s_tileY;
+u32 s_terrainLight[2][LIGHT_ROWS][LIGHT_COLUMNS];
+
+u8 shadeByte(float gain)
+{
+	return static_cast<u8>(std::round(255.0f * std::max(0.0f, std::min(gain, 1.0f))));
+}
+
+bool doorSolid()
+{
+	return !s_finalArena && (s_checkpointDoor || bossDoorSolid(s_doorOpen, s_doorAnim.frame));
+}
+
+void syncSolids()
+{
+	const auto& door = sigma4DoorSolid;
+	propsSetExtraSolid(DOOR_SLOT, doorSolid(), door.left, door.top, door.right, door.bottom, false);
+	for (int i = 0; i < WALL_COUNT; ++i)
+	{
+		const auto& wall = sigma4NoClimbWalls[i];
+		propsSetExtraSolid(WALL_FIRST_SLOT + i, s_finalArena, wall.left, wall.top, wall.right, wall.bottom, false);
+	}
+}
+
+void resetCameraZones()
+{
+	for (int i = 0; i < CAMERA_ZONES; ++i)
+	{
+		s_zones[i] = sigma4CameraZones[i];
+		const bool enabled = i == SIGMA4_ZONE_5 ? s_finalArena
+		                   : sigma4CameraEnabled[i] && !(s_finalArena && (i == SIGMA4_ZONE_3 || i == SIGMA4_ZONE_4));
+		if (!enabled)
+			s_zones[i].activation = {};
+	}
+}
+
+void submit(const Sigma4Light& light)
+{
+	constexpr int size = SIGMA4_LIGHT_SIZE;
+	lighting::addWaterLight(light.x, light.y, light.rx, light.ry, light.angle,
+	                        light.rgb, light.mask, sigma4LightSamples[light.profile], size, size);
+}
+
+void updateLightFade(float dt)
+{
+	if (s_fade == LightFade::Down)
+	{
+		s_ambient = std::min(s_ambient + SIGMA4_FADE_DOWN_RATE * dt, SIGMA4_FADE_DOWN_LIMIT);
+		if (s_ambient == SIGMA4_FADE_DOWN_LIMIT)
+			s_fade = LightFade::Idle;
+	}
+	else if (s_fade == LightFade::Up)
+	{
+		s_ambient = std::max(s_ambient - SIGMA4_FADE_UP_RATE * dt, SIGMA4_FADE_UP_LIMIT);
+		if (s_ambient == SIGMA4_FADE_UP_LIMIT)
+			s_fade = LightFade::Idle;
+	}
+}
+
+void advance(SpriteAnim& anim)
+{
+	animAdvance(anim, sigma4PropClips, sigma4PropSteps);
+}
+
+} // namespace
+
+void start()
+{
+	s_finalArena = false;
+	resetCameraZones();
+	cameraSetEncounterZone(nullptr, -1);
+	cameraSetZones(s_zones, CAMERA_ZONES);
+}
+
+void reset(Player& player, int checkpoint, int warp)
+{
+	const bool warpToArena = warp == gameflow::SIGMA4_FINAL_ARENA_WARP;
+	s_crossing = {};
+	s_checkpointDoor = checkpoint == SIGMA4_FINAL_CHECKPOINT;
+	// Godot's checkpoint_door latches the door and enables the closed collision.
+	s_doorOpen = false;
+	s_doorPassed = s_checkpointDoor;
+	s_doorAnim = { SIGMA4_DOOR_DEFAULT, 0, 0 };
+	for (auto& fx : s_doorFx)
+		fx = { SIGMA4_DOOR_FX, 0, 0 };
+	s_lifeAnim = { SIGMA4_LIFE, 0, 0 };
+	s_swingAnim = { SIGMA4_SWING, 0, 0 };
+	s_swingAngle = 0.0f;
+	s_ambient = SIGMA4_AMBIENT_ENERGY;
+	s_fade = LightFade::Idle;
+	if (s_checkpointDoor && !warpToArena)
+		fadeLightsDown();
+	setFinalArena(warpToArena);
+	ladderBind(nullptr, 0);
+	const auto& target = gameflow::SIGMA4_WARP_TARGETS[warp >= 0 ? warp : checkpoint];
+	playerResetAt(&player, target.x, target.y);
+	resetBackground();
+}
+
+void afterReset(int checkpoint, int)
+{
+	gameStateRefillWeaponAmmo();
+	collectiblesReset();
+	collectiblesSetStage(nullptr);
+	for (const auto& pickup : sigma4Pickups)
+		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
+	if (checkpoint != SIGMA4_FINAL_CHECKPOINT)
+		audioSetBgm(SIGMA4_BGM_TRACK);
+}
+
+bool reachedCheckpoint(const Player& player, int checkpoint)
+{
+	// Checkpoint 2 is set by the Velguarder encounter in Phase 2.
+	return checkpoint == 0 && player.x - SIGMA4_PLAYER_ORIGIN_X > SIGMA4_CHECKPOINT_X;
+}
+
+void setFinalArena(bool enabled)
+{
+	s_finalArena = enabled;
+	if (enabled)
+		s_crossing = {};
+	stageSetCollisionOverride(enabled ? sigma4FinalCollision : nullptr, sigma4FinalShapes,
+	                          sizeof(sigma4FinalShapes) / sizeof(*sigma4FinalShapes));
+	resetCameraZones();
+	syncSolids();
+}
+
+bool finalArena() { return s_finalArena; }
+
+void startFinalBoss()
+{
+	setFinalArena(true);
+	wolf::spawn();
+}
+void fadeLightsDown() { s_fade = LightFade::Down; }
+void fadeLightsUp() { s_fade = LightFade::Up; }
+
+bool doorActive(int* direction, bool* walking)
+{
+	return s_crossing.active(direction, walking);
+}
+
+void updateDoor(Player& player, bool worldFrozen)
+{
+	if (worldFrozen || s_finalArena || s_checkpointDoor)
+		return;
+	s_crossing.update(sigma4Door, player, s_doorOpen, s_doorPassed, s_doorAnim.frame,
+	                  [](bool open) { animPlay(s_doorAnim, open ? SIGMA4_DOOR_OPEN : SIGMA4_DOOR_CLOSED); },
+	                  [] { advance(s_doorAnim); });
+	syncSolids();
+}
+
+void walkThroughDoor(Player& player, int direction, float dt)
+{
+	const float fall = player.vy;
+	player.vx = direction * DOOR_WALK_SPEED;
+	player.vy = 0.0f;
+	moveAndCollide(&player, dt, player.onGround, player.y);
+	player.vx = 0.0f;
+	player.vy = player.onGround ? 0.0f : fall;
+}
+
+void constrainPlayer(Player& player)
+{
+	if (doorSolid())
+		bossDoorConstrain(player, sigma4Door.x, sigma4DoorSolid);
+}
+
+void updateAmbient(const Player&, float dt)
+{
+	updateLightFade(dt);
+	updateBackground(dt);
+	advance(s_lifeAnim);
+	for (auto& fx : s_doorFx)
+		advance(fx);
+	advance(s_swingAnim);
+	// The hidden lamp's clip still drives the beam, as in swinging_light.gd.
+	constexpr int degrees[] = { 0, 3, 6, 9, 6, 3, 0, -3, -6, -9, -6, -3 };
+	constexpr float radiansPerDegree = 3.14159265359f / 180.0f;
+	s_swingAngle += (degrees[s_swingAnim.frame] * radiansPerDegree - s_swingAngle) * 0.1f;
+}
+
+float ambientGain()
+{
+	return gameState.lightsEnabled ? 1.0f - s_ambient : 1.0f;
+}
+
+u32 scaledTint(float red, float green, float blue)
+{
+	constexpr float scale = lighting::WATER_TERRAIN_TINT_SCALE;
+	return C2D_Color32(shadeByte(red / scale), shadeByte(green / scale), shadeByte(blue / scale), 255);
+}
+
+void drawDoors(float ox, float oy)
+{
+	if (s_finalArena)
+		return;
+	const float x = sigma4DoorPosition[0], y = sigma4DoorPosition[1];
+	const bool lit = gameState.lightsEnabled;
+	C2D_ImageTint tint;
+	if (lit)
+	{
+		const auto beam = lighting::waterBeamColor(x, y, PLAYER_MASK);
+		const float base = ambientGain() + SIGMA4_DOOR_SELF_ENERGY;
+		C2D_PlainImageTint(&tint, scaledTint(base + beam.rgb[0], base + beam.rgb[1], base + beam.rgb[2]), 1.0f);
+		lighting::beginWaterScaledTint();
+		C2D_SetTintMode(C2D_TintMult);
+	}
+	const C2D_ImageTint* shade = lit ? &tint : nullptr;
+	drawProp(s_doorAnim, x + ox, y + oy, shade);
+	if (!s_doorOpen && !s_doorPassed)
+	{
+		drawProp(s_doorFx[0], x + ox, y + oy - 18.0f, shade);
+		drawProp(s_doorFx[1], x + ox, y + oy + 18.0f, shade, 3.14159265359f);
+	}
+	if (lit)
+	{
+		lighting::endWaterScaledTint();
+		C2D_SetTintMode(C2D_TintSolid);
+	}
+}
+
+void drawPickups(const C2D_Image* images, float ox, float oy)
+{
+	pickupsDrawPlaced(images, propImage(s_lifeAnim), ox, oy);
+}
+
+void submitLights(const Player& player)
+{
+	if (!lighting::waterLightsActive())
+		return;
+	Sigma4Light swing = sigma4SwingLight;
+	swing.angle += s_swingAngle;
+	const float c = std::cos(swing.angle), s = std::sin(swing.angle);
+	swing.x += c * sigma4SwingOffset[0] - s * sigma4SwingOffset[1];
+	swing.y += s * sigma4SwingOffset[0] + c * sigma4SwingOffset[1];
+	submit(swing);
+	const float energy = SIGMA4_ENTRY_AMBIENT;
+	const float radius = SIGMA4_PLAYER_BACK_RADIUS;
+	submit({ player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, radius, radius, 0.0f,
+	         { energy, energy, energy }, BACK_MASK, 0 });
+	for (const auto& light : sigma4Lights)
+		submit(light);
+
+	s_tileX = static_cast<int>(std::floor(float(camPixelX) / STAGE_TILE_SIZE));
+	s_tileY = static_cast<int>(std::floor(float(camPixelY) / STAGE_TILE_SIZE));
+	const float ambient = ambientGain();
+	for (int m = 0; m < 2; ++m)
+		for (int j = 0; j < LIGHT_ROWS; ++j)
+			for (int i = 0; i < LIGHT_COLUMNS; ++i)
+			{
+				const auto beam = lighting::waterBeamVertex(s_tileX + i, s_tileY + j, m ? FLOOR_MASK : BACK_MASK);
+				s_terrainLight[m][j][i] = scaledTint(ambient + beam.rgb[0], ambient + beam.rgb[1], ambient + beam.rgb[2]);
+			}
+}
+
+void terrainLightTile(int layer, int tileX, int tileY, u32 (&corners)[4])
+{
+	const int x = tileX - s_tileX, y = tileY - s_tileY;
+	const auto& grid = s_terrainLight[sigma4TerrainMasks[layer] == FLOOR_MASK];
+	// drawStageLayers stores the light corners as 0xRRGGBB.
+	const u32 rgba[] = { grid[y][x], grid[y][x + 1], grid[y + 1][x], grid[y + 1][x + 1] };
+	for (int i = 0; i < 4; ++i)
+		corners[i] = ((rgba[i] & 255u) << 16) | (rgba[i] & 0xff00u) | ((rgba[i] >> 16) & 255u);
+}
+
+u32 playerLightTint(const Player& player)
+{
+	const float base = ambientGain() + SIGMA4_ENTRY_AMBIENT;
+	const auto beam = lighting::waterBeamColor(player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, PLAYER_MASK);
+	return scaledTint(base + beam.rgb[0], base + beam.rgb[1], base + beam.rgb[2]);
+}
+
+u8 playerShade(const Player& player)
+{
+	if (!gameState.lightsEnabled)
+		return 0;
+	const auto beam = lighting::waterBeamColor(player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, PLAYER_MASK);
+	return shadeByte(1.0f - ambientGain() - SIGMA4_ENTRY_AMBIENT - (beam.rgb[0] + beam.rgb[1] + beam.rgb[2]) / 3.0f);
+}
+
+} // namespace sigma4

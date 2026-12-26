@@ -43,8 +43,8 @@ static constexpr float ROW_BASELINE = 10.0f;
 C2D_TextBuf loadPauseText(PauseText& text)
 {
 	static const char* const labels[PAUSE_OPTION_COUNT] = {
-		"RESUME", "RESTART CHECKPOINT", "WARP", "RESTART STAGE", "INVINCIBLE", "INF JUMP",
-		"FIRE WPN", "SWAMP WPN", "CHIPS", "LIGHTS", "STAGE SELECT", "EXIT TO HBL"
+		"RESUME", "RESTART CHECKPOINT", "WARP", "RESTART STAGE", "INVINCIBLE", "ALL WEAPONS",
+		"SWAMP WPN", "CHIPS", "HADOUKEN POD", "LIGHTS", "STAGE SELECT", "EXIT TO HBL"
 	};
 	// Parse the static labels once using the shared system font.
 	constexpr int WARP_LABEL_LENGTH = 40;
@@ -63,14 +63,14 @@ C2D_TextBuf loadPauseText(PauseText& text)
 	}
 	C2D_TextParse(&text.invincible[0], buffer, "INVINCIBLE: < OFF >");
 	C2D_TextParse(&text.invincible[1], buffer, "INVINCIBLE: < ON >");
-	C2D_TextParse(&text.infJump[0], buffer, "INF JUMP: < OFF >");
-	C2D_TextParse(&text.infJump[1], buffer, "INF JUMP: < ON >");
-	C2D_TextParse(&text.fireWeapon[0], buffer, "FIRE WPN: < OFF >");
-	C2D_TextParse(&text.fireWeapon[1], buffer, "FIRE WPN: < ON >");
+	C2D_TextParse(&text.allWeapons[0], buffer, "ALL WEAPONS: < OFF >");
+	C2D_TextParse(&text.allWeapons[1], buffer, "ALL WEAPONS: < ON >");
 	C2D_TextParse(&text.swampWeapon[0], buffer, "SWAMP WPN: < OFF >");
 	C2D_TextParse(&text.swampWeapon[1], buffer, "SWAMP WPN: < ON >");
 	C2D_TextParse(&text.chips[0], buffer, "CHIPS: < REAL >");
-	C2D_TextParse(&text.chips[1], buffer, "CHIPS: < +20 >");
+	C2D_TextParse(&text.chips[1], buffer, "CHIPS: < ALL >");
+	C2D_TextParse(&text.hadoukenPod[0], buffer, "HADOUKEN POD: < OFF >");
+	C2D_TextParse(&text.hadoukenPod[1], buffer, "HADOUKEN POD: < ON >");
 	C2D_TextParse(&text.lights[0], buffer, "LIGHTS: < OFF >");
 	C2D_TextParse(&text.lights[1], buffer, "LIGHTS: < ON >");
 	C2D_TextParse(&text.controls, buffer, "UP/DOWN MOVE  LEFT/RIGHT CHANGE  A SELECT");
@@ -109,10 +109,10 @@ void drawPauseMenu(const PauseText& text, int selection, int warp)
 		{
 			case PAUSE_WARP: label = &text.warps[warpBase() + warp]; break;
 			case PAUSE_INVINCIBLE: label = &text.invincible[gameState.debugInvincible]; break;
-			case PAUSE_INF_JUMP: label = &text.infJump[gameState.debugInfJump]; break;
-			case PAUSE_FIRE_WEAPON: label = &text.fireWeapon[gameState.debugFireWeapon]; break;
+			case PAUSE_ALL_WEAPONS: label = &text.allWeapons[gameState.debugAllWeapons]; break;
 			case PAUSE_SWAMP_WEAPON: label = &text.swampWeapon[gameState.debugSwampWeapon]; break;
-			case PAUSE_CHIPS: label = &text.chips[gameState.debugChipBonus]; break;
+			case PAUSE_CHIPS: label = &text.chips[gameState.debugAllChips]; break;
+			case PAUSE_HADOUKEN_POD: label = &text.hadoukenPod[gameStateDebugHadoukenPod]; break;
 			case PAUSE_LIGHTS: label = &text.lights[gameState.lightsEnabled]; break;
 			default: break;
 		}

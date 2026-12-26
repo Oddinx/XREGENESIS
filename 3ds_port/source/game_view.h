@@ -67,6 +67,7 @@ void advanceAnimation(int wanted, float elapsed, int& animIndex, int& frameIndex
 void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight,
                 bool scaledLight = false);
 void drawShots(void);
+void drawPlayerDeath(const Player& player);
 void drawEffects(void);
 void updateChargeAura(float dt);
 void drawChargeAura(const Player* player, const char* animName);
@@ -85,6 +86,8 @@ void drawIntroBackground(void);
 void drawIntroBridgePiece(C2D_Image image, float worldX, float worldY, bool flip);
 void drawStageLighting();
 void drawFireLights();
+void drawSigma2Lights();
+void drawSigma3Lights();
 
 // game_draw.cpp
 void drawRect(float x, float y, float w, float h, u32 colour, float depth = 0.0f);
@@ -100,6 +103,8 @@ struct FrameInfo
 	const pausemenu::PauseText* pauseText;
 	int pauseSelection;
 	int warpSelection;
+	int respawnTick;
+	int readyAge;
 };
 
 // Draw the top-screen frame and return Water's tick after waiting for VBlank.

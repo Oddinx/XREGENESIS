@@ -15,16 +15,23 @@
 #include "boss_desert.h"
 #include "boss_train.h"
 #include "boss_air.h"
+#include "boss_velguarder.h"
 #include "boss_water.h"
 #include "boss_space.h"
+#include "boss_sigma1.h"
+#include "boss_sigma2.h"
+#include "boss_sigma.h"
 #include "boss_vile.h"
 #include "camera.h"
 #include "dialog.h"
 #include "desert_cone_data.h"
+#include "desert_burst_data.h"
 #include "enemies.h"
 #include "fire_entities.h"
 #include "fire_progression.h"
+#include "game_state.h"
 #include "game_view.h"
+#include "weapon_world_light_data.h"
 #include "gameplay_anims.h"
 #include "intro_progression.h"
 #include "lighting.h"
@@ -45,6 +52,10 @@
 #include "air_gimmicks.h"
 #include "sigma1_enemies.h"
 #include "sigma1_gimmicks.h"
+#include "sigma2_enemies.h"
+#include "sigma2_gimmicks.h"
+#include "sigma3_enemies.h"
+#include "sigma3_gimmicks.h"
 #include "water_gimmicks.h"
 #include "space_gimmicks.h"
 #include "space_enemies.h"
@@ -59,6 +70,8 @@
 #include "weapons.h"
 #include "fx_anims.h"
 #include "x_anims.h"
+#include "x_armor_data.h"
+#include "x_weapon_palette.h"
 
 using namespace gameflow;
 
@@ -66,6 +79,10 @@ namespace gameview {
 
 /* The texture of the sprite sheet. */
 static C3D_Tex s_sheetTexture;
+static C3D_Tex s_armorTexture;
+static C3D_Tex s_weaponBody, s_weaponArmor;
+static WeaponId s_paletteWeapon = WEAPON_BUSTER;
+static bool s_paletteWater;
 static Tex3DS_Texture s_sheet;
 /* The rectangle of every frame inside the texture. */
 static Tex3DS_SubTexture s_subTexture[X_FRAME_COUNT];
@@ -87,6 +104,9 @@ static C3D_Tex s_waterFxTexture;
 static bool s_waterFxLoaded;
 static C3D_Tex s_spaceFxTexture;
 static bool s_spaceFxLoaded;
+static C3D_Tex s_hadoukenFxTexture;
+static bool s_hadoukenFxLoaded;
+static C3D_Tex s_underwaterFireFxTexture;
 /* The rectangle of every frame of the effects inside the texture. */
 static Tex3DS_SubTexture s_fxSubTexture[FX_FRAME_COUNT];
 /* A linear sampler for the light masks that shares the FX atlas pixels. */
@@ -101,6 +121,7 @@ C2D_Image radialLight, streetlightBeam, spotlight;
 static int s_chargeAura1 = -1;
 static int s_chargeAura2 = -1;
 static int s_chargeAura3 = -1;
+static int s_deathOrb = -1;
 /* The aura that is shown at the moment, -1 while the shot is not charged. */
 static int s_chargeAuraAnim = -1;
 static int s_chargeAuraFrame;
@@ -173,22 +194,38 @@ static int spriteCeilingClip(const Player* player, int height, int offsetY)
 	return clip;
 }
 
-/* color_swap.gd repaints X in the colours of the weapon he holds.  The 3DS cannot swap a
- * palette while the game runs and the X sheet must not be duplicated, so X is tinted towards
- * the second colour of the palette of the weapon instead (the main colour of the armour). */
-static const u32 WEAPON_TINTS[WEAPON_COUNT] = {
-	C2D_Color32(255, 255, 255, 255),   /* the buster: X keeps his own colours */
-	C2D_Color32(236, 118, 186, 255),   /* air    #ec76ba */
-	C2D_Color32(231, 49, 0, 255),      /* fire   #e73100 */
-	C2D_Color32(196, 173, 43, 255),    /* train  #c4ad2b */
-	C2D_Color32(0, 135, 94, 255),      /* water  #00875e */
-	C2D_Color32(107, 157, 255, 255),   /* snow   #6b9dff */
-	C2D_Color32(205, 0, 41, 255),      /* desert #cd0029 */
-	C2D_Color32(169, 66, 255, 255),    /* space  #a942ff */
-	C2D_Color32(139, 187, 0, 255)      /* swamp  #8bbb00 */
-};
+static_assert(sizeof(xWeaponColors) / sizeof(*xWeaponColors) == WEAPON_COUNT - 1,
+              "Weapon palettes follow WeaponId after Buster");
 
-constexpr float WEAPON_TINT_BLEND = 0.3f;
+template<unsigned N>
+static void applyPalette(C3D_Tex& texture, const XPaletteRun (&runs)[N], const u16* colors)
+{
+	auto* texels = static_cast<u16*>(texture.data);
+	for (const auto& run : runs)
+		for (unsigned i = 0; i < run.count; ++i)
+			texels[run.offset + i] = colors[run.color];
+	C3D_TexFlush(&texture);
+}
+
+// Called after FrameBegin synchronizes the previous frame.
+static C3D_Tex* selectWeaponPalette(C2D_Image& body, bool waterPalette)
+{
+	const WeaponId weapon = gameState.currentWeapon;
+	if (!gameStateWeaponUsesAmmo(weapon))
+		return &s_armorTexture;
+
+	const u16* colors = xWeaponColors[weapon - 1];
+	if (s_paletteWater != waterPalette)
+		memcpy(s_weaponBody.data, body.tex->data, body.tex->size);
+	if (s_paletteWeapon != weapon || s_paletteWater != waterPalette)
+		applyPalette(s_weaponBody, xBodyPaletteRuns, colors + (waterPalette ? 7 : 0));
+	if (s_paletteWeapon != weapon)
+		applyPalette(s_weaponArmor, xArmorPaletteRuns, colors);
+	s_paletteWater = waterPalette;
+	s_paletteWeapon = weapon;
+	body.tex = &s_weaponBody;
+	return &s_weaponArmor;
+}
 
 static void drawPlayerPart(C2D_Image image, const C2D_DrawParams& params, const C2D_ImageTint* tint,
                            const Player* litPlayer, bool idle)
@@ -199,31 +236,30 @@ static void drawPlayerPart(C2D_Image image, const C2D_DrawParams& params, const 
 		C2D_DrawImage(image, &params, tint);
 }
 
-static void drawArmorOverlay(const XBusterOverlay& overlay, int clip, const C2D_DrawParams& base,
-                             const C2D_ImageTint* tint, C3D_Tex& texture, const Player* litPlayer,
-                             bool idle, int atlasX = 0, int atlasY = 0)
+static void drawArmorOverlay(const XArmorCel& cel, C3D_Tex* texture, bool waterPalette, int clip,
+                             const C2D_DrawParams& base, const C2D_ImageTint* tint,
+                             const Player* litPlayer, bool idle)
 {
-	const float dy = overlay.dy2 * 0.5f;
+	const auto& rect = xArmorRects[waterPalette ? cel.waterRect : cel.rect];
+	const float dy = cel.dy2 * 0.5f;
 	const int cut = clip > 0 ? (int)fmaxf(0.0f, ceilf(clip - dy)) : 0;
-	if (!overlay.w || cut >= overlay.h)
+	if (cut >= rect.h)
 		return;
 
-	const int x = atlasX + overlay.x, y = atlasY + overlay.y;
 	const Tex3DS_SubTexture sub = {
-		overlay.w, (u16)(overlay.h - cut),
-		(float)x / texture.width, 1.0f - (float)(y + cut) / texture.height,
-		(float)(x + overlay.w) / texture.width,
-		1.0f - (float)(y + overlay.h) / texture.height
+		rect.w, (u16)(rect.h - cut),
+		float(rect.x) / X_ARMOR_ATLAS_SIZE, 1.0f - float(rect.y + cut) / X_ARMOR_ATLAS_SIZE,
+		float(rect.x + rect.w) / X_ARMOR_ATLAS_SIZE, 1.0f - float(rect.y + rect.h) / X_ARMOR_ATLAS_SIZE
 	};
 	const float facing = base.pos.w < 0.0f ? -1.0f : 1.0f;
-	const float centerX = overlay.w * 0.5f, centerY = sub.height * 0.5f;
+	const float centerX = rect.w * 0.5f, centerY = sub.height * 0.5f;
 	C2D_DrawParams params = base;
-	params.pos.x = roundf(base.pos.x + facing * (overlay.dx2 * 0.5f - base.center.x + centerX));
-	params.pos.y = roundf(base.pos.y - base.center.y - clip + dy + cut + centerY);
-	params.pos.w = overlay.w * facing;
+	params.pos.x = base.pos.x + facing * (cel.dx2 * 0.5f - base.center.x + centerX);
+	params.pos.y = base.pos.y - base.center.y - clip + dy + cut + centerY;
+	params.pos.w = rect.w * facing;
 	params.pos.h = sub.height;
 	params.center = { centerX, centerY };
-	drawPlayerPart({ &texture, &sub }, params, tint, litPlayer, idle);
+	drawPlayerPart({ texture, &sub }, params, tint, litPlayer, idle);
 }
 
 /* Draw the current frame of the current animation.
@@ -242,6 +278,8 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 	float w = (float)frame->w;
 	float h = (float)(frame->h - clip);
 	C2D_Image image = frameImage(index);
+	const bool waterPalette = image.tex != &s_sheetTexture;
+	C3D_Tex* armorTexture = selectWeaponPalette(image, waterPalette);
 	Tex3DS_SubTexture clipped;
 	if (clip > 0)
 	{
@@ -265,7 +303,6 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 
 	C2D_ImageTint tint;
 	const C2D_ImageTint* tintPtr = NULL;
-	const WeaponId weapon = gameState.currentWeapon;
 	const Player* litPlayer = waterLight ? player : nullptr;
 	const bool idle = waterLight && strcmp(anim->name, "idle") == 0;
 	if (waterLight)
@@ -283,33 +320,13 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 		C2D_PlainImageTint(&tint, lightTint, 1.0f);
 		tintPtr = &tint;
 	}
-	else if (gameStateWeaponUsesAmmo(weapon))
-	{
-		C2D_SetTintMode(C2D_TintSolid);
-		C2D_PlainImageTint(&tint, WEAPON_TINTS[weapon], WEAPON_TINT_BLEND);
-		tintPtr = &tint;
-	}
-
 	drawPlayerPart(image, params, tintPtr, litPlayer, idle);
-	// PlayerSprite draws the second Buster upgrade above the first.
-	if (gameState.upgradesUnlocked & UPGRADE_BUSTER)
-		drawArmorOverlay(x_buster[index], clip, params, tintPtr, *image.tex, litPlayer, idle);
-	if (gameState.upgradesUnlocked & UPGRADE_BUSTER2)
-		drawArmorOverlay(x_buster2[index], clip, params, tintPtr, *image.tex, litPlayer, idle);
-	if (gameState.upgradesUnlocked & UPGRADE_ARM)
+	for (unsigned i = 0; i < sizeof(xArmorLayers) / sizeof(*xArmorLayers); ++i)
 	{
-		const FxFrame& gloves = fx_frames[FX_AIR_GLOVES_FRAME];
-		drawArmorOverlay(x_gloves[index], clip, params, tintPtr, s_airFxTexture, litPlayer, idle, gloves.x, gloves.y);
-	}
-	if (gameState.upgradesUnlocked & UPGRADE_LEG)
-	{
-		const FxFrame& boots = fx_frames[FX_WATER_BOOTS_FRAME];
-		drawArmorOverlay(x_boots[index], clip, params, tintPtr, s_waterFxTexture, litPlayer, idle, boots.x, boots.y);
-	}
-	if (gameState.upgradesUnlocked & UPGRADE_CHEST2)
-	{
-		const FxFrame& chest2 = fx_frames[FX_SPACE_CHEST2_FRAME];
-		drawArmorOverlay(x_chest2[index], clip, params, tintPtr, s_spaceFxTexture, litPlayer, idle, chest2.x, chest2.y);
+		const auto& layer = xArmorLayers[i];
+		const auto& cel = xArmorCels[index][i];
+		if ((gameState.upgradesUnlocked & layer.upgrade) && cel.rect)
+			drawArmorOverlay(cel, armorTexture, waterPalette, clip, params, tintPtr, litPlayer, idle);
 	}
 	if (waterLight || scaledLight)
 	{
@@ -329,11 +346,13 @@ static C2D_Image fxFrameImage(int index)
 	const FxFrame* frame = &fx_frames[index];
 	Tex3DS_SubTexture* sub = &s_fxSubTexture[index];
 	static const struct { int first, width, height; C3D_Tex* texture; } atlases[] = {
+		{ FX_UNDERWATER_FIRE_FIRST_FRAME, FX_UNDERWATER_FIRE_ATLAS_SIZE, FX_UNDERWATER_FIRE_ATLAS_SIZE, &s_underwaterFireFxTexture },
+		{ FX_HADOUKEN_FIRST_FRAME, FX_HADOUKEN_ATLAS_WIDTH, FX_HADOUKEN_ATLAS_HEIGHT, &s_hadoukenFxTexture },
 		{ FX_SPACE_FIRST_FRAME, FX_SPACE_ATLAS_WIDTH, FX_SPACE_ATLAS_HEIGHT, &s_spaceFxTexture },
 		{ FX_WATER_FIRST_FRAME, FX_WATER_ATLAS_WIDTH, FX_WATER_ATLAS_HEIGHT, &s_waterFxTexture },
 		{ FX_AIR_FIRST_FRAME, FX_AIR_ATLAS_SIZE, FX_AIR_ATLAS_SIZE, &s_airFxTexture },
 		{ FX_TRAIN_FIRST_FRAME, FX_TRAIN_ATLAS_SIZE, FX_TRAIN_ATLAS_SIZE, &s_trainFxTexture },
-		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_SIZE, FX_DESERT_ATLAS_SIZE, &s_desertFxTexture },
+		{ FX_DESERT_FIRST_FRAME, FX_DESERT_ATLAS_WIDTH, FX_DESERT_ATLAS_HEIGHT, &s_desertFxTexture },
 		{ FX_SNOW_FIRST_FRAME, FX_SNOW_ATLAS_SIZE, FX_SNOW_ATLAS_SIZE, &s_snowFxTexture },
 		{ FX_SWAMP_FIRST_FRAME, FX_SWAMP_ATLAS_SIZE, FX_SWAMP_ATLAS_SIZE, &s_swampFxTexture },
 		{ 0, FX_ATLAS_WIDTH, FX_ATLAS_HEIGHT, &s_fxTexture },
@@ -397,6 +416,57 @@ static void drawEffect(int animIndex, int frameIndex, int flip, float px,
 	C2D_DrawImage(fxFrameImage(anim->frameStart + frameIndex), &params, &tint);
 }
 
+void drawPlayerDeath(const Player& player)
+{
+	// player_dying.tscn: eight paths per wave, rotating at two radians per second.
+	static constexpr float paths[][2] = {
+		{ 375, -4 }, { 0, -375 }, { -375, 0 }, { 0, 375 },
+		{ 278, -305 }, { 258, 242 }, { -285, 245 }, { -294, -294 },
+	};
+	const float x = player.x + 25.0f - PLAYER_GODOT_X_OFFSET;
+	const float y = player.y - 25.0f;
+	const int burstTicks = PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS - player.deathTimer;
+	for (int wave = 0; wave < 4; ++wave)
+	{
+		const int ticks = burstTicks - 12 * wave;
+		if (ticks < 0 || ticks >= 118)
+			continue;
+		const float time = ticks * STEP_TIME;
+		const float alpha = 1.0f - ticks / 118.0f;
+		const float cosSpin = cosf(2.0f * time), sinSpin = sinf(2.0f * time);
+		const int frame = ticks < 12 ? ticks / 4 : 4;
+		for (const auto& path : paths)
+		{
+			const float dx = (path[0] * cosSpin - path[1] * sinSpin) * time * 0.5f;
+			const float dy = (path[0] * sinSpin + path[1] * cosSpin) * time * 0.5f;
+			const float screenX = VIEW_X + x + dx - camPixelX;
+			const float screenY = VIEW_Y + y + dy - camPixelY;
+			if (screenX < VIEW_X - 20 || screenX > VIEW_X + VIEW_WIDTH + 20 ||
+			    screenY < VIEW_Y - 20 || screenY > VIEW_Y + VIEW_HEIGHT + 20)
+				continue;
+			if (ticks >= 4)
+			{
+				const u32 trail = C2D_Color32(142, 211, 243, (u8)(130.0f * alpha));
+				C2D_DrawRectSolid(screenX - dx / ticks * 2, screenY - dy / ticks * 2,
+				                  0.0f, 2.0f, 2.0f, trail);
+			}
+			drawEffect(s_deathOrb, frame, 0, x + dx, y + dy, alpha, (2.0f - 3.14159265f) * time);
+		}
+	}
+}
+
+static void drawSandFlash(const DesertConeFlashFrame& step, float x, float y, float angle)
+{
+	const float c = cosf(angle), s = sinf(angle);
+	const C2D_Image image = fxFrameImage(step.image);
+	const float w = image.subtex->width, h = image.subtex->height;
+	const C2D_DrawParams params = {
+		{ roundf(x + c * step.cx - s * step.cy), roundf(y + s * step.cx + c * step.cy), w, h },
+		{ w * 0.5f, h * 0.5f }, 0.0f, angle
+	};
+	C2D_DrawImage(image, &params, nullptr);
+}
+
 static void drawDesertConeFlash(float x, float y, float age, bool left)
 {
 	// Godot starts the flash animation with a transparent frame.
@@ -426,18 +496,11 @@ static void drawDesertConeFlash(float x, float y, float age, bool left)
 	}
 	if (flash)
 	{
-		const DesertConeFlashFrame& step = desertConeFlashFrames[frame];
-		const float angle = left ? DESERT_FLASH_LEFT : DESERT_FLASH_RIGHT;
-		const float c = cosf(angle), s = sinf(angle);
-		const float cx = roundf(x + DESERT_FLASH_X + c * step.cx - s * step.cy);
-		const float cy = roundf(y + DESERT_FLASH_Y + s * step.cx + c * step.cy);
-		const C2D_Image image = fxFrameImage(step.image);
-		const float w = image.subtex->width, h = image.subtex->height;
-		const C2D_DrawParams params = { { cx, cy, w, h }, { w * 0.5f, h * 0.5f }, 0.0f, angle };
 		C3D_BlendingColor(C2D_Color32(224, 224, 224, 255));
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
 		               GPU_ZERO, GPU_ONE);
-		C2D_DrawImage(image, &params, nullptr);
+		drawSandFlash(desertConeFlashFrames[frame], x + DESERT_FLASH_X, y + DESERT_FLASH_Y,
+		              left ? DESERT_FLASH_LEFT : DESERT_FLASH_RIGHT);
 		C2D_Flush();
 	}
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
@@ -494,9 +557,182 @@ static void drawDesertCone(const PlayerShot& shot)
 	C2D_SetTintMode(C2D_TintSolid);
 }
 
+static void drawDesertBurstGrains(const PlayerShot& shot, float x, float y)
+{
+	constexpr int layers = sizeof(desertBurstEmitters) / sizeof(*desertBurstEmitters);
+	constexpr int headings = sizeof(desertBurstHeadings) / sizeof(*desertBurstHeadings);
+	C2D_SetTintMode(C2D_TintMult);
+	for (int layer = 0; layer < layers; ++layer)
+	{
+		const auto& emitter = desertBurstEmitters[layer];
+		const float time = shot.landTimer * emitter.speedScale;
+		if (time >= (1.0f + emitter.emissionSpan) * emitter.lifetime)
+			continue;
+		const auto image = fxFrameImage(desertConeEmitters[layer].image);
+		const u32 seed = (u32)shot.bornFrame * 73856093u + layer;
+		for (int i = 0; i < emitter.count; ++i)
+		{
+			const float slotTime = i * (emitter.lifetime / emitter.count);
+			const float age = time - slotTime * emitter.emissionSpan;
+			if (age <= 0.0f || age >= emitter.lifetime)
+				continue;
+			VfxStreamParticle grain;
+			// Read the first emission's stable offsets. Godot compresses the birth times
+			// according to explosiveness, with the fine grains all born together.
+			if (!vfxSampleStream({ slotTime + age, slotTime + 0.00001f },
+			                     emitter.lifetime, emitter.count, i, seed, grain))
+				continue;
+			const u8* rgba = desertBurstRamps[layer][(int)(age * (63.0f / emitter.lifetime) + 0.5f)];
+			if (!rgba[3])
+				continue;
+			const auto& direction = desertBurstHeadings[(int)((grain.offsetX + 1.0f) * (headings * 0.5f))];
+			const float variation = (grain.offsetY + 1.0f) * 0.5f;
+			const float distance = age * (emitter.minSpeed + (emitter.maxSpeed - emitter.minSpeed) * variation);
+			const float scale = emitter.minScale + (emitter.maxScale - emitter.minScale) * variation;
+			C2D_ImageTint tint;
+			C2D_PlainImageTint(&tint, C2D_Color32(rgba[0], rgba[1], rgba[2], rgba[3]), 1.0f);
+			C2D_DrawImageAt(image, roundf(x + direction.x * distance - image.subtex->width * scale * 0.5f),
+			                roundf(y + direction.y * distance - image.subtex->height * scale * 0.5f),
+			                0.0f, &tint, scale, scale);
+		}
+	}
+	C2D_SetTintMode(C2D_TintSolid);
+}
+
+static void drawDesertCharged(const PlayerShot& shot, float angle)
+{
+	const float x = VIEW_X + shot.x - camPixelX, y = VIEW_Y + shot.y - camPixelY;
+	const int frame = (int)(shot.landTimer * DESERT_BURST_FLASH_FPS) - 1;
+	constexpr int flashFrames = sizeof(desertBurstFrames) / sizeof(*desertBurstFrames);
+	const bool flash = shot.hit && frame >= 0 && frame < flashFrames;
+	const bool glow = gameState.lightsEnabled && radialLight.subtex &&
+	                  (shot.flying && (!shot.hit || shot.landTimer < 0.24f));
+	if (flash || glow)
+	{
+		C2D_Flush();
+		C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+		if (glow)
+		{
+			const float radius = shot.hit ? DESERT_BURST_LIGHT_RADIUS : DESERT_ORB_LIGHT_RADIUS;
+			const bool bright = ((int)((5.0f - shot.life) * 60.0f) & 1) != 0;
+			const float strength = shot.hit ? 0.5f * (1.0f - shot.landTimer / 0.24f) : (bright ? 0.5f : 0.1f);
+			C2D_ImageTint tint;
+			C2D_SetTintMode(C2D_TintMult);
+			C2D_PlainImageTint(&tint, C2D_Color32((u8)(158 * strength), (u8)(246 * strength),
+			                                    (u8)(255 * strength), 255), 1.0f);
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
+			C2D_DrawImageAt(radialLight, x - radius, y - radius, 0.0f, &tint,
+			                2 * radius / radialLight.subtex->width, 2 * radius / radialLight.subtex->height);
+			C2D_Flush();
+			C2D_SetTintMode(C2D_TintSolid);
+		}
+		if (flash)
+		{
+			C3D_BlendingColor(C2D_Color32(235, 232, 211, 255));
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
+			               GPU_ZERO, GPU_ONE);
+			for (const auto& placement : desertBurstFlashes)
+				drawSandFlash(desertBurstFrames[frame], x + placement.x, y + placement.y, placement.angle);
+			C2D_Flush();
+		}
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	}
+	// shotHit has two visible cels before its transparent hold.
+	if (!shot.hit || shot.landTimer < 2.0f / 17.0f)
+		drawEffect(shot.anim, shot.frame, shot.flip, shot.x, shot.y + shot.drawOffsetY, 1.0f, angle);
+	if (shot.hit)
+		drawDesertBurstGrains(shot, x, y - 5.0f);
+}
+
+static void drawChargeBeam(const PlayerShot& shot)
+{
+	const float rootX = shot.x + 3.0f; // AnimatedSprite2D is at (-3, -20).
+	const bool left = shot.direction < 0;
+	if (shot.flying)
+	{
+		if (!shot.hit)
+		{
+			const float barX = rootX + (left ? -617.0f : -13.0f);
+			drawRect(VIEW_X + barX - camPixelX, VIEW_Y + shot.y - camPixelY - 10.0f,
+			         626.0f, 20.0f, C2D_Color32(255, 255, 255, 201));
+			const C2D_Image tail = fxFrameImage(FX_CHARGE_BEAM_TAIL_FRAME);
+			const float width = tail.subtex->width, height = tail.subtex->height;
+			const C2D_DrawParams params = {
+				{ VIEW_X + rootX + (left ? -661.0f : 633.0f) - camPixelX,
+				  VIEW_Y + shot.y - camPixelY, left ? -width : width, height },
+				{ width * 0.5f, height * 0.5f }, 0.0f, 0.0f
+			};
+			C2D_DrawImage(tail, &params, nullptr);
+		}
+		if (shot.flyAnim == shot.fallAnim)
+		{
+			drawEffect(shot.flyAnim, shot.iteration, left, rootX + shot.direction * 141.0f,
+			           shot.y + 1.0f, 1.0f);
+		}
+		else if (!shot.spawnedNext)
+		{
+			// BlastBeam stretches a one-pixel source strip from its left edge.
+			constexpr float width = 633.0f;
+			const float beamX = rootX + (left ? -626.0f : -9.0f) + width * 0.5f;
+			drawEffect(shot.flyAnim, shot.iteration, left, beamX, shot.y, 1.0f, 0.0f, width);
+		}
+	}
+	drawEffect(shot.anim, shot.frame, left, shot.x, shot.y, 1.0f);
+}
+
+static void drawWeaponWorldLights()
+{
+	if (!gameState.lightsEnabled || !radialLight.subtex)
+		return;
+	constexpr int LIGHT_BUDGET = 12;
+	int drawn = 0;
+	for (int i = 0; i < MAX_PLAYER_SHOTS && drawn < LIGHT_BUDGET; ++i)
+	{
+		const auto* shot = weaponsShotAt(i);
+		if (!shot || !shot->flying || shot->hit)
+			continue;
+		const auto light = weaponWorldLight(shot->kind);
+		if (!light.period)
+			continue;
+		const float x = VIEW_X + shot->x - camPixelX + light.x;
+		const float y = VIEW_Y + shot->y - camPixelY + light.y;
+		if (x + light.radiusX <= VIEW_X || x - light.radiusX >= VIEW_RIGHT ||
+		    y + light.radiusY <= VIEW_Y || y - light.radiusY >= VIEW_BOTTOM)
+			continue;
+		// Preserve Godot's hue and flicker while fitting the additive gain to Citro2D.
+		const bool high = (weaponsShotAgeTicks(*shot) / light.period) & 1;
+		const float gain = fminf(1.0f, (high ? light.high : light.low) * 0.34f) * (1.0f - shot->fade);
+		if (gain <= 0.0f)
+			continue;
+		if (drawn++ == 0)
+		{
+			C2D_Flush();
+			C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+			C2D_SetTintMode(C2D_TintMult);
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
+		}
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, C2D_Color32((u8)(255 * gain * light.r), (u8)(255 * gain * light.g),
+		                                    (u8)(255 * gain * light.b), 255), 1.0f);
+		C2D_DrawImageAt(radialLight, x - light.radiusX, y - light.radiusY, 0.0f, &tint,
+		                2 * light.radiusX / radialLight.subtex->width, 2 * light.radiusY / radialLight.subtex->height);
+	}
+	if (drawn)
+	{
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintSolid);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	}
+}
+
 /* Draw the shots of the buster and of the special weapons. */
 void drawShots(void)
 {
+	drawWeaponWorldLights();
 	int i;
 
 	for (i = 0; i < MAX_PLAYER_SHOTS; ++i)
@@ -504,11 +740,21 @@ void drawShots(void)
 		const PlayerShot* shot = weaponsShotAt(i);
 		if (!shot)
 			continue;
+		if (shot->kind == SHOT_CHARGE_BEAM)
+		{
+			drawChargeBeam(*shot);
+			continue;
+		}
 		float angle = shot->deflected ?
 		              atan2f(shot->flip ? -shot->vy : shot->vy, fabsf(shot->vx)) : shot->angle;
 		if (shot->kind == SHOT_DESERT && shot->flying)
 		{
 			drawDesertCone(*shot);
+			continue;
+		}
+		if (shot->kind == SHOT_DESERT_CHARGED)
+		{
+			drawDesertCharged(*shot, angle);
 			continue;
 		}
 		if (shot->kind == SHOT_SPACE_SHIELD && shot->flying && !shot->hit)
@@ -533,20 +779,6 @@ void drawShots(void)
 		}
 		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
 		           1.0f - shot->fade, angle);
-		if (shot->kind == SHOT_CHARGE_BEAM && shot->flying)
-		{
-			// Stretch the one-pixel strips from BlastBeam instead of storing a 633 px frame.
-			constexpr float BEAM_WIDTH = 633.0f;
-			drawEffect(shot->flyAnim, shot->iteration, shot->flip,
-			           shot->x + shot->direction * (BEAM_WIDTH * 0.5f - 6.0f), shot->y,
-			           shot->spawnedNext ? 0.45f : 1.0f, 0.0f, BEAM_WIDTH);
-		}
-		if (shot->kind == SHOT_DESERT_CHARGED && shot->hit)
-		{
-			for (int k = 0; k < 4; ++k)
-				drawEffect(shot->fallAnim, shot->frame, false, shot->x, shot->y,
-				           0.34f, (float)k * 1.5707963f);
-		}
 		if (shot->kind == SHOT_SWAMP_SHIELD && shot->flying && !shot->hit)
 			drawEffect(shot->fallAnim, shot->frame, shot->flip, shot->x, shot->y,
 			           1.0f, shot->angle * (8.0f / 6.0f));
@@ -625,6 +857,12 @@ void drawEffects(void)
 			case DEBRIS_WATER_GIMMICKS: image = water::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_SPACE_GIMMICKS: image = space::gimmicks::debrisImage(chunk->rect); break;
 			case DEBRIS_SIGMA1_GIMMICKS: image = sigma1::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA2_GIMMICKS: image = sigma2::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA3_GIMMICKS: image = sigma3::gimmicks::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA3_ENEMIES: image = sigma3::enemies::debrisImage(chunk->rect); break;
+			case DEBRIS_VELGUARDER: image = sigma4::velguarder::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA4_SIGMA: image = sigma4::sigma::debrisImage(chunk->rect); break;
+			case DEBRIS_SIGMA2_ENEMIES: image = sigma2::enemies::debrisImage(chunk->rect); break;
 			case DEBRIS_SIGMA1_ENEMIES: image = sigma1::enemies::debrisImage(chunk->rect); break;
 			case DEBRIS_SPACE_ENEMIES: image = space::enemies::debrisImage(chunk->rect); break;
 			case DEBRIS_SPACE_BOSS: image = space::boss::image(chunk->rect); break;
@@ -633,6 +871,8 @@ void drawEffects(void)
 			case DEBRIS_AIR_ENEMIES: image = air::enemies::image(chunk->rect); break;
 			case DEBRIS_AIR_BOSS: image = air::boss::image(chunk->rect); break;
 			case DEBRIS_DESERT_BOSS: image = desert::boss::image(chunk->rect); break;
+			case DEBRIS_SIGMA1_BOSS: image = sigma1::boss::image(chunk->rect); break;
+			case DEBRIS_SIGMA2_BOSS: image = sigma2::boss::image(chunk->rect); break;
 			default: image = gameplayImages[chunk->rect]; break;
 		}
 		if (!image.tex || !image.subtex)
@@ -652,7 +892,8 @@ void drawEffects(void)
 			C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, (u8)roundf(alpha * 255.0f)), 0.45f);
 		else
 			C2D_AlphaImageTint(&tint, alpha);
-		C2D_DrawImageAt(image, VIEW_X + x, VIEW_Y + y, 0.0f, &tint);
+		const float depth = chunk->sheet == DEBRIS_VELGUARDER || chunk->sheet == DEBRIS_SIGMA4_SIGMA ? 0.105f : 0.0f;
+		C2D_DrawImageAt(image, VIEW_X + x, VIEW_Y + y, depth, &tint);
 	}
 }
 
@@ -837,8 +1078,22 @@ void advanceAnimation(int wanted, float elapsed, int& animIndex,
 
 bool spritesLoad()
 {
-	if (!loadSheet())
+	if (!loadSheet() || !texLoad("romfs:/x_armor.t3x", s_armorTexture, TextureMemory::Ram))
 		return false;
+	if (!C3D_TexInit(&s_weaponBody, X_ATLAS_WIDTH, X_ATLAS_HEIGHT, GPU_RGBA5551))
+		return false;
+	if (!C3D_TexInit(&s_weaponArmor, X_ARMOR_ATLAS_SIZE, X_ARMOR_ATLAS_SIZE, GPU_RGBA5551))
+	{
+		C3D_TexDelete(&s_weaponBody);
+		s_weaponBody = {};
+		return false;
+	}
+	C3D_TexSetFilter(&s_weaponBody, GPU_NEAREST, GPU_NEAREST);
+	C3D_TexSetFilter(&s_weaponArmor, GPU_NEAREST, GPU_NEAREST);
+	memcpy(s_weaponBody.data, s_sheetTexture.data, s_sheetTexture.size);
+	memcpy(s_weaponArmor.data, s_armorTexture.data, s_armorTexture.size);
+	s_paletteWeapon = WEAPON_BUSTER;
+	s_paletteWater = false;
 	if (!loadFxSheet())
 		return false;
 	s_swampFxLoaded = texLoad("romfs:/swamp_weapon_fx.t3x", s_swampFxTexture, TextureMemory::Ram);
@@ -862,6 +1117,11 @@ bool spritesLoad()
 	s_spaceFxLoaded = texLoad("romfs:/space_weapon_fx.t3x", s_spaceFxTexture, TextureMemory::Ram);
 	if (!s_spaceFxLoaded)
 		return false;
+	s_hadoukenFxLoaded = texLoad("romfs:/hadouken_fx.t3x", s_hadoukenFxTexture, TextureMemory::Ram);
+	if (!s_hadoukenFxLoaded)
+		return false;
+	if (!texLoad("romfs:/underwater_fire_fx.t3x", s_underwaterFireFxTexture, TextureMemory::Ram))
+		return false;
 	s_lightTexture = s_fxTexture;
 	C3D_TexSetFilter(&s_lightTexture, GPU_LINEAR, GPU_LINEAR);
 	radialLight = fxFrameImage(FX_LIGHT_RADIAL_FRAME);
@@ -875,6 +1135,12 @@ bool spritesLoad()
 
 void spritesFree()
 {
+	if (s_underwaterFireFxTexture.data)
+		C3D_TexDelete(&s_underwaterFireFxTexture);
+	s_underwaterFireFxTexture = {};
+	if (s_hadoukenFxLoaded)
+		C3D_TexDelete(&s_hadoukenFxTexture);
+	s_hadoukenFxLoaded = false;
 	if (s_spaceFxLoaded)
 		C3D_TexDelete(&s_spaceFxTexture);
 	s_spaceFxLoaded = false;
@@ -899,6 +1165,15 @@ void spritesFree()
 	Tex3DS_TextureFree(s_fx);
 	Tex3DS_TextureFree(s_sheet);
 	C3D_TexDelete(&s_fxTexture);
+	if (s_weaponBody.data)
+		C3D_TexDelete(&s_weaponBody);
+	if (s_weaponArmor.data)
+		C3D_TexDelete(&s_weaponArmor);
+	s_weaponBody = {};
+	s_weaponArmor = {};
+	if (s_armorTexture.data)
+		C3D_TexDelete(&s_armorTexture);
+	s_armorTexture = {};
 	C3D_TexDelete(&s_sheetTexture);
 }
 
@@ -908,6 +1183,7 @@ void initAnimations()
 	s_chargeAura1 = vfxFindAnim("chargeAura1");
 	s_chargeAura2 = vfxFindAnim("chargeAura2");
 	s_chargeAura3 = vfxFindAnim("chargeAura3");
+	s_deathOrb = vfxFindAnim("playerDeathOrb");
 	idleAnimation = findAnimation("idle");
 	if (idleAnimation < 0)
 		idleAnimation = 0;

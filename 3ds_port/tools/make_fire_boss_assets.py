@@ -45,9 +45,11 @@ PARTICLE_GLOW = 1.5
 LAVA_SOURCE_COORDS = ((0, 17), (1, 17), (2, 17), (0, 18), (1, 18), (2, 18),
                       (0, 19), (1, 19), (2, 19), (0, 20), (1, 20), (2, 20),
                       (6, 15), (6, 16), (6, 17))
-# RisingLava has its LavaFX PointLight2Ds disabled, leaving only its energy=1.0 gradient light.
-LAVA_CREST_BOOST = (1.15, 0.95, 0.85)
-LAVA_BODY_BOOST = (1.55, 1.30, 1.05)
+# RisingLava's Lava TileMapLayer (light_mask = 4) is lit by its white PointLight2D (energy = 1.0,
+# vertical GradientTexture2D_roay3) plus arena warm lights, giving ~2.0x linear gain on the lava body
+# and ~1.55x across the upper dark crust where the gradient tapers off.
+LAVA_CREST_BOOST = (1.55, 1.40, 1.25)
+LAVA_BODY_BOOST = (2.00, 1.92, 1.95)
 # BrokenPart uses light_mask = 2 under the Fire Stage AmbientLight, like the fire entity debris.
 DEBRIS_SCALE = 0.55
 # The 11 FX/lava.tscn gimmicks sit 32 px apart from x = -160 to 160, 27 px below the lava origin.
@@ -123,8 +125,10 @@ def lava_cells():
         node = re.search(rf'\[node name="{name}" type="TileMapLayer"[\s\S]*?tile_map_data = PackedByteArray\("([^"]*)"\)', text)
         body = base64.b64decode(node[1])[2:]
         for offset in range(0, len(body), 12):
-            x, y, _, ax, ay, _ = struct.unpack("<hhhhhh", body[offset:offset + 12])
-            rows.append((layer, x, y, ax, ay))
+            x, y, _, ax, ay, alt = struct.unpack("<hhhhhh", body[offset:offset + 12])
+            assert (alt & 0x4000) == 0, f"Unexpected transposed lava tile at ({x}, {y}): alt={alt}"
+            flip = (alt >> 12) & 3  # bit 0 = flip_h (0x1000), bit 1 = flip_v (0x2000)
+            rows.append((layer, x, y, ax, ay, flip))
     return rows
 
 def shot_trajectories(script):
@@ -322,7 +326,7 @@ def main():
     lava_frames = []
     with Image.open(SPRITES / "Map/FireLevel/tileset.png") as src:
         tileset = src.convert("RGBA")
-    for ax, ay in sorted({(ax, ay) for _, _, _, ax, ay in cells}):
+    for ax, ay in sorted({(ax, ay) for _, _, _, ax, ay, _ in cells}):
         count, ticks = (3, 12) if ax == 0 else (4, 18)
         start = len(lava_frames)
         for i in range(count):
@@ -333,7 +337,7 @@ def main():
                 tile = boost(tile, factors)
             lava_frames.append(atlas.add(tile))
         tile_anims[(ax, ay)] = (start, count, ticks)
-    cell_rows = [(layer, x, y, *tile_anims[(ax, ay)]) for layer, x, y, ax, ay in cells]
+    cell_rows = [(layer, x, y, *tile_anims[(ax, ay)], flip) for layer, x, y, ax, ay, flip in cells]
 
     atlas.layout()
     output = ROOT / "romfs/boss_fire.t3x"
@@ -362,8 +366,9 @@ enum FireBossAnim {{
 struct FireBossRect {{ int x, y, w, h; }};
 struct FireBossFrame {{ int rect, ticks, centerX2, centerY2; }};
 struct FireBossClip {{ int start, count; bool loop; }};
-// One cell of the RisingLava tile layers: layer 0 is Lava, layer 1 is Lava2; x and y are in tiles.
-struct FireBossLavaCell {{ int layer, x, y, first, count, ticks; }};
+// One cell of the RisingLava tile layers: layer 0 is Lava2, layer 1 is Lava; x and y are in tiles;
+// flip bit 0 = flip_h, bit 1 = flip_v (from Godot tile_map_data alt flags).
+struct FireBossLavaCell {{ int layer, x, y, first, count, ticks, flip; }};
 
 static constexpr FireBossRect fireBossRects[] = {{
 {table_rows(atlas.rects)}

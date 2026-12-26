@@ -33,7 +33,9 @@ struct Ray
 struct State
 {
 	bool active, whiteFade, radialFx, playOutro, finished, stageClear, beamActive;
-	int ticks, dyingTicks, outroTicks;
+	bool genericEffects;
+	int ticks, dyingTicks, outroTicks, exitTicks;
+	const BossDeathPresentation* presentation;
 	float cx, cy, beamX, beamY;
 	uint32_t rng;
 	Ray rays[MAX_RAYS];
@@ -87,7 +89,8 @@ void bossDeathReset()
 }
 
 void bossDeathStart(float centerX, float centerY, int dyingTicks, int hitstopTicks,
-                    bool whiteFade, bool radialFx, bool playOutro)
+                    bool whiteFade, bool radialFx, bool playOutro, bool genericEffects,
+                    const BossDeathPresentation* presentation)
 {
 	const uint32_t seed = s.rng ? s.rng : ((uint32_t)svcGetSystemTick() ^ 0x6C8E9CF5u);
 	s = {};
@@ -95,12 +98,23 @@ void bossDeathStart(float centerX, float centerY, int dyingTicks, int hitstopTic
 	s.whiteFade = whiteFade;
 	s.radialFx = radialFx;
 	s.playOutro = playOutro;
+	s.genericEffects = genericEffects;
 	s.ticks = -hitstopTicks;
 	s.dyingTicks = dyingTicks;
+	s.presentation = presentation;
 	s.cx = centerX;
 	s.cy = centerY;
 	s.rng = seed;
-	audioSetBgm(-1);
+	if (!presentation)
+		audioSetBgm(-1);
+}
+
+void bossDeathSetCenter(float centerX, float centerY)
+{
+	if (!s.active)
+		return;
+	s.cx = centerX;
+	s.cy = centerY;
 }
 
 bool bossDeathActive()
@@ -108,8 +122,13 @@ bool bossDeathActive()
 	return s.active;
 }
 
-void bossDeathStartExitTeleport()
+void bossDeathStartExitTeleport(bool keepDeathPresentation)
 {
+	if (keepDeathPresentation && s.active)
+	{
+		s.exitTicks = 1;
+		return;
+	}
 	bossDeathReset();
 	s.active = s.finished = s.playOutro = true;
 	s.outroTicks = OUTRO_TELEPORT_TICK - 1;
@@ -124,6 +143,8 @@ bool bossDeathFinished()
 {
 	return s.finished;
 }
+
+int bossDeathElapsedTicks() { return s.ticks; }
 
 bool bossDeathSpriteHidden()
 {
@@ -144,6 +165,8 @@ bool bossDeathSpriteTint(C2D_ImageTint& outTint)
 
 const char* bossDeathPlayerAnim()
 {
+	if (s.exitTicks)
+		return "teleportOut";
 	if (!s.active || !s.finished || !s.playOutro)
 		return nullptr;
 	if (s.outroTicks >= OUTRO_TELEPORT_TICK)
@@ -155,6 +178,8 @@ const char* bossDeathPlayerAnim()
 
 bool bossDeathPlayerHidden()
 {
+	if (s.exitTicks)
+		return s.beamActive;
 	return s.active && s.finished && s.playOutro && s.outroTicks >= OUTRO_BEAM_TICK;
 }
 
@@ -167,13 +192,26 @@ void bossDeathUpdate(float dt, float playerX, float playerY)
 {
 	if (!s.active)
 		return;
+	if (s.exitTicks)
+	{
+		if (++s.exitTicks == OUTRO_BEAM_TICK - OUTRO_TELEPORT_TICK + 1)
+		{
+			s.beamActive = true;
+			s.beamX = playerX;
+			s.beamY = playerY - 26.0f;
+			audioPlaySfx(SFX_TELEPORT_OUT);
+		}
+		if (s.beamActive)
+			s.beamY -= TELEPORT_SPEED * dt;
+	}
 	if (s.finished)
 	{
 		updateRays(dt);
 		++s.outroTicks;
 		if (!s.playOutro)
 		{
-			if (!s.whiteFade || s.outroTicks >= WHITE_FADE_OUT_TICKS)
+			const int clearTick = s.presentation ? s.presentation->whiteClearTick : s.dyingTicks + WHITE_FADE_OUT_TICKS;
+			if (!s.exitTicks && (!s.whiteFade || s.dyingTicks + s.outroTicks >= clearTick))
 				s.active = false;
 			return;
 		}
@@ -201,7 +239,7 @@ void bossDeathUpdate(float dt, float playerX, float playerY)
 		return;
 
 	updateRays(dt);
-	if (s.ticks % 6 == 0)
+	if (s.genericEffects && s.ticks % 6 == 0)
 	{
 		vfxSpawnExplosion(s.cx + (float)randRange(-25, 25), s.cy + (float)randRange(-30, 20),
 		                  randRange(0, 1) != 0);
@@ -209,7 +247,7 @@ void bossDeathUpdate(float dt, float playerX, float playerY)
 		if (s.ticks % 12 == 0)
 			audioPlaySfxAtVolume(SFX_ENEMY_EXPLOSION, 0.75f);
 	}
-	if (s.ticks % 5 == 0)
+	if (s.genericEffects && s.ticks % 5 == 0)
 	{
 		static int smokeAnim = -2;
 		if (smokeAnim == -2)
@@ -231,12 +269,15 @@ void bossDeathDrawBackdrop(float viewX, float viewY, float viewWidth, float view
 {
 	if (!s.active || !s.whiteFade || s.ticks < 0)
 		return;
+	const int fullTick = s.presentation ? s.presentation->whiteFullTick : WHITE_FADE_IN_TICKS;
+	const int releaseTick = s.presentation ? s.presentation->whiteReleaseTick : s.dyingTicks;
+	const int clearTick = s.presentation ? s.presentation->whiteClearTick : s.dyingTicks + WHITE_FADE_OUT_TICKS;
+	const int tick = s.ticks + s.outroTicks;
 	float alpha = 1.0f;
-	if (!s.finished)
-		alpha = s.ticks < WHITE_FADE_IN_TICKS ? (float)s.ticks / (float)WHITE_FADE_IN_TICKS : 1.0f;
-	else
-		alpha = s.outroTicks < WHITE_FADE_OUT_TICKS ?
-		        1.0f - (float)s.outroTicks / (float)WHITE_FADE_OUT_TICKS : 0.0f;
+	if (tick < fullTick)
+		alpha = float(tick) / fullTick;
+	else if (tick > releaseTick)
+		alpha = fmaxf(0.0f, float(clearTick - tick) / (clearTick - releaseTick));
 	if (alpha > 0.0f)
 		C2D_DrawRectSolid(viewX, viewY, 0.0f, viewWidth, viewHeight,
 		                  C2D_Color32(255, 255, 255, (u8)(alpha * 255.0f)));
@@ -286,6 +327,8 @@ void bossDeathDraw(float offsetX, float offsetY)
 		C2D_DrawRectSolid(bx - 5.0f, by - 28.0f, 0.0f, 10.0f, 56.0f, C2D_Color32(48, 170, 255, 190));
 		C2D_DrawRectSolid(bx - 2.0f, by - 32.0f, 0.0f, 4.0f, 64.0f, C2D_Color32(225, 250, 255, 255));
 	}
+	if (s.presentation && s.presentation->drawRays && !s.finished && s.ticks >= 0)
+		s.presentation->drawRays(s.cx + offsetX, s.cy + offsetY, s.ticks);
 	if (!s.radialFx)
 		return;
 	drawDeathBeams(s.cx + offsetX, s.cy + offsetY);

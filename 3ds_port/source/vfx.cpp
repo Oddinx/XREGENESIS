@@ -8,6 +8,7 @@
 
 #include "vfx.h"
 #include "fx_anims.h"
+#include "game_state.h"
 #include "gameplay_anims.h"
 
 struct Explosion
@@ -18,6 +19,7 @@ struct Explosion
 	int ticks;
 	bool flip;
 	bool lit;
+	float depth;
 };
 
 /* The pool of the effects. */
@@ -46,21 +48,21 @@ void vfxReset(void)
 	s_cacheCount = 0;
 }
 
-static void spawnExplosion(float x, float y, bool flip, bool lit)
+static void spawnExplosion(float x, float y, bool flip, bool lit, float depth)
 {
-	s_explosions[s_nextExplosion] = { true, x, y, 0, 0, flip, lit };
+	s_explosions[s_nextExplosion] = { true, x, y, 0, 0, flip, lit, depth };
 	s_nextExplosion = (s_nextExplosion + 1) % MAX_EXPLOSIONS;
 }
 
 void vfxSpawnExplosion(float x, float y, bool flip)
 {
-	spawnExplosion(x, y, flip, false);
+	spawnExplosion(x, y, flip, false, 0.0f);
 }
 
-void vfxSpawnLitEnemyExplosion(float x, float spawnY, bool flip)
+void vfxSpawnLitEnemyExplosion(float x, float spawnY, bool flip, float depth, bool lit)
 {
 	const float y = spawnY - 30.0f;
-	spawnExplosion(x, y, flip, true);
+	spawnExplosion(x, y, flip, lit, depth);
 	const u32 hot = C2D_Color32(255, 240, 205, 200);
 	const u32 cool = C2D_Color32(232, 88, 50, 0);
 	const float side = flip ? -1.0f : 1.0f;
@@ -92,6 +94,35 @@ void vfxUpdateExplosions()
 	}
 }
 
+static float explosionLightLevel(const Explosion& explosion)
+{
+	if (!explosion.active || !explosion.lit || explosion.frame >= 8)
+		return 0.0f;
+	// EnemyExplosion halves SelfLight and BackLight at frames 6 and 7.
+	return explosion.frame < 6 ? 1.0f : explosion.frame == 6 ? 0.5f : 0.25f;
+}
+
+float vfxRoundLightAt(float dx, float dy, float radius, const u8* profile, int size)
+{
+	const float scale = size * 0.5f / radius;
+	const float u = size * 0.5f + dx * scale, v = size * 0.5f + dy * scale;
+	if (u < 0.0f || v < 0.0f || u >= size || v >= size)
+		return 0.0f;
+	return profile[int(v) * size + int(u)] / 255.0f;
+}
+
+float vfxExplosionLightAt(float x, float y, float radius, const u8* profile, int size)
+{
+	float level = 0.0f;
+	for (const Explosion& e : s_explosions)
+	{
+		const float energy = explosionLightLevel(e);
+		if (energy > 0.0f)
+			level += energy * vfxRoundLightAt(x - e.x, y - e.y, radius, profile, size);
+	}
+	return level;
+}
+
 static void drawExplosionFrame(const Explosion& e, const GameplayAnim& clip, const C2D_Image* images,
                                float x, float y, const C2D_ImageTint* tint)
 {
@@ -101,44 +132,57 @@ static void drawExplosionFrame(const Explosion& e, const GameplayAnim& clip, con
 	const C2D_Image image = images[step.rect];
 	const float side = e.flip ? -1.0f : 1.0f;
 	C2D_DrawImageAt(image, x + (step.centerX2 * side - image.subtex->width) * 0.5f,
-	                y + (step.centerY2 - image.subtex->height) * 0.5f, 0.0f, tint, side);
+	                y + (step.centerY2 - image.subtex->height) * 0.5f, e.depth, tint, side);
 }
 
-void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2D_Image radialLight)
+void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2D_Image radialLight, bool writeDepth)
 {
 	const GameplayAnim& clip = gameplayAnims[ENEMY_EXPLOSION];
+	bool depthChanged = false;
 	bool hasLight = false;
 	for (const Explosion& e : s_explosions)
 	{
 		if (!e.active)
 			continue;
+		if (!writeDepth && !depthChanged)
+		{
+			// The transparent cel margins and halo must leave later particles visible.
+			C2D_Flush();
+			C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+			depthChanged = true;
+		}
 		drawExplosionFrame(e, clip, images, roundf(e.x + offsetX), roundf(e.y + offsetY), nullptr);
-		hasLight |= e.lit && e.frame < 8;
+		hasLight |= explosionLightLevel(e) > 0.0f;
 	}
-	if (!hasLight)
-		return;
-
-	C2D_Flush();
-	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
-	constexpr float RADIUS = 64.0f;
-	for (const Explosion& e : s_explosions)
+	if (hasLight)
 	{
-		if (!e.active || !e.lit || e.frame >= 8)
-			continue;
-		const float x = roundf(e.x + offsetX);
-		const float y = roundf(e.y + offsetY);
-		// SelfLight and BackLight halve at frames 6 and 7 and turn off at 8.
-		const float energy = e.frame < 6 ? 1.0f : e.frame == 6 ? 0.5f : 0.25f;
-		C2D_ImageTint tint;
-		C2D_PlainImageTint(&tint, C2D_Color32(248, 232, 184, (u8)(36.0f * energy)), 1.0f);
-		C2D_DrawImageAt(radialLight, x - RADIUS, y - RADIUS, 0.0f, &tint,
-		                2.0f * RADIUS / radialLight.subtex->width, 2.0f * RADIUS / radialLight.subtex->height);
-		C2D_AlphaImageTint(&tint, energy);
-		drawExplosionFrame(e, clip, images, x, y, &tint);
+		C2D_Flush();
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+		constexpr float RADIUS = 64.0f;
+		for (const Explosion& e : s_explosions)
+		{
+			const float energy = explosionLightLevel(e);
+			if (energy == 0.0f)
+				continue;
+			const float x = roundf(e.x + offsetX);
+			const float y = roundf(e.y + offsetY);
+			C2D_ImageTint tint;
+			C2D_PlainImageTint(&tint, C2D_Color32(248, 232, 184, (u8)(36.0f * energy)), 1.0f);
+			C2D_DrawImageAt(radialLight, x - RADIUS, y - RADIUS, e.depth, &tint,
+			                2.0f * RADIUS / radialLight.subtex->width, 2.0f * RADIUS / radialLight.subtex->height);
+			C2D_AlphaImageTint(&tint, energy);
+			drawExplosionFrame(e, clip, images, x, y, &tint);
+		}
+		C2D_Flush();
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 	}
-	C2D_Flush();
-	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
-	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+	else if (depthChanged)
+	{
+		C2D_Flush();
+	}
+	if (depthChanged)
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
 void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet)
@@ -281,6 +325,8 @@ void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
 void vfxSpawnParticle(float x, float y, float vx, float vy, float gravity, float life,
                       u32 initialColor, u32 finalColor, VfxParticleStyle style, VfxParticleAnimation animation)
 {
+	if (vfxIsDust(static_cast<int>(style)) && !gameStateOptions().environmentParticles)
+		return;
 	// Ambient particles yield their pool space to gameplay effects.
 	if (Vfx* v = freeVfx())
 		*v = { 1, static_cast<int>(style), x, y, vx, vy, life, 0.0f, 0, 0, life, gravity,

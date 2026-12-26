@@ -206,12 +206,7 @@ void reset(int checkpoint)
 void update(const Player* player, float dt, int checkpoint)
 {
 	s_checkpoint = checkpoint;
-	if (player->hp <= 0)
-	{
-		s_enemyFlameVolume = 0.0f;
-		return;
-	}
-	if (spawnsEnabled())
+	if (player->hp > 0 && spawnsEnabled())
 	{
 		spawnTank(COLLECTIBLE_HEART, SPACE_HEART_X, SPACE_HEART_Y, s_heartSpawned);
 		spawnTank(COLLECTIBLE_ETANK, SPACE_ETANK_X, SPACE_ETANK_Y, s_etankSpawned);

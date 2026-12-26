@@ -33,12 +33,16 @@ constexpr float JUMP_VELOCITY = -900.0f;
 constexpr float FLIGHT_SPEED = 650.0f;
 constexpr float FLIGHT_DISTANCE = 650.0f;
 constexpr float HEIGHT_LIMIT = 1000.0f;
-constexpr float FLOOR_ORIGIN = AB_FLOOR_Y - AB_BODY.y - AB_BODY.halfH;
 constexpr float WIND_PUSH_SPEED = 183.0f;
 constexpr WalkerBody BODY = { AB_BODY.halfW, (int)(2 * AB_BODY.halfH), AB_BODY.y + AB_BODY.halfH, 0.0f };
 // air_boss.gd changes enemySound12's pitch for each combination of altitude and side.
 constexpr SfxId FLY_SOUNDS[] = { SFX_AIR_BOSS_FLY_LOW_RIGHT, SFX_AIR_BOSS_FLY_LOW_LEFT,
                                 SFX_AIR_BOSS_FLY_HIGH_RIGHT, SFX_AIR_BOSS_FLY_HIGH_LEFT };
+
+float floorOrigin()
+{
+	return boss.arena.floorY - AB_BODY.y - AB_BODY.halfH;
+}
 
 uint32_t rng;
 
@@ -68,12 +72,13 @@ void fall(float dt, float gravity = GRAVITY)
 
 void spawn()
 {
-	boss.x = AB_SPAWN_X;
-	boss.y = AB_SPAWN_Y;
+	boss.x = boss.arena.spawnX;
+	boss.y = boss.arena.spawnY;
 	boss.body = { AB_FALLING, 0, 0 };
 	enter(Phase::Arrival);
-	air::gimmicks::dropPlatforms();
-	if (!boss.dialogSeen)
+	if (!boss.rematch)
+		air::gimmicks::dropPlatforms();
+	if (!boss.dialogSeen && !boss.rematch)
 		audioSetBgm(9); // PreBossBattleSong.
 }
 
@@ -114,14 +119,14 @@ void intro()
 	if (boss.body.id == AB_INTRO && boss.body.frame == 7)
 		animPlay(boss.body, AB_IDLE);
 	advance(boss.body);
-	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.bar))
+	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.bar, boss.arena.bgmTrack))
 		enter(Phase::Fight);
 }
 
 void enterAirIdle(const Player& player)
 {
 	const float target = player.x - AIR_PLAYER_ORIGIN_X + 14.0f;
-	boss.x = target > AB_SPAWN_X + 10.0f ? AB_SPAWN_X : fmaxf(target, AB_SPAWN_X - 255.0f);
+	boss.x = target > boss.arena.spawnX + 10.0f ? boss.arena.spawnX : fmaxf(target, boss.arena.spawnX - 255.0f);
 	boss.vy = 0.0f;
 	boss.grounded = false;
 	act(Action::IdleInAir);
@@ -234,7 +239,7 @@ void rise(const Player& player, float dt)
 	animPlay(boss.body, AB_IN_AIR_JUMP);
 	boss.vy += (JUMP_VELOCITY - boss.vy) * 0.8f;
 	fall(dt, 0.0f);
-	if (FLOOR_ORIGIN - boss.y > HEIGHT_LIMIT)
+	if (floorOrigin() - boss.y > HEIGHT_LIMIT)
 		enterAirIdle(player);
 }
 
@@ -255,7 +260,7 @@ void chooseAirAction()
 void land(const Player& player, float dt)
 {
 	fall(dt);
-	if (!boss.grounded && FLOOR_ORIGIN - boss.y > 50.0f)
+	if (!boss.grounded && floorOrigin() - boss.y > 50.0f)
 	{
 		animPlay(boss.body, AB_FALLING);
 		return;
@@ -277,8 +282,8 @@ void startFly()
 {
 	const unsigned course = randomBelow(4);
 	const bool fromRight = course % 2 == 0;
-	boss.x = AB_SPAWN_X + (fromRight ? 200.0f : -500.0f);
-	boss.y = FLOOR_ORIGIN + (course < 2 ? 15.0f : -10.0f);
+	boss.x = boss.arena.spawnX + (fromRight ? 200.0f : -500.0f);
+	boss.y = floorOrigin() + (course < 2 ? 15.0f : -10.0f);
 	boss.direction = fromRight ? -1 : 1;
 	boss.flyingHurtbox = true;
 	boss.beam = Beam::Flying;
@@ -297,7 +302,7 @@ void fly(const Player& player, float dt)
 		                 C2D_Color32(216, 250, 255, 155), C2D_Color32(216, 250, 255, 0));
 	if (fabsf(boss.x - boss.flyStartX) > FLIGHT_DISTANCE)
 	{
-		boss.y = FLOOR_ORIGIN - HEIGHT_LIMIT;
+		boss.y = floorOrigin() - HEIGHT_LIMIT;
 		enterAirIdle(player);
 	}
 }
@@ -376,7 +381,8 @@ void updateDeath()
 {
 	if (bossDeathFinished())
 	{
-		gameStateDefeatBoss(MAV_AIR, false);
+		if (!boss.rematch)
+			gameStateDefeatBoss(MAV_AIR, false);
 		enter(Phase::Exit);
 		return;
 	}
@@ -389,7 +395,7 @@ void updateDeath()
 		vfxSpawnDebris(AB_SWORD_RIGHT_RECT, boss.x + 26.0f, boss.y + 9.0f, 1, DEBRIS_AIR_BOSS);
 	}
 	if (boss.body.frame == 2)
-		bossDeathStart(boss.x, boss.y);
+		bossDeathStart(boss.x, boss.y, 330, 48, true, true, !boss.rematch);
 }
 
 collision::Rect bounds(const AirBossBox& box, float localX)
@@ -413,6 +419,7 @@ void reset()
 	bindShots();
 	const bool dialogSeen = boss.dialogSeen;
 	boss = {};
+	boss.arena = { AB_SPAWN_X, AB_SPAWN_Y, AB_FLOOR_Y, 7 };
 	boss.dialogSeen = dialogSeen;
 	boss.hp = MAX_HP;
 	boss.direction = AB_BODY_POSE.flip ? 1 : -1;
@@ -420,6 +427,31 @@ void reset()
 	boss.smokeAnim = vfxFindAnim("dashSmoke");
 	rng = (uint32_t)svcGetSystemTick();
 }
+
+void startRematch(const RematchArena& arena)
+{
+	bossDeathReset();
+	reset();
+	boss.arena = arena;
+	boss.rematch = true;
+	boss.dialogSeen = true;
+	audioStopLoops();
+	audioSetBgm(-1);
+	enter(Phase::Warning);
+}
+
+void clearRematch()
+{
+	audioStopLoops();
+	clearShots();
+	enemyShotsBindExtra(SHOT_AIR_SWORD, nullptr, 0);
+	boss = {};
+	boss.arena = { AB_SPAWN_X, AB_SPAWN_Y, AB_FLOOR_Y, 7 };
+}
+
+bool rematchSpawned() { return boss.rematch && boss.phase >= Phase::Arrival && boss.phase < Phase::Dying; }
+bool rematchStartedDying() { return boss.rematch && boss.phase == Phase::Dying; }
+bool rematchFinished() { return boss.rematch && boss.phase == Phase::Exit; }
 
 void overrideInput(PlayerInput& input, const Player& player)
 {
@@ -462,7 +494,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 	switch (boss.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && player.x - AIR_PLAYER_ORIGIN_X > AB_RUN_IN_X)
+			if (!boss.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && player.x - AIR_PLAYER_ORIGIN_X > AB_RUN_IN_X)
 			{
 				if (player.x - AIR_PLAYER_ORIGIN_X < AB_WARNING_X)
 				{

@@ -16,8 +16,8 @@
 namespace weapons {
 namespace {
 
-constexpr int STANDARD_DAMAGE = 4;
-constexpr int CHARGED_DAMAGE = 10;
+constexpr int STANDARD_DAMAGE = 12;
+constexpr int CHARGED_DAMAGE = 16;
 constexpr int STANDARD_AMMO_COST = 2;
 constexpr int CHARGED_AMMO_COST = 2;
 
@@ -32,45 +32,29 @@ constexpr float CHARGED_GRAVITY = 350.0f;
 constexpr float CHARGED_RISE_TIME = 0.15f;
 constexpr float CHARGED_LIFE = 5.0f;
 constexpr float CHARGED_SMALL_HIT = 12.0f;
-constexpr float CHARGED_BLAST_HIT = 160.0f;
-constexpr float CHARGED_HIT_TIME = 4.0f / 17.0f;
-
-constexpr u32 SAND_BRIGHT = C2D_Color32(242, 239, 228, 255);
-constexpr u32 SAND_GOLD = C2D_Color32(217, 190, 107, 255);
-constexpr u32 SAND_FADE = C2D_Color32(161, 133, 39, 0);
+constexpr float CHARGED_BLAST_HIT = 196.0f; // CollisionShapeLarge radius of 98 px.
+constexpr float CHARGED_HIT_TIME = (1.0f + 1.0f + 6.0f) / 17.0f;
 
 int s_startAnim;
 int s_hitAnim;
-int s_blastAnim;
 int s_chargedAnim;
 int s_chargedHitAnim;
 
-void spawnBlastSand(float x, float y)
-{
-	for (int i = 0; i < 12; ++i)
-	{
-		const float a = (float)i * (6.2831853f / 12.0f);
-		const float speed = (i & 1) ? 360.0f : 250.0f;
-		vfxSpawnParticle(x, y, cosf(a) * speed, sinf(a) * speed, 0.0f, 0.18f,
-		                 (i & 1) ? SAND_BRIGHT : SAND_GOLD, SAND_FADE);
-	}
-}
-
-void detonateCharged(PlayerShot& shot)
+void detonateCharged(PlayerShot& shot, bool protectedTarget = false)
 {
 	shot.hit = 1;
 	shot.vx = 0.0f;
 	shot.vy = 0.0f;
-	shot.angle = 0.0f;
 	shot.anim = shot.hitAnim;
 	shot.frame = 0;
 	shot.frameTimer = 0.0f;
-	shot.life = fminf(shot.life, CHARGED_HIT_TIME);
+	shot.life = CHARGED_HIT_TIME;
+	shot.landTimer = 0.0f; // Elapsed time since the impact.
 	shot.hitW = CHARGED_BLAST_HIT;
 	shot.hitH = CHARGED_BLAST_HIT;
 	shot.drawOffsetY = -5.0f;
-	spawnBlastSand(shot.x, shot.y);
-	audioPlaySfx(SFX_LEMON);
+	audioPlaySfx(protectedTarget ? SFX_DEFLECT : SFX_ENEMY_SHOT_FIRED);
+	audioPlaySfx(SFX_DESERT_BOSS_BLAST);
 	cameraShake(2.5f);
 
 	// Apply the expanded blast radius to every target in range.
@@ -127,7 +111,6 @@ bool desertShootCharged(Player* p)
 	shot->anim = shot->startAnim = s_startAnim;
 	shot->flyAnim = s_chargedAnim;
 	shot->hitAnim = s_chargedHitAnim;
-	shot->fallAnim = s_blastAnim;
 	shot->life = CHARGED_LIFE;
 	shot->delay = START_DELAY;
 	shot->landTimer = CHARGED_RISE_TIME; // Counts down the initial upward arc.
@@ -187,6 +170,7 @@ bool updateCharged(PlayerShot& shot, float dt)
 {
 	if (shot.hit)
 	{
+		shot.landTimer += dt;
 		vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
 		return true;
 	}
@@ -229,28 +213,38 @@ bool updateCharged(PlayerShot& shot, float dt)
 	     shot.y > (float)cameraBottom() + 48.0f))
 		return false;
 
+	constexpr float radius = CHARGED_SMALL_HIT * 0.5f;
 	const bool hitSolid = s_targetsEnabled
-		? (stageSolidPixel((int)floorf(shot.x), (int)floorf(shot.y)) != 0)
-		: (s_demoSolid && s_demoSolid(shot.x, shot.y, CHARGED_SMALL_HIT * 0.5f));
+		? stageBoxSolid(shot.x - radius, shot.y - radius, shot.x + radius, shot.y + radius)
+		: (s_demoSolid && s_demoSolid(shot.x, shot.y, radius));
 	if (hitSolid)
 	{
 		detonateCharged(shot);
 		return true;
 	}
 
-	if (!shot.deflected)
+	if (shot.deflected)
+		return true;
+	if (s_targetsEnabled)
 	{
-		bool struck = false;
-		if (s_targetsEnabled)
-			struck = hitTargets(shot, fromX, shot.x);
-		else if (s_demoTarget && s_demoTarget(shot.x, shot.y, CHARGED_SMALL_HIT * 0.5f))
-			struck = true;
-		if (struck)
+		// The orb triggers a single explosion on contact. The explosion's area, not
+		// the approach sweep, applies damage to the targets it overlaps.
+		BusterSweep contact = {};
+		contact.fromX = fromX;
+		contact.toX = shot.x;
+		contact.y = shot.y;
+		contact.halfW = contact.halfH = CHARGED_SMALL_HIT * 0.5f;
+		contact.weapon = shot.weapon;
+		contact.shotKind = shot.kind;
+		traceWeaponTargets(contact);
+		if (contact.target != BUSTER_NO_TARGET)
 		{
-			detonateCharged(shot);
-			return true;
+			shot.x = contact.impactX;
+			detonateCharged(shot, contact.armored);
 		}
 	}
+	else if (s_demoTarget && s_demoTarget(shot.x, shot.y, CHARGED_SMALL_HIT * 0.5f))
+		detonateCharged(shot);
 	return true;
 }
 
@@ -260,7 +254,6 @@ void desertWeaponReset()
 {
 	s_startAnim = vfxFindAnim("desertStart");
 	s_hitAnim = vfxFindAnim("desertHit");
-	s_blastAnim = vfxFindAnim("desertBlast");
 	s_chargedAnim = vfxFindAnim("desertCharged");
 	s_chargedHitAnim = vfxFindAnim("desertChargedHit");
 }
@@ -288,7 +281,7 @@ PlayerShot* desertSpawnShot(float x, float y, int direction, float vx, float vy)
 	shot->hitW = STANDARD_HIT_W;
 	shot->hitH = STANDARD_HIT_H;
 
-	audioPlaySfx(SFX_LEMON);
+	audioPlaySfx(SFX_DESERT_BOSS_BLAST);
 	cameraShake(1.0f);
 	return shot;
 }

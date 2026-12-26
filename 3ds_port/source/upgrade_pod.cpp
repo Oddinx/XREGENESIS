@@ -40,7 +40,8 @@ C3D_Tex s_texture;
 Tex3DS_SubTexture s_sub[sizeof(POD_RECTS) / sizeof(POD_RECTS[0])];
 Phase s_phase;
 int s_ticks;
-bool s_introSeen, s_affordable, s_cainVisible, s_lightningVisible, s_purchasePending, s_victorySound;
+bool s_active, s_introSeen, s_affordable, s_cainVisible, s_lightningVisible, s_paymentPending, s_victorySound;
+bool s_freeInstall;
 const char* s_demoPose;
 SpriteAnim s_body, s_top, s_cain, s_lightning, s_beam;
 
@@ -62,10 +63,10 @@ bool isInstalled()
 
 void refundPendingPurchase()
 {
-	if (s_purchasePending)
+	if (s_paymentPending)
 	{
 		gameState.chipsSpent -= s_def->cost;
-		s_purchasePending = false;
+		s_paymentPending = false;
 	}
 }
 
@@ -120,8 +121,9 @@ void updateCain()
 
 void startInstallation(Player& player)
 {
-	gameState.chipsSpent += s_def->cost;
-	s_purchasePending = true;
+	s_paymentPending = !gameState.debugAllChips && !s_freeInstall;
+	if (s_paymentPending)
+		gameState.chipsSpent += s_def->cost;
 	player.x = s_def->x + s_def->installOffsetX;
 	player.y = ceilf(s_def->y + PEDESTAL.top);
 	player.vx = player.vy = 0.0f;
@@ -144,9 +146,9 @@ void updateInstallation(int playerFrame)
 	if (s_ticks == BOLT_TICK)
 	{
 		gameState.upgradesUnlocked |= s_def->upgrade;
-		s_purchasePending = false;
-		if (s_def->onInstall)
-			s_def->onInstall();
+		if (s_paymentPending && s_def->onPaidInstall)
+			s_def->onPaidInstall();
+		s_paymentPending = false;
 		animPlay(s_lightning, POD_LIGHTNING);
 		s_lightningVisible = true;
 		audioPlaySfx(SFX_UPGRADE_BOLT);
@@ -206,9 +208,22 @@ bool upgradePodLoad(const UpgradePodDef& def)
 		};
 	}
 	s_def = &def;
+	s_active = true;
+	s_freeInstall = false;
 	s_introSeen = false;
 	upgradePodReset();
 	return true;
+}
+
+void upgradePodSetActive(bool active, bool freeInstall)
+{
+	s_active = active;
+	s_freeInstall = freeInstall;
+}
+
+bool upgradePodActive()
+{
+	return s_def && s_active;
 }
 
 void upgradePodExit()
@@ -219,6 +234,7 @@ void upgradePodExit()
 		C3D_TexDelete(&s_texture);
 	}
 	s_def = nullptr;
+	s_active = false;
 }
 
 void upgradePodReset()
@@ -237,7 +253,7 @@ void upgradePodReset()
 
 bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 {
-	if (!s_def)
+	if (!s_def || !s_active)
 		return false;
 	const bool bodyDone = advance(s_body);
 	advance(s_top);
@@ -285,7 +301,7 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 				enterPhase(s_affordable ? Phase::Ready : Phase::Unavailable);
 			break;
 		case Phase::Unavailable:
-			if (!podOnScreen())
+			if (gameState.debugAllChips || !podOnScreen())
 			{
 				animPlay(s_body, POD_IDLE);
 				enterPhase(Phase::Idle);
@@ -312,7 +328,7 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 
 const char* upgradePodPlayerAnim()
 {
-	if (!s_def)
+	if (!s_def || !s_active)
 		return nullptr;
 	switch (s_phase)
 	{
@@ -325,7 +341,7 @@ const char* upgradePodPlayerAnim()
 
 bool upgradePodSolids(collision::Rect (&rects)[UPGRADE_POD_SOLID_COUNT])
 {
-	if (!s_def)
+	if (!s_def || !s_active)
 		return false;
 	rects[0] = worldRect(PEDESTAL);
 	rects[1] = worldRect(CANOPY);
@@ -334,7 +350,7 @@ bool upgradePodSolids(collision::Rect (&rects)[UPGRADE_POD_SOLID_COUNT])
 
 void upgradePodDraw(float ox, float oy, UpgradePodShellDraw drawShell)
 {
-	if (!s_def)
+	if (!s_def || !s_active)
 		return;
 	const float x = ox + s_def->x, y = oy + s_def->y;
 	if (s_cainVisible)
@@ -346,7 +362,7 @@ void upgradePodDraw(float ox, float oy, UpgradePodShellDraw drawShell)
 
 void upgradePodDrawEffects(float ox, float oy)
 {
-	if (!s_def)
+	if (!s_def || !s_active)
 		return;
 	const float x = ox + s_def->x, y = oy + s_def->y;
 	if (s_phase == Phase::Installing && s_ticks < BEAM_END_TICKS)

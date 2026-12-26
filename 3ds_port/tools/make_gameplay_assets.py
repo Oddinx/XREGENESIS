@@ -103,7 +103,8 @@ def health_frame():
     return frame
 
 
-def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulative_timing=(), transform=None):
+def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulative_timing=(), transform=None,
+                    canvas_margins=()):
     images = {}
     steps = []
     animations = []
@@ -119,7 +120,9 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                 key = re.search(r'id="([^"]+)"', name)[1]
                 asset = resources[re.search(r'atlas = ExtResource\("([^"]+)"\)', body)[1]]
                 rect = tuple(map(int, re.search(r'region = Rect2\(([^)]+)\)', body)[1].split(", ")))
-                rectangles[key] = (asset, rect)
+                margin = re.search(r'^margin = Rect2\(([^)]+)\)', body, re.M) if path in canvas_margins else None
+                margins = tuple(map(int, margin[1].split(", "))) if margin else (0, 0, 0, 0)
+                rectangles[key] = (asset, rect, margins)
             elif name.startswith('sub_resource type="SpriteFrames"') or name == "resource":
                 resource_id = re.search(r'id="([^"]+)"', name)[1] if name != "resource" else ""
 
@@ -141,7 +144,7 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                         index = -1
                         center_x2 = center_y2 = 0
                         if texture:
-                            asset, (x, y, w, h) = rectangles[texture]
+                            asset, (x, y, w, h), (mx, my, mw, mh) = rectangles[texture]
                             if asset not in images:
                                 with Image.open(SOURCE / asset) as src:
                                     images[asset] = src.convert("RGBA")
@@ -158,6 +161,8 @@ def pack_animations(atlas, scenes, trim=False, *, ticks_per_second=60, cumulativ
                                     center_x2 = left + right - w
                                     center_y2 = top + bottom - h
                                     frame = frame.crop(bounds)
+                            center_x2 += 2 * mx - mw
+                            center_y2 += 2 * my - mh
                             index = atlas.add(frame)
                         exact_ticks = float(duration) * ticks_per_second / float(speed)
                         if path in cumulative_timing:

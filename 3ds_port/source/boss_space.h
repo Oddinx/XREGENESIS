@@ -6,9 +6,22 @@
 
 namespace space::boss {
 
+struct RematchArena
+{
+	float spawnX, spawnY;
+	float floorY, ceilingY;
+	float wallLeft, wallRight;
+	int bgmTrack;
+};
+
 bool load();
 void exit();
 void reset();
+void startRematch(const RematchArena& arena);
+void clearRematch();
+bool active();
+bool rematchStartedDying();
+bool rematchFinished();
 void overrideInput(PlayerInput& input, const Player& player);
 bool locksControls();
 bool warningActive();

@@ -5,8 +5,10 @@
 
 #include "audio.h"
 #include "box_hit.h"
+#include "box_stack.h"
 #include "camera.h"
 #include "collision_rect.h"
+#include "enemy_system.h"
 #include "pickups.h"
 #include "props.h"
 #include "sigma1_enemies.h"
@@ -26,6 +28,7 @@ bool destroyablePlatformGone[DESTROYABLE_PLATFORM_COUNT];
 ExplodingSpike explodingSpikes[EXPLODING_SPIKE_COUNT];
 PipeSmoke pipeSmokes[PIPE_SMOKE_COUNT];
 SearchLightState searchLights[SEARCH_LIGHT_COUNT];
+VfxStream arenaSandStream;
 
 namespace {
 
@@ -34,7 +37,6 @@ using collision::Rect;
 constexpr float STEP = 1.0f / 60.0f;
 constexpr float PI = 3.14159265f;
 constexpr float SOLID_MARGIN = 80.0f;
-constexpr float BOX_UPDATE_MARGIN = 224.0f;
 constexpr float BOX_GRAVITY = 980.0f, BOX_MAX_FALL = 600.0f;
 constexpr int SMALL_BOX_HP = 4, LARGE_BOX_HP = 8, LARGE_BOX_FUSE = 12;
 
@@ -101,8 +103,12 @@ Rect pixelRect(const Rect& rect)
 Rect vicinityOf(const Player& player)
 {
 	const Rect body = collision::playerRect(player);
-	return { body.left - SOLID_MARGIN, body.top - SOLID_MARGIN,
-	         body.right + SOLID_MARGIN, body.bottom + SOLID_MARGIN };
+	return {
+		fminf(body.left - SOLID_MARGIN, cameraLeft() - ENEMY_DESPAWN_MARGIN),
+		fminf(body.top - SOLID_MARGIN, cameraTop() - ENEMY_DESPAWN_MARGIN),
+		fmaxf(body.right + SOLID_MARGIN, cameraRight() + ENEMY_DESPAWN_MARGIN),
+		fmaxf(body.bottom + SOLID_MARGIN, cameraBottom() + ENEMY_DESPAWN_MARGIN),
+	};
 }
 
 bool isLargeBox(int i) { return i >= SMALL_BOX_COUNT; }
@@ -215,19 +221,17 @@ void bindAllSolids(const Rect& vicinity)
 
 int boxFloor(const Rect& prev, int solved)
 {
-	int floor = STAGE_NO_ROW;
-	for (int i = 0; i < solved; ++i)
-	{
-		const int support = s_boxOrder[i];
-		if (boxes[support].gone)
-			continue;
-		const Rect below = boxBody(support);
-		if (below.top > prev.top && below.bottom > prev.bottom && below.left < prev.right && below.right > prev.left)
-			floor = std::min(floor, int(below.top));
-	}
-	for (int x = int(prev.left); x < int(prev.right); ++x)
-		floor = std::min(floor, worldColumnFloor(x, int(prev.bottom)));
-	return floor;
+	return boxStack::supportFloor(prev, s_boxOrder, solved, [](int idx) {
+		return boxes[idx].gone ? Rect{} : boxBody(idx);
+	});
+}
+
+void separateBoxes()
+{
+	boxStack::separateHorizontally(
+		BOX_COUNT,
+		[](int idx) { return boxes[idx].gone ? Rect{} : boxBody(idx); },
+		[](int idx, float dx) { boxes[idx].pos.x += dx; boxes[idx].settled = false; });
 }
 
 void pushPlayerWithBox(Player& player, int index, const Rect& before, const Rect& after)
@@ -279,8 +283,7 @@ void stepBoxes(Player* player, const Rect& vicinity)
 		}
 		if (box.settled)
 			continue;
-		if (player && (fabsf(box.pos.x - player->x) > BOX_UPDATE_MARGIN ||
-		               fabsf(box.pos.y - player->y) > BOX_UPDATE_MARGIN))
+		if (player && !collision::overlap(boxBody(i), vicinity))
 			continue;
 		const Rect before = boxBody(i);
 		const int floor = boxFloor(before, order);
@@ -473,6 +476,35 @@ void pushPlayerWithWall(Player& player, int index, const Rect& before, const Rec
 	}
 }
 
+void crushWithMovingWall(int index)
+{
+	const MovingWallSpawn& s = movingWallSpawns[index];
+	const float y = movingWalls[index].y;
+	// moving_wall_vertical.gd: Area2D (collision_mask = 72) kills any body with enemy_health.
+	if (enemySystemSet())
+	{
+		const Rect killZone = translated(s.killArea, s.pos.x, y);
+		for (Enemy& e : enemyPool)
+		{
+			if (!e.active || e.type == ENEMY_RIDE_ARMOR || e.type == ENEMY_EXPLODING_PLATFORM)
+				continue;
+			const EnemyHurtBox box = enemyHurtBox(e);
+			const Rect rect = { box.x - box.halfW, box.y - box.halfH, box.x + box.halfW, box.y + box.halfH };
+			if (collision::overlap(killZone, rect))
+				enemyKill(e);
+		}
+	}
+	// large_box.gd: touching a MovingWall triggers _enemy_dying().
+	const Rect wall = wallBody(index);
+	for (int b = SMALL_BOX_COUNT; b < BOX_COUNT; ++b)
+	{
+		if (boxes[b].hp <= 0)
+			continue;
+		if (collision::overlap(wall, translated(LARGE_BOX_HURT, boxes[b].pos.x, boxes[b].pos.y)))
+			hit(b, boxes[b].hp, WEAPON_BUSTER);
+	}
+}
+
 void stepMovingWalls(Player& player, const Rect& triggerBody, Point playerOrigin, const Rect& vicinity)
 {
 	for (int i = 0; i < MOVING_WALL_COUNT; ++i)
@@ -511,6 +543,7 @@ void stepMovingWalls(Player& player, const Rect& triggerBody, Point playerOrigin
 			    s_deckCount < DECK_CAPACITY)
 				s_decks[s_deckCount++] = { after.left, after.right, before.top, after.top };
 		}
+		crushWithMovingWall(i);
 	}
 }
 
@@ -657,10 +690,15 @@ void reset(const Player& player, int checkpoint)
 		puff = { PIPE_SMOKE_INITIAL_TICKS, PIPE_SMOKE_INITIAL_TICKS, { PIPE_SMOKE_ANIM, 0, 0, false }, false };
 	for (SearchLightState& sl : searchLights)
 		sl = { 0.0f, 1, checkpoint == 0 };
+	arenaSandStream = { arenaSand.preprocess, arenaSand.preprocess };
 
-	// Settle authored box stacks cleanly before the first gameplay frame.
+	// Depenetrate side-by-side authored columns (RigidBody2D) and settle stacks before frame 0.
+	separateBoxes();
 	const Rect fullWorld = { -32768.0f, -32768.0f, 32768.0f, 32768.0f };
 	for (int step = 0; step < 90; ++step)
+		stepBoxes(nullptr, fullWorld);
+	separateBoxes();
+	for (int step = 0; step < 30; ++step)
 		stepBoxes(nullptr, fullWorld);
 	s_vicinity = vicinityOf(player);
 	bindAllSolids(s_vicinity);
@@ -672,6 +710,8 @@ void update(Player& player, bool worldFrozen, int checkpoint)
 	s_worldFrozen = worldFrozen;
 	if (!loaded())
 		return;
+	arenaSandStream.time += STEP;
+	arenaSandStream.lastEmission = arenaSandStream.time;
 	if (worldFrozen)
 	{
 		worldBindStageDecks(nullptr, 0);

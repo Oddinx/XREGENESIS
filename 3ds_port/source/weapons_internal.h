@@ -66,7 +66,7 @@ bool fireCanCharge();
 
 /* One big fireball and three small ones at the given place, without energy or cooldown.  Gives
  * back the big one, NULL when the pool is full. */
-PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType);
+PlayerShot* fireSpawnVolley(float x, float y, int travel, int shotType, bool underwater = false);
 
 /* One step of a shot of the fire weapon, hit test included.  False when the shot is over. */
 bool fireUpdateShot(PlayerShot& s, const Player*, float dt);
@@ -85,6 +85,7 @@ bool swampCanCharge();
 bool swampUpdateShot(PlayerShot& shot, const Player* player, float dt);
 
 void snowWeaponReset();
+void snowImpact(PlayerShot& shot, float x);
 PlayerShot* snowSpawnShot(float x, float y, int direction, int aim, bool counted);
 void snowShoot(Player* p, const PlayerInput* input, int charge);
 bool snowUpdateShot(PlayerShot& shot, const Player*, float dt);

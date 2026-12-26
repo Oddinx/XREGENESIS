@@ -38,12 +38,25 @@ u32 rng;
 
 float platformX(int platform)
 {
-	return WB_SPAWN_X + (platform >= 4 ? PLATFORM_GAP : 0.0f);
+	return boss.arena.spawnX + (platform >= 4 ? PLATFORM_GAP : 0.0f);
 }
 
 float platformY(int platform)
 {
-	return WB_SPAWN_Y + (1 - platform % 4) * PLATFORM_STEP + WB_PLATFORM_TOP_OFFSET - WB_FEET_Y;
+	return boss.arena.platform1TopY + (1 - platform % 4) * PLATFORM_STEP - WB_FEET_Y;
+}
+
+RematchArena defaultArena()
+{
+	RematchArena a = {
+		WB_SPAWN_X, WB_SPAWN_Y, WB_FLOOR_Y, WB_SPAWN_Y + WB_PLATFORM_TOP_OFFSET, 7, {}
+	};
+	for (int i = 0; i < 3; ++i)
+	{
+		const auto& e = waterBossSlamEmitters[i];
+		a.slamEmitters[i] = { e.x, e.y, e.halfW, e.halfH, e.gravity, e.lifetime, e.amount };
+	}
+	return a;
 }
 
 void phase(Phase next)
@@ -74,11 +87,11 @@ void spawn()
 {
 	// Godot stores spawnPos at platform 1, then places the body on platform 3 in _ready().
 	boss.platform = 3;
-	boss.x = WB_SPAWN_X;
+	boss.x = boss.arena.spawnX;
 	boss.y = platformY(boss.platform);
 	faceArena();
 	startDash(6);
-	if (!boss.dialogSeen)
+	if (!boss.dialogSeen && !boss.rematch)
 		audioSetBgm(9);
 	phase(Phase::Arrival);
 }
@@ -211,10 +224,10 @@ void idle(const Player& player)
 
 void moveToHover(float dt)
 {
-	const float target = WB_SPAWN_X + (boss.direction > 0 ? 85.0f : 110.0f);
+	const float target = boss.arena.spawnX + (boss.direction > 0 ? 85.0f : 110.0f);
 	if ((boss.x - target) * boss.direction < 0.0f)
 	{
-		easeTowards(WB_SPAWN_X + 95.0f, boss.y - 7.0f, dt);
+		easeTowards(boss.arena.spawnX + 95.0f, boss.y - 7.0f, dt);
 		return;
 	}
 	boss.vx = boss.vy = 0.0f;
@@ -257,9 +270,9 @@ void shoot()
 void dive(float dt)
 {
 	boss.vy += (DIVE_SPEED - boss.vy) * 0.5f;
-	if (boss.y + boss.vy * dt < WB_FLOOR_Y - WB_FEET_Y)
+	if (boss.y + boss.vy * dt < boss.arena.floorY - WB_FEET_Y)
 		return;
-	boss.y = WB_FLOOR_Y - WB_FEET_Y;
+	boss.y = boss.arena.floorY - WB_FEET_Y;
 	boss.vy = 0.0f;
 	boss.pinkFlash = false;
 	boss.slamParticleTicks = 1;
@@ -344,7 +357,7 @@ void updateArrival(float dt)
 	}
 	if (!boss.dialogSeen && boss.phase == Phase::Arrival && boss.arrivalDone && boss.ticks >= WB_DIALOG_DELAY_TICKS)
 	{
-		dialogStart(waterBossDialog, sizeof(waterBossDialog) / sizeof(*waterBossDialog), WB_DIALOG_OPENING);
+		dialogStart(waterBossDialog, sizeof(waterBossDialog) / sizeof(*waterBossDialog));
 		phase(Phase::Dialogue);
 	}
 	if (boss.phase == Phase::Dialogue && dialogFinished())
@@ -366,7 +379,7 @@ void updateIntro()
 	if (boss.body.id == WB_INTRO && boss.body.frame >= 8)
 		animPlay(boss.body, WB_IDLE);
 	advance(boss.body);
-	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.shownHp))
+	if (bossHud::updateBarFill(boss.ticks, MAX_HP, boss.shownHp, boss.arena.bgmTrack))
 	{
 		act(Action::Idle, WB_IDLE);
 		phase(Phase::Fight);
@@ -417,6 +430,7 @@ void reset()
 {
 	const bool seen = boss.dialogSeen;
 	boss = {};
+	boss.arena = defaultArena();
 	boss.dialogSeen = seen;
 	boss.hp = MAX_HP;
 	boss.hoverUp = true;
@@ -427,6 +441,33 @@ void reset()
 	clearShots();
 	bindShots();
 }
+
+void startRematch(const RematchArena& arena)
+{
+	bossDeathReset();
+	enemyShotsReset(MAX_WATER_ENEMY_SHOTS);
+	reset();
+	boss.arena = arena;
+	boss.rematch = true;
+	boss.dialogSeen = true;
+	audioStopLoops();
+	audioSetBgm(-1);
+	phase(Phase::Warning);
+}
+
+void clearRematch()
+{
+	audioStopLoops();
+	clearShots();
+	enemyShotsBindExtra(SHOT_WATER_BOSS_ORB, nullptr, 0);
+	enemyShotsReset(MAX_ENEMY_SHOTS);
+	boss = {};
+	boss.arena = defaultArena();
+}
+
+bool warningActive() { return boss.phase == Phase::Warning; }
+bool rematchStartedDying() { return boss.rematch && boss.phase == Phase::Dying; }
+bool rematchFinished() { return boss.rematch && boss.phase == Phase::Exit; }
 
 void overrideInput(PlayerInput& input, const Player&)
 {
@@ -461,7 +502,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 	switch (boss.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && player.y > WB_ENTRY_Y && !doorActive())
+			if (!boss.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && player.y > WB_ENTRY_Y && !doorActive())
 			{
 				phase(Phase::WaitingForGround);
 				enterArena(player);
@@ -494,7 +535,8 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 			updateSlamParticles();
 			if (bossDeathFinished())
 			{
-				gameStateDefeatBoss(MAV_WATER, false);
+				if (!boss.rematch)
+					gameStateDefeatBoss(MAV_WATER, false);
 				phase(Phase::Exit);
 			}
 			break;
@@ -515,10 +557,10 @@ void damagePlayer(Player& player)
 			{ 210.0f, 142.0f, 300.0f, 157.0f },
 		};
 		for (const auto& h : hazards)
-			if (collision::playerBodyOverlaps(player, { WB_SPAWN_X + h.left, WB_SPAWN_Y + h.top,
-			                                          WB_SPAWN_X + h.right, WB_SPAWN_Y + h.bottom }))
+			if (collision::playerBodyOverlaps(player, { boss.arena.spawnX + h.left, boss.arena.spawnY + h.top,
+			                                          boss.arena.spawnX + h.right, boss.arena.spawnY + h.bottom }))
 			{
-				playerDamage(&player, 7, WB_SPAWN_X + (h.left + h.right) * 0.5f);
+				playerDamage(&player, 7, boss.arena.spawnX + (h.left + h.right) * 0.5f);
 				break;
 			}
 	}
@@ -573,7 +615,7 @@ void hit(int, int damage, WeaponId weapon)
 	act(Action::None, WB_DYING);
 	audioStopLoops();
 	phase(Phase::Dying);
-	bossDeathStart(boss.x, boss.y - 20.0f);
+	bossDeathStart(boss.x, boss.y - 20.0f, 330, 48, true, true, !boss.rematch);
 }
 
 } // namespace water::boss

@@ -120,9 +120,7 @@ void reset(int checkpoint)
 void update(const Player* player, float dt, int checkpoint)
 {
 	s_checkpoint = checkpoint;
-	if (player->hp <= 0)
-		return;
-	if (spawnsEnabled())
+	if (player->hp > 0 && spawnsEnabled())
 		spawnSpiders(*player);
 	enemySystemUpdate(*player, dt);
 }

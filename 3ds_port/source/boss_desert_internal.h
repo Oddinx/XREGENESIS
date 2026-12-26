@@ -1,5 +1,6 @@
 #pragma once
 
+#include "boss_desert.h"
 #include "collision_rect.h"
 #include "desert_boss_data.h"
 #include "enemy_shot.h"
@@ -67,10 +68,19 @@ struct Encounter
 	bool sandEmitting, sandTimer;
 	bool weakness, flashActive, flashBig, blastFlashActive;
 	bool newWeapon;
+	RematchArena arena;
+	bool rematch;
 	Baby babies[MAX_BABIES];
 };
 
 extern Encounter subterra;
+
+inline float arenaSpawnX() { return subterra.arena.spawnX; }
+inline float arenaSpawnY() { return subterra.arena.spawnY; }
+inline float arenaLeftX() { return subterra.arena.spawnX - 305.0f; }
+inline float arenaRightX() { return subterra.arena.spawnX; }
+inline float arenaCenterX() { return subterra.arena.spawnX - 153.0f; }
+inline float arenaCenterY() { return subterra.arena.spawnY + 96.0f; }
 
 bool advance(SpriteAnim& anim);
 int randomInt(int lo, int hi);

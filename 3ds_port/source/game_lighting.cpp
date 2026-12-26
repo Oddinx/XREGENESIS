@@ -30,6 +30,7 @@
 #include "pickups.h"
 #include "player.h"
 #include "props.h"
+#include "sigma2_bosses.h"
 #include "stage.h"
 #include "stage_flow.h"
 #include "stage_manager.h"
@@ -278,6 +279,40 @@ void drawFireLights()
 		feDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
 	fireBossDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
 	bossDeathDrawLights((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY), radialLight);
+	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+void drawSigma2Lights()
+{
+	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_NORMAL, TOP_HEIGHT - VIEW_BOTTOM, TOP_WIDTH - VIEW_RIGHT,
+	               TOP_HEIGHT - VIEW_Y, TOP_WIDTH - VIEW_X);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+	C2D_SetTintMode(C2D_TintSolid);
+	const float ox = (float)(VIEW_X - camPixelX);
+	const float oy = (float)(VIEW_Y - camPixelY);
+	if (gameState.lightsEnabled)
+		sigma2::bosses::drawLights(ox, oy, radialLight);
+	bossDeathDrawLights(ox, oy, radialLight);
+	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+void drawSigma3Lights()
+{
+	C2D_Flush();
+	C3D_SetScissor(GPU_SCISSOR_NORMAL, TOP_HEIGHT - VIEW_BOTTOM, TOP_WIDTH - VIEW_RIGHT,
+	               TOP_HEIGHT - VIEW_Y, TOP_WIDTH - VIEW_X);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+	C2D_SetTintMode(C2D_TintSolid);
+	const float ox = (float)(VIEW_X - camPixelX);
+	const float oy = (float)(VIEW_Y - camPixelY);
+	bossDeathDrawLights(ox, oy, radialLight);
 	C2D_Flush();
 	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,

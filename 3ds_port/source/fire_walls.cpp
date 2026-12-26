@@ -5,6 +5,7 @@
 #include "camera.h"
 #include "fire_enemies.h"
 #include "fire_entity_internal.h"
+#include "game_view.h"
 #include "stage.h"
 #include "vfx.h"
 
@@ -317,13 +318,13 @@ void drawWalls(float ox, float oy)
 		(void)height;
 		if (w.small)
 		{
-			drawLoop(FE_BIG_LIGHT, s_tick, w.x + w.dir * 198.0f, w.y, ox, oy, flip);
+			drawLoop(FE_BIG_LIGHT, gameview::fireBgTicks, w.x + w.dir * 198.0f, w.y, ox, oy, flip);
 		}
 		else
 		{
-			drawLoop(FE_BIG_LIGHT, s_tick, w.x + w.dir * 202.0f, w.y, ox, oy, flip);
-			drawLoop(FE_SMALL_LIGHT, s_tick, w.x + (w.dir > 0 ? 204.5f : -204.0f), w.y - 40.0f, ox, oy, flip);
-			drawLoop(FE_SMALL_LIGHT, s_tick, w.x + (w.dir > 0 ? 203.5f : -205.0f), w.y + 40.0f, ox, oy, flip);
+			drawLoop(FE_BIG_LIGHT, gameview::fireBgTicks, w.x + w.dir * 202.0f, w.y, ox, oy, flip);
+			drawLoop(FE_SMALL_LIGHT, gameview::fireBgTicks, w.x + (w.dir > 0 ? 204.5f : -204.0f), w.y - 40.0f, ox, oy, flip);
+			drawLoop(FE_SMALL_LIGHT, gameview::fireBgTicks, w.x + (w.dir > 0 ? 203.5f : -205.0f), w.y + 40.0f, ox, oy, flip);
 			if (w.springs)
 			{
 				const float ys[] = { -47.5f, -16.5f, 16.5f, 47.5f };

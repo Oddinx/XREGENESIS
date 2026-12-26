@@ -12,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import audit_godot_stage as godot
 from ambient_palette import bake_ambient
 from box_assets import pack_box_hit_clip
 from make_gameplay_assets import (ATLAS_SIZE, ROOT, SOURCE, Atlas, find_devkitpro, find_tex3ds,
@@ -432,6 +433,23 @@ def main():
 
     boxes = [n["pos"] for n in points("14")]
     platforms = [n["pos"] for n in points("31")]
+    _, _, level_nodes = godot.parse(LEVEL)
+    _, _, platform_nodes = godot.parse(SOURCE / "scenes/Objects/destroyable_fire_platform.tscn")
+    ray_rows = []
+    for platform in points("31"):
+        ray = level_nodes.get(f'Platforms/{platform["name"]}/RayCast2D')
+        props = platform_nodes["RayCast2D"].props.copy()
+        if ray:
+            props.update(ray.props)
+        assert int(props.get("collision_mask", 1)) == 1
+        start = godot.vec(platform_nodes["RayCast2D"], "position")
+        if ray and "position" in ray.props:
+            start = godot.vec(ray, "position")
+        target = godot.vec(ray if ray and "target_position" in ray.props else platform_nodes["RayCast2D"],
+                           "target_position")
+        assert target[0] != 0, "Platform ray must have a horizontal component"
+        ray_rows.append("    { " + ", ".join(f"{v:.4f}f" for v in (*start, *target)) + " }")
+    platform_ray_rows = ",\n".join(ray_rows)
     doors = [(n["pos"], n["door"]) for n in points("15")]
     doors.sort(key=lambda d: d[0][0], reverse=True)  # first door is the right-most (-712 is the second)
     doors = sorted(doors, key=lambda d: d[1])
@@ -533,6 +551,7 @@ struct FeStep {{ int rect, ticks, centerX2, centerY2; }};
 struct FeAnim {{ int start, count; bool loop; }};
 struct FeSlice {{ int rect, srcX, repeat; }};
 struct FePlacement {{ float x, y; int a, b; }};
+struct FePlatformRay {{ float x, y, dx, dy; }};
 struct FeRectF {{ float left, top, right, bottom; }};
 struct FeDebrisPart {{ int rect, offsetX, offsetY, direction; }};
 
@@ -563,6 +582,10 @@ static const FeAnim feAnims[] =
 {placement("feDoors", doors)}
 {placement("feBoxes", [(p, 0) for p in boxes])}
 {placement("fePlatforms", [(p, 0) for p in platforms])}
+static const FePlatformRay fePlatformRays[] =
+{{
+{platform_ray_rows}
+}};
 // a is the direction, b has bit 0 for springs and bit 1 for spikes.
 {placement("feWalls", walls)}
 {placement("feSmallWalls", small)}

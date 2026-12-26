@@ -28,6 +28,7 @@
 #include "vfx.h"
 
 #include "player_internal.h"
+#include "player_hadouken.h"
 #include "player_kick.h"
 #include "player_punch.h"
 #include "ladder.h"
@@ -62,6 +63,7 @@ void playerResetAt(Player* p, float x, float y)
 	p->canAirJump = (gameState.upgradesUnlocked & UPGRADE_LEG2) != 0;
 	p->wallDir = 1;
 	p->state = p->onGround ? PLAYER_IDLE : PLAYER_FALL;
+	playerHadoukenReset();
 	playerEffectsInit();
 }
 
@@ -72,6 +74,20 @@ void playerHeal(Player* p, int amount)
 
 	int missing = p->maxHp - p->hp;
 	p->hp += amount < missing ? amount : missing;
+}
+
+void playerStartDeath(Player* p)
+{
+	audioSetChargeLoop(false);
+	p->hp = 0;
+	p->deathTimer = PLAYER_DEATH_TICKS;
+	p->state = PLAYER_DEAD;
+	p->vx = p->vy = 0.0f;
+	p->ladder = 0;
+	p->shooting = p->shootTimer = 0;
+	p->hadoukenTicks = 0;
+	p->hadoukenShotPending = false;
+	p->invulnTimer = 0;
 }
 
 bool playerDamage(Player* p, int dmg, float sourceX)
@@ -91,12 +107,11 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 	p->hp -= dmg;
 	p->ladder = 0;
 	p->shooting = p->shootTimer = 0;
+	p->hadoukenTicks = 0;
+	p->hadoukenShotPending = false;
 	if (p->hp <= 0)
 	{
-		p->hp = 0;
-		p->deathTimer = PLAYER_DEATH_FRAMES;
-		p->state = PLAYER_DEAD;
-		p->vx = p->vy = 0.0f;
+		playerStartDeath(p);
 		return true;
 	}
 
@@ -655,11 +670,7 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 	int wasOnGround = p->onGround;
 
 	if (p->hp <= 0)
-	{
-		if (p->deathTimer > 0)
-			p->deathTimer--;
 		return;
-	}
 
 	if (p->invulnTimer > 0)
 		p->invulnTimer--;
@@ -668,6 +679,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 		p->punchTicks = p->punchRecovery = 0;
 		p->kickActive = false;
 		p->kickRecovery = p->kickLandTimer = 0;
+		p->hadoukenTicks = p->hadoukenBuffer = 0;
+		p->hadoukenShotPending = false;
 		p->ladder = 0;
 		p->vx = 0.0f;
 		p->vy = wasOnGround ? 0.0f : fminf(p->vy + PLAYER_GRAVITY * dt, PLAYER_MAX_FALL_SPEED);
@@ -700,6 +713,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 	if (playerUpdatePunch(*p, *input, dt, wasOnGround, prevFeetY))
 		return;
 	if (playerUpdateKick(*p, *input, dt, wasOnGround, prevFeetY))
+		return;
+	if (playerUpdateHadouken(*p, *input, dt, wasOnGround, prevFeetY))
 		return;
 	if (ladderUpdate(*p, *input, dt))
 	{

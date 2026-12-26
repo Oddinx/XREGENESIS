@@ -179,7 +179,7 @@ void fallToSpawnSide(const Player& player, float dt, bool& landed)
 {
 	hide();
 	gravity(dt);
-	s_b.x = player.x > MIDDLE_X ? MIDDLE_X - 125.0f : FB_SPAWN_X;
+	s_b.x = player.x > arenaMiddleX() ? arenaMiddleX() - 125.0f : arenaSpawnX();
 	landed = s_b.onGround;
 }
 
@@ -200,13 +200,13 @@ void actMoveToWall(const Player& player)
 		return;
 	hide();
 	const bool left = wallLeft(), right = wallRight();
-	if ((!left && !right) || s_b.y > WALL_Y)
+	if ((!left && !right) || s_b.y > arenaWallY())
 	{
-		if (s_b.x < MIDDLE_X)
+		if (s_b.x < arenaMiddleX())
 			lerpV(s_b.vx, left ? 0.0f : -FB_WALK_SPEED);
 		else
 			lerpV(s_b.vx, right ? 0.0f : FB_WALK_SPEED);
-		if (s_b.y > WALL_Y)
+		if (s_b.y > arenaWallY())
 			lerpV(s_b.vy, -FB_WALK_SPEED);
 		else
 			s_b.vy = 0.0f;
@@ -214,16 +214,16 @@ void actMoveToWall(const Player& player)
 	}
 	s_b.vx = s_b.vy = 0.0f;
 	s_b.action = Action::SpawnBabies;
-	s_b.y = WALL_Y;
-	if (player.x < MIDDLE_X)
+	s_b.y = arenaWallY();
+	if (player.x < arenaMiddleX())
 	{
 		s_b.flip = true;
-		s_b.x = MIDDLE_X + FB_WALL_RIGHT_OFFSET;
+		s_b.x = arenaMiddleX() + FB_WALL_RIGHT_OFFSET;
 	}
 	else
 	{
 		s_b.flip = false;
-		s_b.x = MIDDLE_X - FB_WALL_LEFT_OFFSET;
+		s_b.x = arenaMiddleX() - FB_WALL_LEFT_OFFSET;
 	}
 	show();
 	setAnim(FB_TELEPORT_WALL_IN);
@@ -235,7 +235,7 @@ void actHover(float dt)
 	if (s_b.anim != FB_TELEPORT_OUT || s_b.pb.frame != 6)
 		return;
 	hide();
-	if (fabsf(s_b.x - MIDDLE_X) < 5.0f && fabsf(s_b.y - OFF_FLOOR_Y) < 5.0f)
+	if (fabsf(s_b.x - arenaMiddleX()) < 5.0f && fabsf(s_b.y - arenaOffFloorY()) < 5.0f)
 	{
 		s_b.vx = s_b.vy = 0.0f;
 		setAnim(FB_TELEPORT_IN_HOVER);
@@ -244,20 +244,20 @@ void actHover(float dt)
 		s_b.action = Action::StartIdleHover;
 		return;
 	}
-	if (s_b.x < MIDDLE_X)
+	if (s_b.x < arenaMiddleX())
 		lerpV(s_b.vx, FB_WALK_SPEED);
-	else if (s_b.x > MIDDLE_X)
+	else if (s_b.x > arenaMiddleX())
 		lerpV(s_b.vx, -FB_WALK_SPEED);
-	if (s_b.y < OFF_FLOOR_Y)
+	if (s_b.y < arenaOffFloorY())
 		lerpV(s_b.vy, FB_WALK_SPEED);
-	else if (s_b.y > OFF_FLOOR_Y)
+	else if (s_b.y > arenaOffFloorY())
 		lerpV(s_b.vy, -FB_WALK_SPEED);
 	(void)dt;
 }
 
 void actHoverAttack(const Player& player)
 {
-	const int dir = player.x < MIDDLE_X ? -1 : 1;
+	const int dir = player.x < arenaMiddleX() ? -1 : 1;
 	hoverShot(dir);
 	s_b.attackDir = dir;
 	const bool alt = (dir == -1) == s_b.flip;
@@ -316,7 +316,7 @@ void actFireBlast()
 	if (s_b.blastActT == 0)
 	{
 		s_b.blastActT = ticks(FB_TIMER_FIRE_BLAST_ACTION_TIMER);
-		s_b.blastDir = s_b.x > MIDDLE_X ? -1 : 1;
+		s_b.blastDir = s_b.x > arenaMiddleX() ? -1 : 1;
 	}
 	if (s_b.blastT == 0)
 		s_b.blastT = ticks(FB_TIMER_FIRE_BLAST_TIMER);
@@ -366,7 +366,7 @@ static float groundRow()
 	for (int column : columns)
 	{
 		const int row = worldColumnFloor(column, start);
-		if (row >= 0 && row != STAGE_NO_ROW && (float)row < best)
+		if (row != STAGE_NO_ROW && (float)row < best)
 			best = (float)row;
 	}
 	return best;

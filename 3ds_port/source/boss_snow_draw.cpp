@@ -35,9 +35,9 @@ C2D_Image image(int rect)
 	return bossImage(rect);
 }
 
-bool load()
+bool load(TextureMemory memory)
 {
-	if (!texLoad("romfs:/boss_snow.t3x", texture, TextureMemory::Vram))
+	if (!texLoad("romfs:/boss_snow.t3x", texture, memory))
 		return false;
 	for (int i = 0; i < RECT_COUNT; ++i)
 	{
@@ -109,6 +109,81 @@ void draw(float ox, float oy)
 	{
 		C2D_PlainImageTint(&tint, C2D_Color32(180, 220, 255, 169), 0.5f);
 		drawSprite(tundrion.flash, tundrion.flashX + ox, tundrion.flashY + oy, false, &tint, 0.0f, 0.495f);
+	}
+}
+
+void drawLights(float ox, float oy, C2D_Image radialLight)
+{
+	if (tundrion.phase < Phase::Appear || tundrion.phase == Phase::Exit)
+		return;
+	auto glow = [&](float wx, float wy, float r, u32 color) {
+		const float sx = wx + ox, sy = wy + oy;
+		if (sx + r < -8.0f || sx - r > 408.0f || sy + r < -8.0f || sy - r > 248.0f)
+			return;
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, color, 1.0f);
+		C2D_DrawImageAt(radialLight, sx - r, sy - r, 0.0f, &tint,
+		                2.0f * r / radialLight.subtex->width, 2.0f * r / radialLight.subtex->height);
+	};
+	// snow_boss.tscn + snow_boss.gd (_glow_light_on_frame_changed): GlowLight & GlowLight2 (111,233,233).
+	if (!tundrion.hidden && !bossDeathSpriteHidden())
+	{
+		const float d = (float)(-tundrion.direction);
+		const int f = tundrion.body.frame;
+		bool on = false;
+		float x1 = -37.0f, y1 = -26.0f, x2 = 12.0f, y2 = -71.0f;
+		switch (tundrion.body.id)
+		{
+			case SNB_IDLE:
+			case SNB_INTRO:
+				on = true;
+				break;
+			case SNB_DYING:
+				on = f <= 2;
+				break;
+			case SNB_STRAIGHT_SHOT:
+				on = true;
+				if (f >= 2 && f <= 4) { x1 = -55.0f; y1 = -53.0f; x2 = -8.0f; y2 = -71.0f; }
+				break;
+			case SNB_UP_SHOT:
+				on = true;
+				if (f >= 2 && f <= 4) { x1 = -51.0f; y1 = -61.0f; x2 = -9.0f; y2 = -72.0f; }
+				break;
+			case SNB_VERTICAL_SHOT:
+				on = true;
+				if (f == 1 || f == 5) { x1 = -45.0f; y1 = -54.0f; x2 = 14.0f; y2 = -72.0f; }
+				else if (f >= 2 && f <= 4) { x1 = -12.0f; y1 = -101.0f; x2 = 34.0f; y2 = -61.0f; }
+				break;
+			case SNB_TURN_FROM_SNOW:
+				if (f == 10) { on = true; x1 = 20.0f; y1 = -34.0f; x2 = 14.0f; y2 = -72.0f; }
+				else if (f == 11) { on = true; }
+				break;
+			case SNB_TURN_TO_SNOW:
+				if (f == 1) { on = true; x1 = 20.0f; y1 = -34.0f; x2 = 14.0f; y2 = -72.0f; }
+				else if (f == 0) { on = true; }
+				break;
+			default:
+				break;
+		}
+		if (on)
+		{
+			const u32 cyan = C2D_Color32(111, 233, 233, 72);
+			glow(tundrion.x + x1 * d, tundrion.y + y1, 32.0f, cyan);
+			glow(tundrion.x + x2 * d, tundrion.y + y2, 32.0f, cyan);
+		}
+	}
+	// snow_boss_shot*.tscn WorldLight / SelfLight cyan halos.
+	for (int i = 0; i < MAX_ENEMY_SHOTS; ++i)
+	{
+		const Shot& s = enemyShotAt(i);
+		if (!s.active)
+			continue;
+		if (s.kind == SHOT_SNOW_BLAST)
+			glow(s.x, s.y, 48.0f, C2D_Color32(87, 254, 255, 68));
+		else if (s.kind == SHOT_SNOW_BOUNCE)
+			glow(s.x, s.y, 28.0f, C2D_Color32(144, 219, 250, 62));
+		else if (s.kind == SHOT_SNOW_RAIN)
+			glow(s.x, s.y, 46.0f, C2D_Color32(140, 211, 255, 60));
 	}
 }
 

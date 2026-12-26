@@ -1,0 +1,110 @@
+"""Export the eight Maverick title cards and their Godot timelines."""
+import re
+
+from PIL import Image
+
+import audit_godot_stage as godot
+from godot_timeline import numbers, read_tracks, sample
+from make_fire_boss_assets import BossAtlas
+from make_fx_assets import parse_scene, resolve_texture
+from make_stage_assets import find_devkitpro, find_tex3ds
+from make_water_stage_assets import export_texture
+from sigma4_boss_assets import ROOT, SOURCE
+
+STAGES = ("fire", "swamp", "snow", "desert", "train", "air", "water", "space")
+LAYERS = ("RedBar", "PurpleTriangle", "SigmaLogo", "NameTitle")
+EVENTS = ("_start_music", "_play_lightning_sfx", "_play_banner_sfx", "_flicker_lights")
+
+
+def encode_pose(atlas, frames):
+    result = []
+    time = 0.0
+    cels = frames["frames"]
+    if frames["loop"] == 2:
+        cels = cels + cels[-2:0:-1]
+    with Image.open(resolve_texture(frames["texture"])) as sheet:
+        sheet = sheet.convert("RGBA")
+        for cel in cels:
+            x, y, w, h = (cel[key] for key in ("x", "y", "w", "h"))
+            assert 0 <= x < x + w <= sheet.width and 0 <= y < y + h <= sheet.height
+            time += cel["duration"] * 60 / frames["speed"]
+            result.append((round(time), atlas.add(sheet.crop((x, y, x + w, y + h)))))
+    return result
+
+
+def table(kind, name, items):
+    return f"constexpr {kind} {name}[] = {{\n" + "".join(
+        "    { " + ", ".join(str(v) for v in row) + " },\n" for row in items) + "};\n"
+
+
+def export_card(stage, tex3ds):
+    path = SOURCE / f"scenes/Boss_Intros/{stage}_boss_intro.tscn"
+    text = path.read_text(encoding="utf-8")
+    anim = re.search(r'^resource_name = "FireBossIntro"[\s\S]*?(?=^\[)', text, re.M)[0]
+    tracks, events = read_tracks(anim)
+    exts, nodes, by_path = godot.parse(path)
+    portrait, = (node for node in nodes if node.type == "AnimatedSprite2D" and node.parent == ".")
+    camera_x, camera_y = godot.vec(by_path["Camera2D"], "position")
+    prefix = by_path["."].name + "/"
+    times = {name: round(time * 60) for time, name in events}
+    atlas = BossAtlas(512, 512)
+    poses = parse_scene(path, re.search(r'"([^"]+)"', portrait.props["sprite_frames"])[1])["animations"]
+    poses = {pose["name"]: pose for pose in poses}
+    idle = encode_pose(atlas, poses["idle"])
+    intro = encode_pose(atlas, poses["intro"])
+
+    layer_rects = []
+    for name in LAYERS:
+        with Image.open(resolve_texture(godot.res_path(by_path[name].props["texture"], exts))) as sheet:
+            layer_rects.append(atlas.add(sheet.convert("RGBA")))
+    for width, height in ((512, 512), (1024, 512), (1024, 1024)):
+        atlas.image = Image.new("RGBA", (width, height))
+        try:
+            atlas.layout(bounds=(width, height))
+        except ValueError:
+            continue
+        break
+    else:
+        raise ValueError(f"{stage} title exceeds the 3DS texture limits")
+    assert all(0 <= x < x + w <= width and 0 <= y < y + h <= height for x, y, w, h in atlas.rects)
+    export_texture(tex3ds, f"title_{stage}", atlas.image)
+
+    def position(node, t):
+        x, y = sample(tracks, prefix + node.name + ":position", t, godot.vec(node, "position"))
+        return round(x - camera_x), round(y - camera_y)
+
+    def opacity(node, t):
+        color = numbers(node.props.get("modulate", "Color(1, 1, 1, 1)"))
+        return tuple(round(255 * max(0, min(1, c))) for c in
+                     sample(tracks, prefix + node.name + ":modulate", t, color))
+
+    frames = []
+    for tick in range(times["_transition_to_level"]):
+        t = tick / 60
+        flash = int(sample(tracks, prefix + "WhiteBG:visible", t, False))
+        layers = [(*position(by_path[name], t), opacity(by_path[name], t)[3]) for name in LAYERS]
+        rgb = opacity(portrait, t)
+        visible = sample(tracks, prefix + portrait.name + ":visible", t, True)
+        age = tick - times["play"]
+        frameset = intro if age >= 0 else idle
+        age = min(age, intro[-1][0] - 1) if age >= 0 else tick % idle[-1][0]
+        cel = next(rect for end, rect in frameset if age < end)
+        frames.append((flash, rgb[0], rgb[3] if visible else 0, cel, *position(portrait, t),
+                       *(value for layer in layers for value in layer)))
+    output = table("TitleRect", f"{stage}Rects", atlas.rects)
+    output += table("TitleFrame", f"{stage}Frames", frames)
+    output += table("TitleEvent", f"{stage}Events",
+                    [(round(t * 60), EVENTS.index(name)) for t, name in events if name in EVENTS])
+    layers = ", ".join(map(str, layer_rects))
+    card = (f'    {{ "romfs:/title_{stage}.t3x", {stage}Rects, {stage}Frames, '
+            f'{len(frames)}, {stage}Events, sizeof({stage}Events) / sizeof(*{stage}Events), '
+            f'{times["_start_stars"]}, {times["_start_spirals"]}, {{ {layers} }} }},\n')
+    return output, card
+
+
+if __name__ == "__main__":
+    cards = [export_card(stage, find_tex3ds(find_devkitpro())) for stage in STAGES]
+    data = "// Generated by tools/make_boss_title_assets.py.\n#pragma once\n\n"
+    data += "\n".join(rows for rows, _ in cards)
+    data += "\nconstexpr TitleCard titleCards[] = {\n" + "".join(card for _, card in cards) + "};\n"
+    (ROOT / "generated/boss_title_data.h").write_text(data, encoding="utf-8")

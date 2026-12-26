@@ -48,13 +48,16 @@ void enter(Phase phase)
 
 void spawn()
 {
-	boss.x = TRB_SPAWN_X;
-	boss.y = TRB_SPAWN_Y;
+	boss.x = boss.arena.spawnX;
+	boss.y = boss.arena.spawnY;
 	boss.body = { TRB_IN_AIR, 0, 0 };
 	enter(Phase::Appear);
-	train::closeArena();
-	train::gimmicks::dropPlatforms();
-	if (!boss.dialogSeen)
+	if (!boss.rematch)
+	{
+		train::closeArena();
+		train::gimmicks::dropPlatforms();
+	}
+	if (!boss.dialogSeen && !boss.rematch)
 		audioSetBgm(9); // PreBossBattleSong
 }
 
@@ -165,7 +168,7 @@ void intro()
 		audioPlaySfx(SFX_BAR_TICK);
 	}
 	if (elapsed == musicTick)
-		audioSetBgm(7); // BossBattleSong
+		audioSetBgm(boss.arena.bgmTrack);
 	if (elapsed == musicTick + FIGHT_START_TICKS)
 		enter(Phase::Fight);
 }
@@ -196,8 +199,8 @@ void jump(float dt)
 	if (!boss.jumpTicks && (boss.jumped || boss.body.frame == 6))
 	{
 		boss.jumped = true;
-		const bool landOnRight = boss.x < TRB_SPAWN_X - 80.0f;
-		const float target = TRB_SPAWN_X + (landOnRight ? 0.0f : LEFT_LANDING_OFFSET);
+		const bool landOnRight = boss.x < boss.arena.spawnX - 80.0f;
+		const float target = boss.arena.spawnX + (landOnRight ? 0.0f : LEFT_LANDING_OFFSET);
 		boss.vx = (target - boss.x) / JUMP_FLIGHT_TIME;
 		// Godot sets takeoff speed after gravity. The walker adds gravity before moving.
 		boss.vy = JUMP_SPEED_Y - GRAVITY * dt;
@@ -231,7 +234,7 @@ void buildWall()
 
 void returnToSpawn()
 {
-	const float dx = TRB_SPAWN_X - boss.x;
+	const float dx = boss.arena.spawnX - boss.x;
 	if (fabsf(dx) < 5.0f)
 	{
 		boss.action = Action::Idle;
@@ -278,7 +281,8 @@ void updateDeath(float dt)
 		boss.flashOn = false;
 	if (bossDeathFinished())
 	{
-		gameStateDefeatBoss(MAV_TRAIN, false); // Phase 4 grants the weapon.
+		if (!boss.rematch)
+			gameStateDefeatBoss(MAV_TRAIN, false); // Phase 4 grants the weapon.
 		enter(Phase::Exit);
 		return;
 	}
@@ -295,7 +299,7 @@ void updateDeath(float dt)
 	vfxSpawnDebris(right ? TRB_ARM_LEFT_RECT : TRB_ARM_RIGHT_RECT,
 	               boss.x + (right ? -25.0f : 25.0f), boss.y - 25.0f,
 	               right ? -1 : 1, DEBRIS_TRAIN_BOSS);
-	bossDeathStart(boss.x, boss.y - 20.0f);
+	bossDeathStart(boss.x, boss.y - 20.0f, 330, 48, true, true, !boss.rematch);
 }
 
 float capsuleHalfWidth(float top, float bottom)
@@ -314,6 +318,7 @@ void reset()
 	bindShots();
 	const bool seen = boss.dialogSeen;
 	boss = {};
+	boss.arena = { TRB_SPAWN_X, TRB_SPAWN_Y, 8, 7 };
 	boss.dialogSeen = seen;
 	boss.hp = MAX_HP;
 	boss.direction = TRB_BODY_POSE.flip ? 1 : -1;
@@ -321,6 +326,31 @@ void reset()
 	boss.mouth = { TRB_MOUTH, 0, 0 };
 	rng = (uint32_t)svcGetSystemTick();
 }
+
+void startRematch(const RematchArena& arena)
+{
+	bossDeathReset();
+	reset();
+	boss.arena = arena;
+	boss.rematch = true;
+	boss.dialogSeen = true;
+	audioStopLoops();
+	audioSetBgm(-1);
+	enter(Phase::Warning);
+}
+
+void clearRematch()
+{
+	audioStopLoops();
+	clearShots();
+	clearWalls();
+	enemyShotsBindExtra(SHOT_TRAIN_SCRAP, nullptr, 0);
+	boss = {};
+	boss.arena = { TRB_SPAWN_X, TRB_SPAWN_Y, 8, 7 };
+}
+
+bool rematchStartedDying() { return boss.rematch && boss.phase == Phase::Dying; }
+bool rematchFinished() { return boss.rematch && boss.phase == Phase::Exit; }
 
 void overrideInput(PlayerInput& input, const Player& player)
 {
@@ -382,7 +412,7 @@ void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 	switch (boss.phase)
 	{
 		case Phase::Dormant:
-			if (!worldFrozen && checkpoint == FINAL_CHECKPOINT && x > TRB_RUN_IN_X)
+			if (!boss.rematch && !worldFrozen && checkpoint == FINAL_CHECKPOINT && x > TRB_RUN_IN_X)
 			{
 				train::enterArena();
 				enter(Phase::RunIn);

@@ -10,6 +10,7 @@
 #include "boss_water.h"
 #include "boss_space.h"
 #include "stage_manager.h"
+#include "game_ending.h"
 #include "stage.h"
 #include "props.h"
 #include "fire_entities.h"
@@ -27,6 +28,7 @@
 #include "train_progression.h"
 #include "train_stage.h"
 #include "game_state.h"
+#include "player_hadouken.h"
 #include "player_kick.h"
 #include "player_punch.h"
 #include "game_view.h"
@@ -56,9 +58,24 @@
 #include "space_progression.h"
 #include "space_stage.h"
 #include "sigma1_art.h"
+#include "sigma1_bosses.h"
 #include "sigma1_enemies.h"
 #include "sigma1_gimmicks.h"
+#include "sigma1_progression.h"
 #include "sigma1_stage.h"
+#include "sigma2_art.h"
+#include "sigma2_bosses.h"
+#include "sigma2_enemies.h"
+#include "sigma2_gimmicks.h"
+#include "sigma2_stage.h"
+#include "sigma3_art.h"
+#include "sigma3_bosses.h"
+#include "sigma3_enemies.h"
+#include "sigma3_gimmicks.h"
+#include "sigma3_stage.h"
+#include "sigma4_art.h"
+#include "sigma4_stage.h"
+#include "sigma4_bosses.h"
 
 namespace {
 
@@ -99,10 +116,21 @@ constexpr UpgradePodDef WATER_POD = {
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(WATER_POD_LOCKED), upgradePodDialog(WATER_POD_UNLOCKED),
 	1.0f, "upgradingNormal", "upgradeBoots", nullptr, playerAirDashPodDemo,
 };
+void onSigma1PodInstall()
+{
+	// upgrade_pod.gd sets GameManager.chips_spent = 160 on Sigma1Level.
+	gameState.chipsSpent = 160;
+}
+
 constexpr UpgradePodDef SPACE_POD = {
 	SPACE_POD_X, SPACE_POD_Y, false, UPGRADE_CHEST2, 15,
 	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SPACE_POD_LOCKED), upgradePodDialog(SPACE_POD_UNLOCKED),
 	1.0f, "upgradingNormal", "upgradeChest2", nullptr, playerKickPodDemo,
+};
+constexpr UpgradePodDef SIGMA1_POD = {
+	SIGMA1_POD_X, SIGMA1_POD_Y, SIGMA1_POD_MIRRORED, UPGRADE_HADOUKEN, 0,
+	upgradePodDialog(POD_CAIN_INTRO), upgradePodDialog(SIGMA1_POD_UNLOCKED), upgradePodDialog(SIGMA1_POD_UNLOCKED),
+	-2.0f, "upgradingNormal", "upgradeHadouken", onSigma1PodInstall, playerHadoukenPodDemo,
 };
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 
@@ -121,6 +149,12 @@ static C3D_Tex s_spaceTextures[sizeof(spaceTexturePaths) / sizeof(*spaceTextureP
 static unsigned s_spaceTexturesLoaded;
 static C3D_Tex s_sigma1Textures[sizeof(sigma1TexturePaths) / sizeof(*sigma1TexturePaths)];
 static unsigned s_sigma1TexturesLoaded;
+static C3D_Tex s_sigma2Textures[sizeof(sigma2TexturePaths) / sizeof(*sigma2TexturePaths)];
+static unsigned s_sigma2TexturesLoaded;
+static C3D_Tex s_sigma3Textures[sizeof(sigma3TexturePaths) / sizeof(*sigma3TexturePaths)];
+static unsigned s_sigma3TexturesLoaded;
+static C3D_Tex s_sigma4Textures[sizeof(sigma4TexturePaths) / sizeof(*sigma4TexturePaths)];
+static unsigned s_sigma4TexturesLoaded;
 static bool s_bgLoaded;
 static bool s_bgAnimLoaded;
 static bool s_trainMountainLoaded;
@@ -269,11 +303,56 @@ static bool loadSigma1()
 			return false;
 		++s_sigma1TexturesLoaded;
 	}
-	return sigma1::load(s_sigma1Textures) && sigma1::gimmicks::load() &&
+	return upgradePodLoad(SIGMA1_POD) && sigma1::load(s_sigma1Textures) && sigma1::gimmicks::load() &&
 	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
 	       swamp::enemies::load() && snow::enemies::load() && desert::enemies::load() &&
 	       train::enemies::load() && air::enemies::load() && water::enemies::load() &&
-	       sigma1::enemies::load();
+	       sigma1::enemies::load() && sigma1::bosses::load();
+}
+
+static bool loadSigma2()
+{
+	if (!stageLoadFrom("romfs:/sigma2_stage.bin", "romfs:/sigma2_tiles.t3x", true))
+		return false;
+	for (const char* path : sigma2TexturePaths)
+	{
+		if (!texLoad(path, s_sigma2Textures[s_sigma2TexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_sigma2TexturesLoaded;
+	}
+	return sigma2::load(s_sigma2Textures) && sigma2::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       snow::enemies::load() && desert::enemies::load() && air::enemies::load() &&
+	       sigma2::enemies::load() && sigma2::bosses::load();
+}
+
+static bool loadSigma3()
+{
+	if (!stageLoadFrom("romfs:/sigma3_stage.bin", "romfs:/sigma3_tiles.t3x", true))
+		return false;
+	for (const char* path : sigma3TexturePaths)
+	{
+		if (!texLoad(path, s_sigma3Textures[s_sigma3TexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_sigma3TexturesLoaded;
+	}
+	return sigma3::load(s_sigma3Textures) && sigma3::gimmicks::load() &&
+	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
+	       swamp::enemies::load() && train::enemies::load() && water::enemies::load() &&
+	       sigma3::enemies::load() && sigma3::bosses::load();
+}
+
+static bool loadSigma4()
+{
+	if (!stageLoadFrom("romfs:/sigma4_stage.bin", "romfs:/sigma4_tiles.t3x", true))
+		return false;
+	for (const char* path : sigma4TexturePaths)
+	{
+		if (!texLoad(path, s_sigma4Textures[s_sigma4TexturesLoaded], TextureMemory::Ram))
+			return false;
+		++s_sigma4TexturesLoaded;
+	}
+	return sigma4::load(s_sigma4Textures) && sigma4::bosses::load();
 }
 
 bool stageManagerLoad(StageId id)
@@ -292,6 +371,9 @@ bool stageManagerLoad(StageId id)
 		case STAGE_WATER: ok = loadWater(); break;
 		case STAGE_SPACE: ok = loadSpace(); break;
 		case STAGE_SIGMA1: ok = loadSigma1(); break;
+		case STAGE_SIGMA2: ok = loadSigma2(); break;
+		case STAGE_SIGMA3: ok = loadSigma3(); break;
+		case STAGE_SIGMA4: ok = loadSigma4(); break;
 		default: break;
 	}
 	if (!ok)
@@ -313,8 +395,28 @@ bool stageManagerLoad(StageId id)
 
 void stageManagerUnload()
 {
+	gameEnding::unload();
 	water::clear();
 	lightingExit();
+	worldBindBossSolids(nullptr, 0);
+	worldBindBossDecks(nullptr, 0);
+	sigma4::bosses::exit();
+	sigma4::exit();
+	while (s_sigma4TexturesLoaded)
+		C3D_TexDelete(&s_sigma4Textures[--s_sigma4TexturesLoaded]);
+	sigma3::bosses::exit();
+	sigma3::enemies::exit();
+	sigma3::gimmicks::exit();
+	sigma3::exit();
+	while (s_sigma3TexturesLoaded)
+		C3D_TexDelete(&s_sigma3Textures[--s_sigma3TexturesLoaded]);
+	sigma2::bosses::exit();
+	sigma2::enemies::exit();
+	sigma2::gimmicks::exit();
+	sigma2::exit();
+	while (s_sigma2TexturesLoaded)
+		C3D_TexDelete(&s_sigma2Textures[--s_sigma2TexturesLoaded]);
+	sigma1::bosses::exit();
 	sigma1::enemies::exit();
 	sigma1::gimmicks::exit();
 	sigma1::exit();

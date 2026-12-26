@@ -1,5 +1,6 @@
 #pragma once
 
+#include "boss_train.h"
 #include "enemy_shot.h"
 #include "train_boss_data.h"
 
@@ -19,9 +20,10 @@ struct Encounter
 {
 	Phase phase;
 	Action action, previousAction;
+	RematchArena arena;
 	int ticks, bar, hp, invuln, direction, idleTicks, jumpTicks;
 	float x, y, vx, vy, spriteX;
-	bool weakness, grounded, jumped, wallCreated, newWeapon, dialogSeen;
+	bool weakness, grounded, jumped, wallCreated, newWeapon, dialogSeen, rematch;
 	SpriteAnim body, mouth, flash;
 	float flashX, flashY;
 	bool flashOn;

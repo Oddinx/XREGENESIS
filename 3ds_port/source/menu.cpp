@@ -22,7 +22,10 @@ constexpr int SWAMP_CELL = 1 + MAV_SWAMP;
 constexpr int SNOW_CELL = 1 + MAV_SNOW;
 constexpr int DESERT_CELL = 1 + MAV_DESERT;
 constexpr int SIGMA1_CELL = 1 + MENU_BOSS_COUNT;
-constexpr int CELL_COUNT = 2 + MENU_BOSS_COUNT;
+constexpr int SIGMA2_CELL = 2 + MENU_BOSS_COUNT;
+constexpr int SIGMA3_CELL = 3 + MENU_BOSS_COUNT;
+constexpr int SIGMA4_CELL = 4 + MENU_BOSS_COUNT;
+constexpr int CELL_COUNT = 5 + MENU_BOSS_COUNT;
 
 struct Cell { int x, y; const char* name; };
 
@@ -37,13 +40,16 @@ constexpr Cell CELLS[CELL_COUNT] = {
 	{ MENU_BOSS_SLOTS[6].x, MENU_BOSS_SLOTS[6].y, "SPACE MAVERICK" },
 	{ MENU_BOSS_SLOTS[7].x, MENU_BOSS_SLOTS[7].y, "SWAMP MAVERICK" },
 	{ -168, -2, "SIGMA FORTRESS 1" },
+	{ 168, -28, "SIGMA FORTRESS 2" },
+	{ 168, 28, "SIGMA FORTRESS 3" },
+	{ -168, 54, "SIGMA FORTRESS 4" },
 };
 
 C3D_Tex s_texture;
 bool s_loaded;
 Tex3DS_SubTexture s_sub[MENU_RECT_COUNT];
 C2D_TextBuf s_textBuf;
-C2D_Text s_textStart, s_textSelect, s_textHint, s_textSoon, s_textBack, s_textDefeated, s_textSigmaBadge, s_textNames[CELL_COUNT];
+C2D_Text s_textStart, s_textSelect, s_textHint, s_textSoon, s_textBack, s_textDefeated, s_textSigmaBadge, s_textSigma2Badge, s_textSigma3Badge, s_textSigma4Badge, s_textSigma2Ready, s_textSigma3Ready, s_textNames[CELL_COUNT];
 
 MenuScreen s_screen = MENU_TITLE;
 int s_titleItem, s_cell, s_ticks;
@@ -130,6 +136,11 @@ bool menuLoad()
 		parse(s_textBack, "B: BACK");
 		parse(s_textDefeated, "DEFEATED");
 		parse(s_textSigmaBadge, "SIGMA 1");
+		parse(s_textSigma2Badge, "SIGMA 2");
+		parse(s_textSigma3Badge, "SIGMA 3");
+		parse(s_textSigma4Badge, "SIGMA 4");
+		parse(s_textSigma2Ready, "CLEARED - SIGMA 2 READY");
+		parse(s_textSigma3Ready, "CLEARED - SIGMA 3 READY");
 		for (int i = 0; i < CELL_COUNT; ++i)
 			parse(s_textNames[i], CELLS[i].name);
 	}
@@ -285,6 +296,24 @@ MenuEvent menuUpdate(u32 down, int dx, int dy)
 			s_pending = MENU_EVENT_LAUNCH_SIGMA1;
 			s_fadingOut = true;
 		}
+		else if (s_cell == SIGMA2_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_SIGMA2;
+			s_fadingOut = true;
+		}
+		else if (s_cell == SIGMA3_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_SIGMA3;
+			s_fadingOut = true;
+		}
+		else if (s_cell == SIGMA4_CELL)
+		{
+			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_pending = MENU_EVENT_LAUNCH_SIGMA4;
+			s_fadingOut = true;
+		}
 		else
 			audioPlaySfx(SFX_MENU_DENY);
 	}
@@ -335,10 +364,37 @@ void menuDraw()
 		}
 		const float fx = CX + CELLS[SIGMA1_CELL].x;
 		const float fy = CY + CELLS[SIGMA1_CELL].y;
-		drawRect(fx - 24.0f, fy - 24.0f, 48.0f, 48.0f, C2D_Color32(90, 26, 44, 255));
-		drawRect(fx - 22.0f, fy - 22.0f, 44.0f, 44.0f, C2D_Color32(22, 10, 26, 255));
+		const bool sigma1Done = gameStateSigma1Complete();
+		drawRect(fx - 24.0f, fy - 24.0f, 48.0f, 48.0f,
+		         sigma1Done ? C2D_Color32(46, 128, 72, 255) : C2D_Color32(90, 26, 44, 255));
+		drawRect(fx - 22.0f, fy - 22.0f, 44.0f, 44.0f,
+		         sigma1Done ? C2D_Color32(12, 34, 22, 255) : C2D_Color32(22, 10, 26, 255));
 		if (text)
 			drawText(s_textSigmaBadge, fx, fy + 4.0f, 0.4f, s_cell == SIGMA1_CELL ? yellow : white, true);
+		const float fx2 = CX + CELLS[SIGMA2_CELL].x;
+		const float fy2 = CY + CELLS[SIGMA2_CELL].y;
+		const bool sigma2Done = gameStateSigma2Complete();
+		drawRect(fx2 - 24.0f, fy2 - 24.0f, 48.0f, 48.0f,
+		         sigma2Done ? C2D_Color32(46, 128, 72, 255) : C2D_Color32(90, 26, 44, 255));
+		drawRect(fx2 - 22.0f, fy2 - 22.0f, 44.0f, 44.0f,
+		         sigma2Done ? C2D_Color32(12, 34, 22, 255) : C2D_Color32(22, 10, 26, 255));
+		if (text)
+			drawText(s_textSigma2Badge, fx2, fy2 + 4.0f, 0.4f, s_cell == SIGMA2_CELL ? yellow : white, true);
+		const float fx3 = CX + CELLS[SIGMA3_CELL].x;
+		const float fy3 = CY + CELLS[SIGMA3_CELL].y;
+		const bool sigma3Done = gameStateSigma3Complete();
+		drawRect(fx3 - 24.0f, fy3 - 24.0f, 48.0f, 48.0f,
+		         sigma3Done ? C2D_Color32(46, 128, 72, 255) : C2D_Color32(90, 26, 44, 255));
+		drawRect(fx3 - 22.0f, fy3 - 22.0f, 44.0f, 44.0f,
+		         sigma3Done ? C2D_Color32(12, 34, 22, 255) : C2D_Color32(22, 10, 26, 255));
+		if (text)
+			drawText(s_textSigma3Badge, fx3, fy3 + 4.0f, 0.4f, s_cell == SIGMA3_CELL ? yellow : white, true);
+		const float fx4 = CX + CELLS[SIGMA4_CELL].x;
+		const float fy4 = CY + CELLS[SIGMA4_CELL].y;
+		drawRect(fx4 - 24.0f, fy4 - 24.0f, 48.0f, 48.0f, C2D_Color32(90, 26, 44, 255));
+		drawRect(fx4 - 22.0f, fy4 - 22.0f, 44.0f, 44.0f, C2D_Color32(22, 10, 26, 255));
+		if (text)
+			drawText(s_textSigma4Badge, fx4, fy4 + 4.0f, 0.4f, s_cell == SIGMA4_CELL ? yellow : white, true);
 		const float sx = CX + CELLS[s_cell].x;
 		const float sy = CY + CELLS[s_cell].y;
 		if (s_cell == CENTER_CELL)
@@ -355,13 +411,18 @@ void menuDraw()
 			     sx - MENU_SELECTOR_SIZE / 2.0f, sy - MENU_SELECTOR_SIZE / 2.0f);
 		if (text)
 		{
+			const bool fortress = s_cell >= SIGMA1_CELL;
 			drawText(s_textNames[s_cell], CX, CY + 50, 0.55f,
-			         (s_cell == CENTER_CELL || s_cell == SIGMA1_CELL) ? yellow : white, true);
+			         (s_cell == CENTER_CELL || fortress) ? yellow : white, true);
 			if (s_cell != CENTER_CELL && s_cell != AIR_CELL && s_cell != WATER_CELL && s_cell != FIRE_CELL && s_cell != TRAIN_CELL &&
-			    s_cell != SWAMP_CELL && s_cell != SNOW_CELL && s_cell != DESERT_CELL && s_cell != SPACE_CELL && s_cell != SIGMA1_CELL)
+			    s_cell != SWAMP_CELL && s_cell != SNOW_CELL && s_cell != DESERT_CELL && s_cell != SPACE_CELL && !fortress)
 				drawText(s_textSoon, CX, CY + 62, 0.45f, red, true);
-			if (s_cell != CENTER_CELL && s_cell != SIGMA1_CELL && gameStateBossDefeated(s_cell - 1))
+			if (s_cell != CENTER_CELL && !fortress && gameStateBossDefeated(s_cell - 1))
 				drawText(s_textDefeated, CX, CY + 62, 0.45f, C2D_Color32(120, 235, 140, 255), true);
+			if (s_cell == SIGMA1_CELL && sigma1Done)
+				drawText(s_textSigma2Ready, CX, CY + 62, 0.45f, C2D_Color32(120, 235, 140, 255), true);
+			if (s_cell == SIGMA2_CELL && sigma2Done)
+				drawText(s_textSigma3Ready, CX, CY + 62, 0.45f, C2D_Color32(120, 235, 140, 255), true);
 			drawText(s_textBack, 14, 232, 0.4f, muted, false);
 		}
 	}

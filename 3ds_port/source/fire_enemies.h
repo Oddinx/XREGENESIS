@@ -18,5 +18,5 @@ void feEnemiesDamagePlayer(Player* player);
 // Crushes every enemy overlapping the rectangle (moving walls).
 void feEnemiesKillInRect(float left, float top, float right, float bottom);
 
-void feEnemiesDraw(const C2D_Image* images, float ox, float oy, unsigned tick);
+void feEnemiesDraw(const C2D_Image* images, float ox, float oy);
 void feEnemiesDrawFlames(float ox, float oy);

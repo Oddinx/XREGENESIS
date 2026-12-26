@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+enum StageId : int;
+
 enum Maverick
 {
 	MAV_AIR = 0,
@@ -59,10 +61,12 @@ constexpr uint32_t UPGRADE_BUSTER2 = 1u << 4;  /* GameManager.buster_upgrade2 */
 constexpr uint32_t UPGRADE_ARM = 1u << 5;      /* GameManager.arm_upgrade */
 constexpr uint32_t UPGRADE_LEG = 1u << 6;      /* GameManager.leg_upgrade */
 constexpr uint32_t UPGRADE_CHEST2 = 1u << 7;   /* GameManager.chest_upgrade2 */
+constexpr uint32_t UPGRADE_HADOUKEN = 1u << 8; /* GameManager.hadouken_upgrade */
 
 /* GameManager.lives starts at 2 (normal difficulty); the HUD shows one digit and Godot stops
  * granting extra lives at 9, the stored value is clamped at 99. */
 constexpr int GAME_LIVES_START = 2;
+constexpr int GAME_LIVES_EASY = 4;
 constexpr int GAME_LIVES_MAX = 99;
 constexpr int GAME_LIVES_PICKUP_CAP = 9;
 
@@ -93,18 +97,82 @@ struct GameState
 	/* Debug toggles of the pause menu, never saved. */
 	bool debugInvincible;
 	bool debugInfJump;
-	bool debugFireWeapon;     /* unlocks WEAPON_FIRE with full energy for testing */
+	bool debugAllWeapons;     /* grants the eight special weapons for testing */
 	bool debugSwampWeapon;    /* unlocks WEAPON_SWAMP with full energy for testing */
-	bool debugChipBonus;      /* adds 20 available chips without marking collectibles */
+	bool debugAllChips;       /* grants all virtual chips and waives capsule payments */
 
 	/* GameManager.global_lights_on: the lightmap composed over the world (see lighting.h). */
 	bool lightsEnabled;
+	bool sigma_level_1_complete;
+	bool sigma_level_2_complete;
+	bool sigma_level_3_complete;
+	int totalDeaths;           /* GameManager.total_deaths */
+	int hadoukenPlatformCount; /* GameManager.on_hadouken_platform_count */
+	bool gameBeaten, zeroUnlocked;
 };
 
 extern GameState gameState;
+extern bool gameStateDebugHadoukenPod;  /* Session-only Sigma 1 capsule override. */
+
+// SaveLoad.SAVE_SLOT_COUNT. Public slot numbers are 1-based.
+constexpr int GAME_SAVE_SLOT_COUNT = 6;
+enum class GameDifficulty : uint8_t { Easy, Normal, Hard, Count };
+enum class GameMode : uint8_t { Standard, Zero, Coop, BossRush, Pvp, Count };
+enum class GameSlotStatus { Empty, Saved, Unreadable };
+
+struct GameSlotSummary
+{
+	int completePercent;
+	GameDifficulty difficulty;
+	GameMode gameMode;
+	int etanks, chips, hearts, upgrades;
+};
+
+struct GameOptions
+{
+	bool environmentParticles, lights, displayFps, lowHealthPulse;
+};
 
 /* A new game: everything back to the start values, debug toggles off. */
 void gameStateReset();
+void gameStateFinishFortress();
+bool gameStateStartSaving();
+void gameStateStopSaving();
+
+// Gameplay saves are queued to the SD worker. A ticket of zero means the
+// request could not be queued. Poll from the results screen while it saves.
+enum class GameSaveStatus { Pending, Saved, Failed };
+uint32_t gameStateSave();
+GameSaveStatus gameStateSaveStatus(uint32_t ticket);
+uint32_t gameStateSaveRevision();
+
+void gameStateBeginStage();
+void gameStateRestartStage();
+void gameStateDiscardStageClear();
+bool gameStateWasMaverickStageCleared(StageId stage);
+uint32_t gameStateSaveStageClear(StageId stage);
+void gameStateAcceptStageClear(StageId stage);
+
+struct StageRunStats
+{
+	float seconds;
+	int enemies, damage, retries;
+};
+
+StageRunStats gameStateStageStats();
+void gameStateAddStageTime(float seconds);
+void gameStateRecordEnemyKill();
+void gameStateRecordDamage(int hpBefore, int hpAfter);
+// Returns the slot's status and fills the summary when a save was read.
+GameSlotStatus gameStateReadSlot(int slot, GameSlotSummary& summary);
+bool gameStateLoadSlot(int slot);
+bool gameStateCreateSlot(int slot, GameDifficulty difficulty, GameMode mode);
+bool gameStateDeleteSlot(int slot);
+int gameStateActiveSlot();
+GameDifficulty gameStateDifficulty();
+GameOptions gameStateOptions();
+bool gameStateSaveOptions(const GameOptions& options);
+bool gameStateIntroCleared();
 
 /* Lives. gameStateLoseLife returns true on Game Over (lives dropped below 0) and then refills
  * the lives for the next run, like GameManager._on_died_timer_timeout. */
@@ -122,12 +190,19 @@ void gameStateCollectEtank(int maverick);
 bool gameStateHasChip(int chip);
 void gameStateCollectChip(int chip);
 int gameStateChipsCollected();
-int gameStateChipsAvailable(); /* collected + debug bonus - spent */
+int gameStateChipsAvailable(); /* collected minus spent, or the full count in debug mode */
 
 /* Mavericks: a defeated boss unlocks his weapon. */
 bool gameStateBossDefeated(int maverick);
 bool gameStateWeaponUnlocked(int maverick);
 void gameStateDefeatBoss(int maverick, bool unlockWeapon = true);
+bool gameStateSigma1Complete();
+void gameStateCompleteSigma1();
+bool gameStateSigma2Complete();
+void gameStateCompleteSigma2();
+bool gameStateSigma3Complete();
+void gameStateCompleteSigma3();
+bool gameStateEverythingCollected();
 
 /* Weapons. */
 inline bool gameStateWeaponUsesAmmo(WeaponId weapon) { return weapon > WEAPON_BUSTER && weapon < WEAPON_COUNT; }
@@ -150,5 +225,5 @@ WeaponId gameStateCycleWeapon(int direction);
 void gameStateGainAmmo(int amount);
 
 /* Debug toggle of the pause menu: unlocks or locks WEAPON_FIRE with full energy. */
-void gameStateSetDebugFireWeapon(bool enabled);
+void gameStateSetDebugAllWeapons(bool enabled);
 void gameStateSetDebugSwampWeapon(bool enabled);

@@ -9,7 +9,7 @@
 namespace swamp::boss {
 namespace {
 
-constexpr float STOPS[] = { SPAWN_X - 780.0f, SPAWN_X - 504.0f, SPAWN_X - 72.0f, SPAWN_X + 230.0f };
+constexpr float STOP_OFFSETS[] = { -780.0f, -504.0f, -72.0f, 230.0f };
 constexpr float CHARGE_SPEED = 200.0f;
 constexpr float GRAVITY = 350.0f;
 // Godot CollisionShape2D at (0, -11), size (50.8438, 24.25), floor_snap_length = 4.
@@ -84,7 +84,7 @@ void chooseAction(float playerX)
 
 void charge(float dt)
 {
-	const float distance = (STOPS[bog.destination] - bog.x) * bog.direction;
+	const float distance = (arenaSpawnX() + STOP_OFFSETS[bog.destination] - bog.x) * bog.direction;
 	if (distance <= 5.0f)
 	{
 		bog.vx = 0.0f;
@@ -161,10 +161,10 @@ void shoot(float playerX, int previousFrame)
 
 } // namespace
 
-void move(float dt)
+bool move(float dt)
 {
-	enemyMoveWalker(bog.x, bog.y, bog.vy, bog.grounded, bog.direction, bog.vx, dt, BODY,
-	                false, false, GRAVITY);
+	return enemyMoveWalker(bog.x, bog.y, bog.vy, bog.grounded, bog.direction, bog.vx, dt, BODY,
+	                       false, false, GRAVITY);
 }
 
 void fight(const Player& player, float dt)
@@ -173,7 +173,7 @@ void fight(const Player& player, float dt)
 	if (bog.invuln > 0)
 		--bog.invuln;
 	if (bog.dropTimer > 0 && --bog.dropTimer == 0 &&
-	    bog.x > SPAWN_X - 600.0f && bog.x < SPAWN_X + 40.0f)
+	    bog.x > arenaSpawnX() - 600.0f && bog.x < arenaSpawnX() + 40.0f)
 		dropCopterBomb(playerX, player.y);
 	if (bog.flashActive && advance(bog.flash))
 		bog.flashActive = false;
@@ -208,7 +208,17 @@ void fight(const Player& player, float dt)
 			shoot(playerX, oldFrame);
 			break;
 	}
-	move(dt);
+	const bool blocked = move(dt);
+	if (blocked && bog.action == Action::Charge)
+	{
+		const float distance = (arenaSpawnX() + STOP_OFFSETS[bog.destination] - bog.x) * bog.direction;
+		if (distance <= 16.0f)
+		{
+			bog.vx = 0.0f;
+			bog.location = bog.destination;
+			bog.action = Action::Idle;
+		}
+	}
 	if (bog.action == Action::Charge && bog.body.id == SB_SLIDE && bog.grounded)
 		emitSlideParticle();
 }

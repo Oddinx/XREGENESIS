@@ -311,11 +311,6 @@ void onSandStormerDied()
 		s_secondDustEnabled = false;
 }
 
-void updatePostPlayer(Player& player)
-{
-	collectiblesUpdate(&player);
-}
-
 bool reachedCheckpoint(const Player& player, int checkpoint)
 {
 	return checkpoint < CHECKPOINT_COUNT && player.x - DESERT_PLAYER_ORIGIN_X >= desertCheckpoints[checkpoint].triggerX;

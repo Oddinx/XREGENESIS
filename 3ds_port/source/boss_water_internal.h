@@ -21,12 +21,13 @@ struct Encounter
 {
 	Phase phase;
 	Action action, previous;
+	RematchArena arena;
 	SpriteAnim body, mouth, slam, slamParticle;
 	int ticks, actionTicks, hp, shownHp, invuln, contactCooldown;
 	int direction, platform, nextPlatform, volley, slamParticleTicks, pinkFlashClock;
 	u32 slamParticleSeed;
 	float x, y, vx, vy, hoverCenter;
-	bool hoverUp, firstDash, weakHit, newWeapon, dialogSeen, arrivalDone, pinkFlash;
+	bool hoverUp, firstDash, weakHit, newWeapon, dialogSeen, arrivalDone, pinkFlash, rematch;
 };
 
 extern Encounter boss;

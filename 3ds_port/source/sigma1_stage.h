@@ -22,7 +22,7 @@ void updateDoors(Player& player, bool worldFrozen);
 void walkThroughDoor(Player& player, int direction, float dt);
 void constrainPlayer(Player& player);
 void damagePlayer(Player* player);
-void updateAmbient(const Player& player, float dt);
+void updateAmbient(const Player& player, float dt, bool duringRespawn);
 void updateWaterEffects(const Player& player, const water::Contact& previous, const water::Contact& current);
 void drawParallax();
 void drawDoors(float offsetX, float offsetY);

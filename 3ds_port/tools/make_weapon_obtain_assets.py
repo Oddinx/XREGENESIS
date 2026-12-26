@@ -19,6 +19,7 @@ Nothing inside ``Regenesisresources/`` is written to, the scene and the sheets a
 from __future__ import annotations
 
 import base64
+import csv
 import math
 import re
 import struct
@@ -32,7 +33,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 import audit_godot_stage as godot
 from make_desert_stage_assets import particle_resource, particle_values, sub_id
 from make_fx_assets import parse_scene, resolve_texture
+from make_game_ending_assets import credit_font
 from make_gameplay_assets import sections
+from make_sigma_boss_assets import scene_resources
 from make_stage_assets import find_devkitpro, find_tex3ds
 from make_x_assets import build_table
 
@@ -301,12 +304,16 @@ WEAPON_LABEL_STYLES = {
 }
 
 
-def build_scene_labels(scene, *, anchor="mt"):
+def build_scene_labels(scene, *, anchor="mt", authored_fonts=False):
     """Bake the label material and clipped colour bands onto the 3DS sprite atlas."""
-    _, _, nodes = godot.parse(scene)
+    exts, _, nodes = godot.parse(scene)
     resources = dict(sections(scene.read_text(encoding="utf-8")))
+    if authored_fonts:
+        _, font_resources = scene_resources(scene)
+    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
+        obtained = next(row["en"].strip() for row in csv.DictReader(source) if row["key"] == "newWeaponObtained")
     labels = []
-    for name, text in (("WeaponObtained", "NEW SPECIAL WEAPON OBTAINED"),
+    for name, text in (("WeaponObtained", obtained),
                        ("Weapon", nodes["CanvasLayer/Weapon"].props["text"].strip('"'))):
         path = f"CanvasLayer/{name}"
         props = nodes[path].props
@@ -318,15 +325,28 @@ def build_scene_labels(scene, *, anchor="mt"):
         stops = particle_values(gradient["offsets"])
         colors = particle_values(gradient["colors"])
         font_size = int(props["theme_override_font_sizes/font_size"])
-        font = ImageFont.truetype(str(SOURCE / "assets/fonts/mega-man-x.otf"), font_size)
+        spacing_top = 0
+        if authored_fonts:
+            font, spacing_top, _ = credit_font(props["theme_override_fonts/font"], font_size, exts, font_resources)
+        else:
+            font = ImageFont.truetype(str(SOURCE / "assets/fonts/mega-man-x.otf"), font_size)
         width = int(float(props["offset_right"]))
         pad = 3  # Room for the projected sides and the one-pixel shadow.
         mask = Image.new("L", (width, font_size + 2 * pad))
         draw = ImageDraw.Draw(mask)
         draw.fontmode = "1"
         water_title = scene.stem == "weapon_obtain_water" and name == "Weapon"
-        # Water anchors its glyphs at the line top, so both clipped bands meet the face.
-        draw.text((width // 2, pad), text, font=font, anchor="mt" if water_title else anchor, fill=255)
+        y = pad + spacing_top
+        if authored_fonts and name == "WeaponObtained":
+            # Keep the caption on the reference's 8-pixel cells while using the scene's glyphs.
+            left = (width - len(text) * font_size) // 2
+            baseline = y - font.getbbox(text, mode="1", anchor="ls")[1]
+            for index, glyph in enumerate(text):
+                x = left + index * font_size + font_size // 2
+                draw.text((x, baseline), glyph, font=font, anchor="ms", fill=255)
+        else:
+            # Water anchors its glyphs at the line top, so both bands meet the face.
+            draw.text((width // 2, y), text, font=font, anchor="mt" if water_title else anchor, fill=255)
 
         x0, y0, x1, y1 = mask.getbbox()
         face = particle_values(props["theme_override_colors/font_color"])
@@ -341,19 +361,20 @@ def build_scene_labels(scene, *, anchor="mt"):
         bounds = (0, 0, width, mask.height)
         shadow_mask = ImageChops.offset(mask, sx, sy)
         shadow_color = tuple(round(v * 255) for v in shadow)
+        shadow_after_outline = water_title or authored_fonts
         outline_color = (14, 14, 25)
         if water_title:
             *outline_rgb, opacity = particle_values(props["theme_override_colors/font_outline_color"])
             # Preserve the blue hue of the translucent outline in the one-bit-alpha atlas.
             outline_color = tuple(round(base * (1 - opacity) + channel * 255 * opacity)
                                   for base, channel in zip(outline_color, outline_rgb))
-        else:
+        if not shadow_after_outline:
             result.paste(shadow_color, bounds, shadow_mask)
         outline = mask.filter(ImageFilter.MaxFilter(3))
         result.paste((*outline_color, 255), bounds, outline)
         for x in range(depth, 0, -1):
             result.paste((23, 24, 34, 255), bounds, ImageChops.offset(mask, x, 0))
-        if water_title:
+        if shadow_after_outline:
             # Keep the themed shadow visible along the lower edge of the raised face.
             result.paste(shadow_color, bounds, shadow_mask)
 
@@ -396,7 +417,7 @@ def build_obtain(weapon, palette, tex3ds):
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
     has_demo = weapon not in ("fire", "water")
-    scene_labels = weapon in ("desert", "train", "air", "water", "space")
+    scene_labels = weapon in ("fire", "desert", "train", "air", "water", "space")
     has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
@@ -404,7 +425,8 @@ def build_obtain(weapon, palette, tex3ds):
     if scene_labels:
         # Air uses the font ascender as the label anchor. This puts the glyphs
         # below the first ColorRect and aligns the second one with their middle.
-        labels = build_scene_labels(scene, anchor="ma" if weapon in ("air", "water") else "mt")
+        labels = build_scene_labels(scene, anchor="ma" if weapon in ("air", "water") else "mt",
+                                    authored_fonts=weapon == "fire")
         pieces.extend(image for image, _ in labels)
     elif has_labels:
         obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])

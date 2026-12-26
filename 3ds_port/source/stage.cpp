@@ -22,6 +22,9 @@
 #include "water_tile_animations.h"
 #include "space_tile_animations.h"
 #include "sigma1_tile_animations.h"
+#include "sigma2_tile_animations.h"
+#include "sigma3_tile_animations.h"
+#include "sigma4_tile_animations.h"
 #include "tex_loader.h"
 
 /* The grids of the layers of the map. */
@@ -37,6 +40,9 @@ static unsigned char s_collision[STAGE_MAX_CELLS];
  * port, so nothing is allocated while the game runs. */
 static unsigned short s_shapeMask[MAX_COLLISION_SHAPES][STAGE_TILE_SIZE];
 static int s_shapeCount;
+static const unsigned char* s_activeCollision = s_collision;
+static const unsigned short (*s_activeShapes)[STAGE_TILE_SIZE] = s_shapeMask;
+static int s_activeShapeCount;
 
 static Stage s_stage;
 static int s_loaded;
@@ -64,6 +70,9 @@ static constexpr int AIR_TILE_ANIM_COUNT = sizeof(airTileAnimations) / sizeof(ai
 static constexpr int WATER_TILE_ANIM_COUNT = sizeof(waterTileAnimations) / sizeof(waterTileAnimations[0]);
 static constexpr int SPACE_TILE_ANIM_COUNT = sizeof(spaceTileAnimations) / sizeof(spaceTileAnimations[0]);
 static constexpr int SIGMA1_TILE_ANIM_COUNT = sizeof(sigma1TileAnimations) / sizeof(sigma1TileAnimations[0]);
+static constexpr int SIGMA2_TILE_ANIM_COUNT = sizeof(sigma2TileAnimations) / sizeof(sigma2TileAnimations[0]);
+static constexpr int SIGMA3_TILE_ANIM_COUNT = sizeof(sigma3TileAnimations) / sizeof(sigma3TileAnimations[0]);
+static constexpr int SIGMA4_TILE_ANIM_COUNT = sizeof(sigma4TileAnimations) / sizeof(sigma4TileAnimations[0]);
 static constexpr int MAX_EXISTING_TILE_ANIMATIONS = INTRO_TILE_ANIM_COUNT > FIRE_TILE_ANIM_COUNT
                                                   ? INTRO_TILE_ANIM_COUNT : FIRE_TILE_ANIM_COUNT;
 static constexpr int MAX_WITH_SWAMP = SWAMP_TILE_ANIM_COUNT > MAX_EXISTING_TILE_ANIMATIONS
@@ -80,8 +89,14 @@ static constexpr int MAX_WITH_WATER = WATER_TILE_ANIM_COUNT > MAX_WITH_AIR
                                      ? WATER_TILE_ANIM_COUNT : MAX_WITH_AIR;
 static constexpr int MAX_WITH_SPACE = SPACE_TILE_ANIM_COUNT > MAX_WITH_WATER
                                     ? SPACE_TILE_ANIM_COUNT : MAX_WITH_WATER;
-static constexpr int MAX_TILE_ANIMATIONS = SIGMA1_TILE_ANIM_COUNT > MAX_WITH_SPACE
-                                         ? SIGMA1_TILE_ANIM_COUNT : MAX_WITH_SPACE;
+static constexpr int MAX_WITH_SIGMA1 = SIGMA1_TILE_ANIM_COUNT > MAX_WITH_SPACE
+                                     ? SIGMA1_TILE_ANIM_COUNT : MAX_WITH_SPACE;
+static constexpr int MAX_WITH_SIGMA2 = SIGMA2_TILE_ANIM_COUNT > MAX_WITH_SIGMA1
+                                         ? SIGMA2_TILE_ANIM_COUNT : MAX_WITH_SIGMA1;
+static constexpr int MAX_WITH_SIGMA3 = SIGMA3_TILE_ANIM_COUNT > MAX_WITH_SIGMA2
+                                         ? SIGMA3_TILE_ANIM_COUNT : MAX_WITH_SIGMA2;
+static constexpr int MAX_TILE_ANIMATIONS = SIGMA4_TILE_ANIM_COUNT > MAX_WITH_SIGMA3
+                                         ? SIGMA4_TILE_ANIM_COUNT : MAX_WITH_SIGMA3;
 static StageTilePlayback s_tilePlayback[MAX_TILE_ANIMATIONS];
 static const StageTileFrame* s_animFrames = stageTileFrames;
 static const StageTileAnimation* s_animTable = stageTileAnimations;
@@ -218,6 +233,24 @@ static void chooseTileAnimations(const char* mapPath)
 		s_animFrames = sigma1TileFrames;
 		s_animTable = sigma1TileAnimations;
 		s_animCount = SIGMA1_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "sigma2_stage") != NULL)
+	{
+		s_animFrames = sigma2TileFrames;
+		s_animTable = sigma2TileAnimations;
+		s_animCount = SIGMA2_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "sigma3_stage") != NULL)
+	{
+		s_animFrames = sigma3TileFrames;
+		s_animTable = sigma3TileAnimations;
+		s_animCount = SIGMA3_TILE_ANIM_COUNT;
+	}
+	else if (strstr(mapPath, "sigma4_stage") != NULL)
+	{
+		s_animFrames = sigma4TileFrames;
+		s_animTable = sigma4TileAnimations;
+		s_animCount = SIGMA4_TILE_ANIM_COUNT;
 	}
 	else
 	{
@@ -406,6 +439,7 @@ bool stageLoadFrom(const char* mapPath, const char* tilesPath, bool animated)
 	if (!loadTileTexture())
 		return false;
 
+	stageSetCollisionOverride(nullptr, nullptr, 0);
 	s_loaded = 1;
 	return true;
 }
@@ -419,11 +453,20 @@ void stageUnload(void)
 		C3D_TexDelete(&s_tileTexture);
 	}
 	s_loaded = 0;
+	stageSetCollisionOverride(nullptr, nullptr, 0);
 }
 
 const Stage* stageGet(void)
 {
 	return s_loaded ? &s_stage : NULL;
+}
+
+void stageSetCollisionOverride(const unsigned char* grid,
+                               const unsigned short (*shapes)[STAGE_TILE_SIZE], int shapeCount)
+{
+	s_activeCollision = grid ? grid : s_collision;
+	s_activeShapes = grid ? shapes : s_shapeMask;
+	s_activeShapeCount = grid ? shapeCount : s_shapeCount;
 }
 
 C2D_Image stageTileImage(int number)
@@ -490,8 +533,8 @@ static int tileShape(int tileX, int tileY)
 	    indexX >= s_stage.width || indexY >= s_stage.height)
 		return -1;
 
-	value = s_collision[indexY * s_stage.width + indexX];
-	if (value < 0 || value >= s_shapeCount)
+	value = s_activeCollision[indexY * s_stage.width + indexX];
+	if (value < 0 || value >= s_activeShapeCount)
 		return -1;
 	return value;
 }
@@ -505,7 +548,7 @@ static unsigned short columnMask(int tileX, int tileY, int lx)
 
 	if (shape < 0)
 		return 0;
-	return s_shapeMask[shape][lx];
+	return s_activeShapes[shape][lx];
 }
 
 int stageSolidPixel(int x, int y)

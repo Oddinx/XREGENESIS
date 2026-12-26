@@ -26,24 +26,35 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <citro2d.h>
+#include <stdarg.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include "audio.h"
+#include "boot_log.h"
 #include "boss_death.h"
+#include "boss_title.h"
 #include "camera.h"
 #include "collectibles.h"
 #include "dialog.h"
 #include "enemies.h"
 #include "enemy_system.h"
 #include "game_state.h"
+#include "game_ending.h"
+#include "game_intro.h"
 #include "game_view.h"
+#include "main_menu.h"
 #include "menu.h"
+#include "options_menu.h"
 #include "pause_menu.h"
 #include "player.h"
 #include "ladder.h"
+#include "results_menu.h"
+#include "save_slots_menu.h"
 #include "stage.h"
 #include "stage_flow.h"
 #include "stage_manager.h"
+#include "stage_respawn.h"
 #include "vfx.h"
 #include "weapon_obtain.h"
 #include "weapons.h"
@@ -54,13 +65,56 @@ using namespace gameview;
 using namespace gameflow;
 using namespace pausemenu;
 
-enum AppState { APP_TITLE, APP_STAGE_SELECT, APP_PLAYING, APP_WEAPON_OBTAIN };
+static FILE* s_bootLog;
+static u64 s_bootStart;
+static unsigned s_bootFrame;
+static constexpr unsigned BOOT_TRACE_FRAMES = 3;
+
+bool bootLogActive() { return s_bootLog != nullptr; }
+unsigned bootLogFrame() { return s_bootLog ? s_bootFrame : 0; }
+
+void bootLog(const char* format, ...)
+{
+	if (!s_bootLog)
+		return;
+	fprintf(s_bootLog, "%llu ms ", static_cast<unsigned long long>(osGetTime() - s_bootStart));
+	va_list args;
+	va_start(args, format);
+	vfprintf(s_bootLog, format, args);
+	va_end(args);
+	fputc('\n', s_bootLog);
+	fflush(s_bootLog);
+}
+
+static void openBootLog()
+{
+	s_bootStart = osGetTime();
+	mkdir("sdmc:/3ds", 0777);
+	mkdir("sdmc:/3ds/XRegenesis", 0777);
+	s_bootLog = fopen("sdmc:/3ds/XRegenesis/boot.log", "w");
+	bootLog("main: entered, build %s %s", __DATE__, __TIME__);
+}
+
+static void closeBootLog()
+{
+	if (s_bootLog)
+		fclose(s_bootLog);
+	s_bootLog = nullptr;
+}
+
+enum AppState
+{
+	APP_GAME_INTRO, APP_SAVE_SLOTS_MENU, APP_MAIN_MENU, APP_OPTIONS_MENU,
+	APP_STAGE_SELECT, APP_BOSS_TITLE, APP_PLAYING, APP_WEAPON_OBTAIN, APP_RESULTS_MENU, APP_ENDING
+};
 
 /* Everything the main loop carries from one frame to the next. */
 struct Game
 {
 	C3D_RenderTarget* top;
 	AppState appState;
+	StageId finishedStage;
+	StageId pendingStage;
 	Player player;
 	PauseText pauseText;
 	C2D_TextBuf pauseBuffer;
@@ -71,6 +125,9 @@ struct Game
 
 	bool paused;
 	int pauseSelection, warpSelection, warpRequest;
+	int respawnTick = -1;
+	int entryTick = -1, entryReadyAge = -1;
+	bool respawnGameOver;
 	bool returnToSelect;
 	bool quit;
 
@@ -126,12 +183,14 @@ static void updateConsole(const Player* player, const char* animName, int fps,
 	printf("\x1b[7;1HTiles: %5d", tilesDrawn);
 	printf("\x1b[8;1HShots: %2d/%2d  Vfx: %2d", weaponsShotCount(),
 	       weaponsShotLimit(), vfxCount());
-	printf("\x1b[9;1HFPS:%3d C%4.1f G%4.1f", fps, C3D_GetProcessingTime(), C3D_GetDrawingTime());
 	const bool waterStage = stageManagerCurrent() == STAGE_WATER;
-	if (waterStage)
+	const bool showFps = gameStateOptions().displayFps;
+	if (showFps)
+		printf("\x1b[9;1HFPS:%3d C%4.1f G%4.1f", fps, C3D_GetProcessingTime(), C3D_GetDrawingTime());
+	if (showFps && waterStage)
 		printf("\x1b[16;1HU%4.1f A%4.1f K%4.1f Amax%4.1f",
 		       s_msUpdate, s_msAudio, s_msConsole, s_waterConsole.displayedAudioPeak);
-	else
+	else if (showFps)
 		printf("\x1b[16;1HU%4.1f A%4.1f K%4.1f", s_msUpdate, s_msAudio, s_msConsole);
 	const int enemyCount = waterStage ? enemySystemActiveCount() : enemiesActiveCount();
 	printf("\x1b[10;1HHP: %2d/%d  Enm: %2d", player->hp, player->maxHp, enemyCount);
@@ -139,8 +198,8 @@ static void updateConsole(const Player* player, const char* animName, int fps,
 	printf("\x1b[12;1HCP: %d  WAKE: %.2f   ", activeCheckpoint, wakeDark);
 	printf("\x1b[13;1HLives: %2d  Hearts: %02X  Chips: %3d   ", gameState.lives,
 	       gameState.heartsCollected, gameStateChipsAvailable());
-	printf("\x1b[14;1HGodmode: %-3s  InfJump: %-3s", gameState.debugInvincible ? "ON" : "OFF",
-	       gameState.debugInfJump ? "ON" : "OFF");
+	printf("\x1b[14;1HGodmode: %-3s  All Wpn: %-3s", gameState.debugInvincible ? "ON" : "OFF",
+	       gameState.debugAllWeapons ? "ON" : "OFF");
 	printf("\x1b[15;1HSpent: %3d  Buster+: %s", gameState.chipsSpent,
 	       gameState.upgradesUnlocked & UPGRADE_BUSTER ? "YES" : "NO ");
 
@@ -180,41 +239,105 @@ static void clearBottomScreen()
 	gfxScreenSwapBuffers(GFX_BOTTOM, false);
 }
 
+static bool openStageSelect(Game& g)
+{
+	if (!menuLoad())
+		return false;
+	g.appState = APP_STAGE_SELECT;
+	menuShow(MENU_STAGE_SELECT);
+	return true;
+}
+
+static bool openSaveSlots(Game& g)
+{
+	if (!s_console)
+	{
+		s_console = consoleInit(GFX_BOTTOM, NULL);
+		clearBottomScreen();
+	}
+	if (!saveSlotsMenu::load())
+		return false;
+	g.appState = APP_SAVE_SLOTS_MENU;
+	return true;
+}
+
+static bool openMainMenu(Game& g, bool continuing)
+{
+	if (!mainMenu::load(continuing))
+		return false;
+	clearBottomScreen();
+	g.appState = APP_MAIN_MENU;
+	return true;
+}
+
 static bool initSystems(Game& g)
 {
-	romfsInit();
+	bootLog("romfsInit: begin");
+	const Result romfsResult = romfsInit();
+	bootLog("romfsInit: Result=0x%08lX", static_cast<unsigned long>(static_cast<u32>(romfsResult)));
+	if (R_FAILED(romfsResult))
+		return false;
 
-	/* The console owns the bottom screen, so it is set up before the
-	 * graphics stack takes over the top screen.  The console keeps the
-	 * single buffered setup it brings up itself. */
+	/* The transmission uses both screens. The console takes ownership of
+	 * the bottom panel when the intro releases its render target. */
+	bootLog("gfxInitDefault: begin");
 	gfxInitDefault();
-	s_console = consoleInit(GFX_BOTTOM, NULL);
+	const bool topBufferReady = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, nullptr, nullptr) != nullptr;
+	const bool bottomBufferReady = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr) != nullptr;
+	bootLog("gfxInitDefault: returned, top_buffer=%d bottom_buffer=%d linear_free=%lu vram_free=%lu",
+	        topBufferReady, bottomBufferReady,
+	        static_cast<unsigned long>(linearSpaceFree()), static_cast<unsigned long>(vramSpaceFree()));
+	if (!topBufferReady || !bottomBufferReady)
+		return false;
 
 	/* The top screen is drawn with citro2d. */
-	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+	bootLog("C3D_Init: begin");
+	const bool c3dReady = C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
+	bootLog("C3D_Init: ok=%d", c3dReady);
+	if (!c3dReady)
+		return false;
+	bootLog("C2D_Init: begin");
+	const bool c2dReady = C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+	bootLog("C2D_Init: ok=%d", c2dReady);
+	if (!c2dReady)
+		return false;
+	bootLog("C2D_Prepare: begin");
 	C2D_Prepare();
+	bootLog("C2D_Prepare: returned");
 
+	bootLog("C2D_CreateScreenTarget(top): begin");
 	g.top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+	bootLog("C2D_CreateScreenTarget(top): ok=%d", g.top != nullptr);
 	if (!g.top)
-	{
-		printf("the top screen could not be created\n");
 		return false;
-	}
-	if (!assetsLoad() || !dialogLoad())
+	bootLog("assetsLoad: begin");
+	const bool assetsReady = assetsLoad();
+	bootLog("assetsLoad: ok=%d", assetsReady);
+	if (!assetsReady)
+		return false;
+	bootLog("dialogLoad: begin");
+	const bool dialogReady = dialogLoad();
+	bootLog("dialogLoad: ok=%d", dialogReady);
+	if (!dialogReady)
 		return false;
 
+	bootLog("loadPauseText: begin");
 	g.pauseBuffer = loadPauseText(g.pauseText);
+	bootLog("loadPauseText: ok=%d", g.pauseBuffer != nullptr);
 	if (!g.pauseBuffer)
 		return false;
 
+	bootLog("gameStateReset: begin");
 	gameStateReset();
+	bootLog("gameStateReset: returned");
 
+	bootLog("audioInit: begin");
 	audioInit();
-	clearBottomScreen();
+	bootLog("audioInit: returned, ndsp_enabled=%d", audioIsEnabled());
+	bootLog("initAnimations/initStageFlow: begin");
 	initAnimations();
-
 	initStageFlow();
+	bootLog("initAnimations/initStageFlow: returned");
 	g.activeCheckpoint = 0;
 	g.animIndex = idleAnimation;
 	g.frameIndex = 0;
@@ -228,10 +351,26 @@ static bool initSystems(Game& g)
 	g.previousCircleDirection = 0;
 	g.previousCircleDx = 0;
 
-	if (!menuLoad())
+	g.appState = APP_GAME_INTRO;
+	bootLog("game_intro::load: begin");
+	const bool introReady = gameIntro::load();
+	bootLog("game_intro::load: ok=%d", introReady);
+	if (!introReady)
+	{
+		bootLog("openSaveSlots (intro fallback): begin");
+		const bool slotsReady = openSaveSlots(g);
+		bootLog("openSaveSlots (intro fallback): ok=%d", slotsReady);
+		if (!slotsReady)
+			return false;
+	}
+	bootLog("gameStateStartSaving: begin");
+	const bool saveWorkerReady = gameStateStartSaving();
+	bootLog("gameStateStartSaving: ok=%d", saveWorkerReady);
+	if (!saveWorkerReady)
 		return false;
-	g.appState = APP_TITLE;
-	menuShow(MENU_TITLE);
+	const bool saveIconReady = saveIndicator::load();
+	bootLog("saveIndicator::load: ok=%d", saveIconReady);
+	bootLog("stageRespawn::load: ok=%d", stageRespawn::load());
 	g.lastTime = osGetTime();
 	g.fpsStart = g.lastTime;
 	g.fpsFrames = 0;
@@ -241,9 +380,18 @@ static bool initSystems(Game& g)
 
 static void shutdownSystems(Game& g)
 {
+	gameIntro::unload();
+	saveSlotsMenu::unload();
+	mainMenu::unload();
 	weaponobtain::unload();
 	audioExit();
 	C3D_FrameSync();
+	resultsMenu::unload();
+	bossTitle::unload();
+	saveIndicator::unload();
+	stageRespawn::unload();
+	gameEnding::unload();
+	gameStateStopSaving();
 	C2D_TextBufDelete(g.pauseBuffer);
 	C2D_Fini();
 	stageManagerUnload();
@@ -279,20 +427,16 @@ static float frameElapsed(Game& g, u64& now)
 	return elapsed > 100.0f ? 100.0f : elapsed;
 }
 
-static void backToMenu(Game& g)
-{
-	stageManagerUnload();
-	menuLoad();
-	menuShow(MENU_STAGE_SELECT);
-	g.appState = APP_STAGE_SELECT;
-}
-
 static void beginPlaying(Game& g, int animIndex)
 {
 	s_waterConsole = {};
 	g.warpSelection = 0;
 	g.activeCheckpoint = 0;
 	g.warpRequest = -1;
+	g.respawnTick = -1;
+	g.entryTick = stageManagerCurrent() == STAGE_INTRO ? stageRespawn::TELEPORT_END_TICK
+	                                                 : stageRespawn::RELOAD_TICK;
+	g.entryReadyAge = -1;
 	g.paused = false;
 	resetStage(g.player, 0);
 	camPixelX = cameraLeft();
@@ -304,51 +448,113 @@ static void beginPlaying(Game& g, int animIndex)
 	g.appState = APP_PLAYING;
 }
 
-static void launchStage(Game& g, StageId stage)
+static bool startPlayingStage(Game& g, StageId stage)
 {
-	menuUnload();
 	int animation;
 	if (!startStage(stage, animation))
-	{
-		backToMenu(g);
-		return;
-	}
+		return openStageSelect(g);
 	beginPlaying(g, animation);
+	g.lastTime = osGetTime();
+	return true;
 }
 
-/* The title and the stage select, drawn instead of the stage. */
-static void updateMenus(Game& g, const Pad& pad)
+static bool launchStage(Game& g, StageId stage, bool showTitle = true)
 {
-	const int mdx = (pad.circle.dx > 60 && g.previousCircleDx <= 60) -
-	                (pad.circle.dx < -60 && g.previousCircleDx >= -60);
+	if (menuLoaded())
+	{
+		C3D_FrameSync();
+		menuUnload();
+	}
+	if (showTitle && stage >= STAGE_FIRE && stage <= STAGE_SPACE &&
+	    !gameStateWasMaverickStageCleared(stage) && bossTitle::load(stage))
+	{
+		clearBottomScreen();
+		g.pendingStage = stage;
+		g.appState = APP_BOSS_TITLE;
+		return true;
+	}
+	return startPlayingStage(g, stage);
+}
+
+static bool enterSelectedGame(Game& g)
+{
+	if (gameStateIntroCleared())
+		return openStageSelect(g);
+	if (gameStateDifficulty() == GameDifficulty::Easy && gameState.lives < GAME_LIVES_EASY)
+		gameState.lives = GAME_LIVES_EASY;
+	return launchStage(g, STAGE_INTRO);
+}
+
+static int menuHorizontalMove(Game& g, const Pad& pad)
+{
+	const int move = (pad.circle.dx > 60 && g.previousCircleDx <= 60) -
+	                 (pad.circle.dx < -60 && g.previousCircleDx >= -60);
 	g.previousCircleDx = pad.circle.dx;
-	MenuEvent event = menuUpdate(pad.down, mdx, pad.circleMove);
-	if (event == MENU_EVENT_OPEN_SELECT)
+	return move;
+}
+
+static bool updateMainMenu(Game& g, const Pad& pad)
+{
+	const auto event = mainMenu::update(pad.down, pad.circleMove);
+	audioUpdate();
+	mainMenu::draw(g.top);
+	if (event == mainMenu::Event::None)
+		return true;
+	if (event == mainMenu::Event::Options)
 	{
-		g.appState = APP_STAGE_SELECT;
-		menuShow(MENU_STAGE_SELECT);
+		optionsMenu::open();
+		g.appState = APP_OPTIONS_MENU;
+		return true;
 	}
-	else if (event == MENU_EVENT_OPEN_TITLE)
+	mainMenu::unload();
+	if (event == mainMenu::Event::Play)
+		return enterSelectedGame(g);
+	if (event == mainMenu::Event::Slots)
+		return openSaveSlots(g);
+	return false;
+}
+
+static bool updateOptionsMenu(Game& g, const Pad& pad)
+{
+	const auto event = optionsMenu::update(pad.down, menuHorizontalMove(g, pad), pad.circleMove);
+	audioUpdate();
+	optionsMenu::draw(g.top);
+	if (event == optionsMenu::Event::Slots)
 	{
-		g.appState = APP_TITLE;
-		menuShow(MENU_TITLE);
+		mainMenu::unload();
+		return openSaveSlots(g);
 	}
-	else
+	if (event == optionsMenu::Event::Main)
 	{
-		const StageId stage = stageForMenuEvent(event);
-		if (stage != STAGE_NONE)
-			launchStage(g, stage);
+		mainMenu::resume();
+		g.appState = APP_MAIN_MENU;
 	}
+	return true;
+}
+
+static bool updateStageSelect(Game& g, const Pad& pad)
+{
+	MenuEvent event = menuUpdate(pad.down, menuHorizontalMove(g, pad), pad.circleMove);
+	if (event == MENU_EVENT_OPEN_TITLE)
+	{
+		C3D_FrameSync();
+		menuUnload();
+		return openMainMenu(g, true);
+	}
+	const StageId stage = stageForMenuEvent(event);
+	if (stage != STAGE_NONE)
+		return launchStage(g, stage);
 
 	audioUpdate();
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	C2D_TargetClear(g.top, C2D_Color32(0, 0, 0, 255));
 	C2D_Prepare();
 	C2D_SceneBegin(g.top);
-	if (g.appState != APP_PLAYING)
-		menuDraw();
+	menuDraw();
+	saveIndicator::draw();
 	C2D_Flush();
 	C3D_FrameEnd(0);
+	return true;
 }
 
 /* The pause menu: moves the selection and applies the chosen option. */
@@ -382,17 +588,15 @@ static void updatePauseMenu(Game& g, const Pad& pad, bool& restart)
 	}
 	if (g.pauseSelection == PAUSE_INVINCIBLE && (left || right || (down & KEY_A)))
 		gameState.debugInvincible = !gameState.debugInvincible;
-	if (g.pauseSelection == PAUSE_INF_JUMP && (left || right || (down & KEY_A)))
-		gameState.debugInfJump = !gameState.debugInfJump;
 	if (g.pauseSelection == PAUSE_CHIPS && (left || right || (down & KEY_A)))
-		gameState.debugChipBonus = !gameState.debugChipBonus;
+		gameState.debugAllChips = !gameState.debugAllChips;
+	if (g.pauseSelection == PAUSE_HADOUKEN_POD && (left || right || (down & KEY_A)))
+		gameStateDebugHadoukenPod = !gameStateDebugHadoukenPod;
 	if (g.pauseSelection == PAUSE_LIGHTS && (left || right || (down & KEY_A)))
 		gameState.lightsEnabled = !gameState.lightsEnabled;
-	if (g.pauseSelection == PAUSE_FIRE_WEAPON && (left || right || (down & KEY_A)))
+	if (g.pauseSelection == PAUSE_ALL_WEAPONS && (left || right || (down & KEY_A)))
 	{
-		/* Unlocks or locks the weapon of Arson Vulpine with full energy, so that both of its
-		 * shots can be tried without beating the boss every time. */
-		gameStateSetDebugFireWeapon(!gameState.debugFireWeapon);
+		gameStateSetDebugAllWeapons(!gameState.debugAllWeapons);
 		weaponsCancelCharge();
 	}
 	if (g.pauseSelection == PAUSE_SWAMP_WEAPON && (left || right || (down & KEY_A)))
@@ -401,10 +605,9 @@ static void updatePauseMenu(Game& g, const Pad& pad, bool& restart)
 		weaponsCancelCharge();
 	}
 	const bool optionToggle = g.pauseSelection == PAUSE_INVINCIBLE ||
-	                          g.pauseSelection == PAUSE_INF_JUMP ||
-	                          g.pauseSelection == PAUSE_FIRE_WEAPON ||
+	                          g.pauseSelection == PAUSE_ALL_WEAPONS ||
 	                          g.pauseSelection == PAUSE_SWAMP_WEAPON || g.pauseSelection == PAUSE_CHIPS ||
-	                          g.pauseSelection == PAUSE_LIGHTS;
+	                          g.pauseSelection == PAUSE_HADOUKEN_POD || g.pauseSelection == PAUSE_LIGHTS;
 	if ((down & KEY_A) && g.pauseSelection == PAUSE_WARP)
 	{
 		g.activeCheckpoint = warpTarget(g.warpSelection).checkpoint;
@@ -421,6 +624,8 @@ static void updatePauseMenu(Game& g, const Pad& pad, bool& restart)
 		}
 		if (g.pauseSelection == PAUSE_STAGE_SELECT)
 		{
+			if (stageManagerCurrent() != STAGE_INTRO)
+				gameStateSave();
 			g.returnToSelect = true;
 			g.paused = false;
 			audioSetPaused(false);
@@ -453,10 +658,33 @@ static PlayerInput readPlayerInput(const Pad& pad, bool hasSecondary)
 	return input;
 }
 
-/* One simulation step, paced by C3D_FRAME_SYNCDRAW.  Sets restart when X dies. */
-static void updateGameplay(Game& g, Pad& pad, bool& restart)
+/* One simulation step, paced by C3D_FRAME_SYNCDRAW. */
+static void updateGameplay(Game& g, Pad& pad, bool entering = false)
 {
 	Player& player = g.player;
+	if (player.state == PLAYER_DEAD)
+	{
+		g.entryTick = g.entryReadyAge = -1;
+		if (player.deathTimer == PLAYER_DEATH_TICKS)
+			audioSetBgm(-1);
+		if (player.deathTimer <= PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS)
+			updateStageEnemiesAfterDeath(player, g.activeCheckpoint);
+		updateStagePresentation(player, true);
+		if (--player.deathTimer == PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS)
+			audioPlaySfx(SFX_PLAYER_DYING);
+		if (player.deathTimer > 0)
+			return;
+		g.respawnGameOver = gameStateLoseLife();
+		if (g.respawnGameOver)
+		{
+			g.activeCheckpoint = 0;
+			gameStateRefillWeaponAmmo();
+		}
+		gameStateSave();
+		g.respawnTick = 0;
+		return;
+	}
+	const int hpBefore = player.hp;
 	if (dialogInput(pad.down))
 	{
 		pad.down &= ~(u32)(KEY_A | KEY_B);
@@ -473,7 +701,16 @@ static void updateGameplay(Game& g, Pad& pad, bool& restart)
 	const bool hasKick = (gameState.upgradesUnlocked & UPGRADE_CHEST2) != 0;
 	PlayerInput input = readPlayerInput(pad, hasGloves || hasKick);
 
-	const StageFrame frame = prepareStagePlayer(input, player, g.frameIndex);
+	const StageFrame frame = prepareStagePlayer(input, player, g.frameIndex, entering);
+	if (entering)
+	{
+		updateStagePrePlayer(player, g.activeCheckpoint, 0, frame);
+		if (!wakeState)
+			updateStageRespawn(player);
+		if (!wakeState && !frame.freezePlayer)
+			updateStagePresentation(player, true);
+		return;
+	}
 	if (frame.podCutscene)
 	{
 		if (!upgradePodPlayerAnim())
@@ -491,38 +728,88 @@ static void updateGameplay(Game& g, Pad& pad, bool& restart)
 	}
 	updateStagePrePlayer(player, g.activeCheckpoint, pad.down, frame);
 	if (frame.freezePlayer)
+	{
+		gameStateRecordDamage(hpBefore, player.hp);
 		return;
+	}
 	playerUpdate(&player, &input, STEP_TIME, frame.controlsLocked);
 	constrainStagePlayer(player);
-	restart = (!gameState.debugInvincible && inInstantDeathArea(player)) ||
-	          (player.hp == 0 && player.deathTimer == 0);
-	if (restart && gameStateLoseLife())
+	if (!gameState.debugInvincible && inInstantDeathArea(player))
 	{
-		/* Game Over (GameManager._on_died_timer_timeout): back to the Stage Select with fresh lives
-		 * and full weapon energy for the next run. */
-		restart = false;
-		g.activeCheckpoint = 0;
-		g.returnToSelect = true;
-		gameStateRefillWeaponAmmo();
+		playerStartDeath(&player);
+		cameraUpdate(player.x, player.y, STEP_TIME);
 	}
-	if (!restart)
+	gameStateRecordDamage(hpBefore, player.hp);
+	if (player.hp > 0 && !g.returnToSelect)
 		updateStagePostPlayer(player, input, g.activeCheckpoint, frame);
 }
 
-static bool returnToStageSelect(Game& g)
+static void saveActiveProgress()
+{
+	if (!gameStateSave())
+		printf("No se pudo guardar el progreso en la SD.\n");
+}
+
+static void closeStage(Game& g)
 {
 	g.returnToSelect = false;
+	gameStateDiscardStageClear();
 	audioStopLoops();
+	C3D_FrameSync();
 	stageManagerUnload();
 	wakeState = 0;
 	dialogReset();
 	bossDeathReset();
 	collectiblesReset();
-	if (!menuLoad())
+}
+
+static bool returnToStageSelect(Game& g)
+{
+	const StageId stage = stageManagerCurrent();
+	closeStage(g);
+	if (stage == STAGE_INTRO && !gameStateIntroCleared())
+		return openMainMenu(g, true);
+	return openStageSelect(g);
+}
+
+static bool beginResults(Game& g)
+{
+	closeStage(g);
+	clearBottomScreen();
+	g.paused = false;
+	if (!resultsMenu::load(g.finishedStage))
 		return false;
-	g.appState = APP_STAGE_SELECT;
-	menuShow(MENU_STAGE_SELECT);
+	g.appState = APP_RESULTS_MENU;
 	return true;
+}
+
+static bool beginEnding(Game& g)
+{
+	const bool showZero = gameState.gameBeaten && gameState.zeroUnlocked;
+	g.activeCheckpoint = 0;
+	g.paused = false;
+	closeStage(g);
+	audioSetBgm(-1);
+	clearBottomScreen();
+	gameStateFinishFortress();
+	if (!gameStateSave())
+		printf("No se pudo guardar el final en la SD.\n");
+	if (!gameEnding::load(showZero))
+		return false;
+	g.appState = APP_ENDING;
+	return true;
+}
+
+static bool returnFromEnding(Game& g)
+{
+	C3D_FrameSync();
+	gameEnding::unload();
+	stageManagerUnload();
+	dialogReset();
+	gameState.gameBeaten = true;
+	gameState.zeroUnlocked = true;
+	saveActiveProgress();
+	return openMainMenu(g, true);
 }
 
 static void updateFrameRate(Game& g, u64 now)
@@ -537,20 +824,102 @@ static void updateFrameRate(Game& g, u64 now)
 	s_waterConsole.windowAudioPeak = 0.0f;
 }
 
+static void finishBootFrame(bool submitted)
+{
+	if (!bootLogActive())
+		return;
+	bootLog("frame %u: end, submitted=%d", s_bootFrame, submitted);
+	if (s_bootFrame == BOOT_TRACE_FRAMES)
+		closeBootLog();
+}
+
 int main(int argc, char** argv)
 {
 	(void)argc;
 	(void)argv;
 
+	openBootLog();
 	Game g;
 	if (!initSystems(g))
+	{
+		bootLog("initSystems: failed");
+		closeBootLog();
 		return 1;
+	}
 
+	bootLog("aptMainLoop: before first call");
 	while (aptMainLoop())
 	{
+		if (bootLogActive())
+		{
+			++s_bootFrame;
+			bootLog("aptMainLoop: entered, frame %u begin, state=%s", s_bootFrame,
+			        g.appState == APP_GAME_INTRO ? "game_intro" : "save_slots_menu");
+		}
+		const unsigned traceFrame = bootLogFrame();
 		Pad pad = readPad(g);
 		u64 now;
 		const float elapsed = frameElapsed(g, now);
+		saveIndicator::update();
+		if (g.appState == APP_GAME_INTRO)
+		{
+			gameIntro::update(pad.down, elapsed * 0.001f);
+			if (traceFrame)
+				bootLog("frame %u: game_intro::update returned, audioUpdate begin", traceFrame);
+			audioUpdate();
+			if (traceFrame)
+				bootLog("frame %u: audioUpdate returned, game_intro::draw begin", traceFrame);
+			finishBootFrame(gameIntro::draw(g.top));
+			if (gameIntro::finished())
+			{
+				gameIntro::unload();
+				if (!openSaveSlots(g))
+					break;
+			}
+			continue;
+		}
+		if (g.appState == APP_SAVE_SLOTS_MENU)
+		{
+			saveSlotsMenu::update(pad.down, menuHorizontalMove(g, pad), pad.circleMove);
+			audioUpdate();
+			if (traceFrame)
+				bootLog("frame %u: save_slots_menu::draw begin", traceFrame);
+			finishBootFrame(saveSlotsMenu::draw(g.top));
+			if (saveSlotsMenu::finished())
+			{
+				const bool continuing = saveSlotsMenu::continuing();
+				saveSlotsMenu::unload();
+				if (!openMainMenu(g, continuing))
+					break;
+			}
+			continue;
+		}
+		if (g.appState == APP_MAIN_MENU)
+		{
+			g.previousCircleDx = pad.circle.dx;
+			if (!updateMainMenu(g, pad))
+				break;
+			continue;
+		}
+		if (g.appState == APP_OPTIONS_MENU)
+		{
+			if (!updateOptionsMenu(g, pad))
+				break;
+			continue;
+		}
+		if (g.appState == APP_ENDING)
+		{
+			gameEnding::update(pad.down, pad.held);
+			audioUpdate();
+			if (gameEnding::finished())
+			{
+				if (!returnFromEnding(g))
+					break;
+			}
+			else
+				gameEnding::draw(g.top);
+			continue;
+		}
 
 		if (g.appState == APP_WEAPON_OBTAIN)
 		{
@@ -559,23 +928,92 @@ int main(int argc, char** argv)
 			weaponobtain::draw(g.top);
 			if (weaponobtain::finished())
 			{
+				C3D_FrameSync();
 				weaponobtain::unload();
-				if (!returnToStageSelect(g))
+				if (!beginResults(g))
 					break;
 			}
 			continue;
 		}
 
-		if (g.appState != APP_PLAYING)
+		if (g.appState == APP_RESULTS_MENU)
 		{
-			updateMenus(g, pad);
+			const auto event = resultsMenu::update(pad.down, pad.circleMove);
+			audioUpdate();
+			if (event == resultsMenu::Event::None)
+				resultsMenu::draw(g.top);
+			else
+			{
+				resultsMenu::unload();
+				audioSetBgm(-1);
+				const bool opened = event == resultsMenu::Event::Retry ? launchStage(g, g.finishedStage, false)
+				                                                       : openStageSelect(g);
+				if (!opened)
+					break;
+			}
+			continue;
+		}
+
+		if (g.appState == APP_STAGE_SELECT)
+		{
+			if (!updateStageSelect(g, pad))
+				break;
+			continue;
+		}
+
+		if (g.appState == APP_BOSS_TITLE)
+		{
+			const bool finished = bossTitle::update(pad.down);
+			audioUpdate();
+			if (finished)
+			{
+				bossTitle::unload();
+				if (!startPlayingStage(g, g.pendingStage))
+					break;
+			}
+			else
+				bossTitle::draw(g.top);
 			continue;
 		}
 
 		const bool wasPaused = g.paused;
-		const bool menuFrame = g.paused || (pad.down & KEY_START);
+		const bool menuFrame = g.respawnTick < 0 && g.entryTick < 0 && g.player.state != PLAYER_DEAD &&
+		                       (g.paused || (pad.down & KEY_START));
 		bool restart = false;
-		if (menuFrame)
+		bool respawning = false;
+		if (g.respawnTick >= 0)
+		{
+			++g.respawnTick;
+			if (g.respawnTick == stageRespawn::RELOAD_TICK)
+			{
+				g.returnToSelect = g.respawnGameOver;
+				respawning = !g.respawnGameOver;
+				restart = respawning;
+			}
+			if (g.respawnTick > stageRespawn::RELOAD_TICK)
+				updateStageRespawn(g.player);
+			else if (g.respawnTick < stageRespawn::RELOAD_TICK)
+				updateStageEnemiesAfterDeath(g.player, g.activeCheckpoint);
+			// Keep the scenery moving through the fade and the READY sequence.
+			if (g.respawnTick != stageRespawn::RELOAD_TICK)
+				updateStagePresentation(g.player, true);
+			if (g.respawnTick == stageRespawn::BEAM_TICK)
+				audioPlaySfx(SFX_TELEPORT_OUT);
+			if (stageRespawn::finished(g.respawnTick))
+				g.respawnTick = -1;
+		}
+		else if (g.entryTick >= 0)
+		{
+			if (++g.entryTick == stageRespawn::BEAM_TICK)
+				audioPlaySfx(SFX_TELEPORT_OUT);
+			updateGameplay(g, pad, true);
+			if (g.entryReadyAge >= 0 || (g.entryTick >= stageRespawn::READY_TICK && !stageEntryWaiting()))
+			{
+				if (stageRespawn::readyFinished(++g.entryReadyAge))
+					g.entryTick = g.entryReadyAge = -1;
+			}
+		}
+		else if (menuFrame)
 		{
 			updatePauseMenu(g, pad, restart);
 			if (g.quit)
@@ -583,7 +1021,16 @@ int main(int argc, char** argv)
 		}
 		else
 		{
-			const StageFinish finish = finishStage(pad.down);
+			const StageId finishedStage = stageManagerCurrent();
+			const StageFinish finish = g.player.state == PLAYER_DEAD ? StageFinish::None : finishStage();
+			if (finish != StageFinish::None)
+				g.finishedStage = finishedStage;
+			if (finish == StageFinish::Ending)
+			{
+				if (!beginEnding(g) && !returnToStageSelect(g))
+					break;
+				continue;
+			}
 			if (finish == StageFinish::WeaponObtain)
 			{
 				clearBottomScreen();
@@ -591,13 +1038,21 @@ int main(int argc, char** argv)
 				g.appState = APP_WEAPON_OBTAIN;
 				continue;
 			}
+			if (finish == StageFinish::Results)
+			{
+				if (!beginResults(g))
+					break;
+				continue;
+			}
 			if (finish == StageFinish::StageSelect)
 				g.returnToSelect = true;
 			else
 			{
+				if (!dialogActive() && g.player.state != PLAYER_DEAD)
+					gameStateAddStageTime(elapsed * 0.001f);
 				weaponsSetPlayerFrame(g.frameIndex);
 				const u64 t0 = svcGetSystemTick();
-				updateGameplay(g, pad, restart);
+				updateGameplay(g, pad);
 				s_msUpdate = tickMs(t0);
 			}
 		}
@@ -610,7 +1065,9 @@ int main(int argc, char** argv)
 		}
 		if (restart)
 		{
-			resetStage(g.player, g.activeCheckpoint, g.warpRequest);
+			if (respawning)
+				gameState.currentWeapon = WEAPON_BUSTER;
+			resetStage(g.player, g.activeCheckpoint, g.warpRequest, respawning);
 			g.warpRequest = -1;
 		}
 		if (g.paused != wasPaused)
@@ -622,6 +1079,10 @@ int main(int argc, char** argv)
 		camPixelX = cameraLeft();
 		camPixelY = cameraTop();
 		const char* animName = stagePlayerAnim(g.player);
+		const int entryView = g.entryTick >= 0 ? g.entryTick : g.respawnTick;
+		const int readyAge = g.entryTick >= 0 ? g.entryReadyAge : g.respawnTick - stageRespawn::READY_TICK;
+		if (const char* pose = stageRespawn::playerPose(entryView))
+			animName = pose;
 		if (restart)
 		{
 			g.animIndex = animIndexOf(animName);
@@ -631,7 +1092,7 @@ int main(int argc, char** argv)
 		}
 		if (!menuFrame)
 		{
-			if (!restart && !stageDoorFreezesAnimation())
+			if (!restart && (g.player.state == PLAYER_DEAD || !stageDoorFreezesAnimation()))
 			{
 				const bool ladderIdle = g.player.ladder && g.player.ladderPose == LADDER_CLIMB &&
 				                        g.player.vy == 0.0f;
@@ -645,7 +1106,7 @@ int main(int argc, char** argv)
 
 		updateFrameRate(g, now);
 		FrameInfo frame = { g.top, &g.player, g.animIndex, g.frameIndex, animName, g.paused,
-		                    &g.pauseText, g.pauseSelection, g.warpSelection };
+		                    &g.pauseText, g.pauseSelection, g.warpSelection, entryView, readyAge };
 		const bool waterStage = stageManagerCurrent() == STAGE_WATER;
 		if (waterStage)
 			updateWaterConsole(g, animName);
@@ -658,6 +1119,11 @@ int main(int argc, char** argv)
 			refreshConsole(g, animName);
 	}
 
+	if (bootLogActive())
+	{
+		bootLog("aptMainLoop: exited after %u frame attempts", s_bootFrame);
+		closeBootLog();
+	}
 	shutdownSystems(g);
 	return 0;
 }

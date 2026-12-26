@@ -49,6 +49,7 @@ const StageEnemySet* enemySystemSet();   // the bound stage, null before the fir
 void enemySystemBind(const StageEnemySet& set, bool opening);
 void enemySystemUnbind();
 bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player);
+bool enemySystemSpawnMarked(int index, const Player& player);
 // Returns the flame sound volume so stages with another source can merge it before playback.
 float enemySystemUpdate(const Player& player, float dt);
 void enemyPlayFlameLoop(float volume);

@@ -16,6 +16,11 @@
 #include "water_gimmicks.h"
 #include "space_gimmicks.h"
 #include "sigma1_gimmicks.h"
+#include "sigma2_gimmicks.h"
+#include "sigma3_gimmicks.h"
+#include "boss_velguarder.h"
+#include "boss_sigma.h"
+#include "boss_sigmawolf.h"
 #include "swamp_gimmicks.h"
 #include "boss_beeblader.h"
 #include "weapons.h"
@@ -31,6 +36,10 @@
 #include "boss_air.h"
 #include "boss_water.h"
 #include "boss_space.h"
+#include "boss_sigma1_vile.h"
+#include "boss_sigma1.h"
+#include "boss_sigma2.h"
+#include "boss_vile_onfoot.h"
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
@@ -42,17 +51,24 @@
 constexpr int LEMON_DAMAGE = 2;
 constexpr int MID_CHARGE_DAMAGE = 4;
 constexpr int FULL_CHARGE_DAMAGE = 8;
+constexpr int HADOUKEN_ENEMY_DAMAGE = 99; // enemy_base.gd: HadoukenShot -> 99
+constexpr int HADOUKEN_BOSS_DAMAGE = 64;  // boss_base.gd: HadoukenShot -> 64
+constexpr float HADOUKEN_SPEED = 250.0f;  // hadouken.gd: SPEED = 250.0
+constexpr float HADOUKEN_LIFE = 1.1f;     // hadouken.tscn: lifeOfShotTimer = 1.1 s
 
-constexpr unsigned BOSS_TARGETS =
+constexpr uint64_t BOSS_TARGETS =
 	(1u << BUSTER_BEE_BLADER) | (1u << BUSTER_VILE) | (1u << BUSTER_INTRO_BOSS) |
 	(1u << BUSTER_FIRE_BOSS) | (1u << BUSTER_SWAMP_BOSS) | (1u << BUSTER_SNOW_BOSS) |
 	(1u << BUSTER_DESERT_BOSS) | (1u << BUSTER_TRAIN_BOSS) | (1u << BUSTER_AIR_BOSS) |
-	(1u << BUSTER_WATER_BOSS) | (1u << BUSTER_SPACE_BOSS);
+	(1u << BUSTER_WATER_BOSS) | (1u << BUSTER_SPACE_BOSS) |
+	(1u << BUSTER_VILE_BOSS) | (1u << BUSTER_SIGMA1_BOSS) | (1u << BUSTER_SIGMA2_BOSS) |
+	(1u << BUSTER_VILE_ONFOOT_BOSS) | (1ull << BUSTER_VELGUARDER_BOSS) | (1ull << BUSTER_SIGMA_BOSS) |
+	(1ull << BUSTER_SIGMAWOLF_BOSS);
 
 static bool isBossTarget(BusterTarget kind, int slot)
 {
-	return (BOSS_TARGETS & (1u << kind)) &&
-	       (kind == BUSTER_BEE_BLADER || kind == BUSTER_VILE || slot == 0);
+	return (BOSS_TARGETS & (1ull << kind)) &&
+	       (kind == BUSTER_BEE_BLADER || kind == BUSTER_VILE || kind == BUSTER_VELGUARDER_BOSS || slot == 0);
 }
 
 namespace weapons {
@@ -375,6 +391,11 @@ const PlayerShot* weaponsShotAt(int index)
 	return &s_shots[index];
 }
 
+int weaponsShotAgeTicks(const PlayerShot& shot)
+{
+	return s_frame - shot.bornFrame;
+}
+
 int weaponsChargeLevel(void)
 {
 	return s_chargeLevel;
@@ -485,6 +506,10 @@ static bool trainBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) 
 static bool airBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { air::boss::hit(s.index, damage, weapon); return false; }
 static bool waterBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { water::boss::hit(s.index, damage, weapon); return false; }
 static bool spaceBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { space::boss::hit(s.index, damage, weapon); return false; }
+static bool vileBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { sigma1::vileBoss::hit(s.index, damage, weapon); return false; }
+static bool sigma1BossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { sigma1::boss::hit(s.index, damage, weapon); return false; }
+static bool sigma2BossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { sigma2::boss::hit(s.index, damage, weapon); return false; }
+static bool vileOnFootBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { sigma3::vileOnFoot::hit(s.index, damage, weapon); return false; }
 
 static int enemyShotDamageAt(int index, const PlayerShot& shot)
 {
@@ -527,13 +552,34 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	                              [](const BusterSweep& s, int damage, WeaponId weapon) {
 	                                  return sigma1::gimmicks::hit(s.index, damage, weapon);
 	                              }, nullptr, nullptr },
+	/* BUSTER_VILE_BOSS */ { sigma1::vileBoss::trace, sigma1::vileBoss::hp, vileBossApplyAt, nullptr, sigma1::vileBoss::shotDamage, true },
+	/* BUSTER_SIGMA1_BOSS */ { sigma1::boss::trace, sigma1::boss::hp, sigma1BossApplyAt, nullptr, sigma1::boss::shotDamage, true },
+	/* BUSTER_SIGMA2_GIMMICK */ { sigma2::gimmicks::trace, sigma2::gimmicks::hp,
+	                              [](const BusterSweep& s, int damage, WeaponId weapon) {
+	                                  return sigma2::gimmicks::hit(s.index, damage, weapon);
+	                              }, nullptr, sigma2::gimmicks::shotDamage },
+	/* BUSTER_SIGMA2_BOSS */ { sigma2::boss::trace, sigma2::boss::hp, sigma2BossApplyAt, nullptr, sigma2::boss::shotDamage, true },
+	/* BUSTER_SIGMA3_GIMMICK */ { sigma3::gimmicks::trace, sigma3::gimmicks::hp,
+	                              [](const BusterSweep& s, int damage, WeaponId weapon) {
+	                                  return sigma3::gimmicks::hit(s.index, damage, weapon);
+	                              }, nullptr, nullptr },
+	/* BUSTER_VILE_ONFOOT_BOSS */ { sigma3::vileOnFoot::trace, sigma3::vileOnFoot::hp, vileOnFootBossApplyAt, nullptr, sigma3::vileOnFoot::shotDamage, true },
+	/* BUSTER_VELGUARDER_BOSS */ { sigma4::velguarder::trace, sigma4::velguarder::hp,
+	                              [](const BusterSweep& s, int d, WeaponId w) { sigma4::velguarder::hit(s.index, d, w); return false; },
+	                              nullptr, sigma4::velguarder::shotDamage, true },
+	/* BUSTER_SIGMA_BOSS */ { sigma4::sigma::trace, sigma4::sigma::hp,
+	                         [](const BusterSweep& s, int d, WeaponId w) { sigma4::sigma::hit(s.index, d, w); return false; },
+	                         nullptr, sigma4::sigma::shotDamage, true },
+	/* BUSTER_SIGMAWOLF_BOSS */ { sigma4::wolf::trace, sigma4::wolf::hp,
+	                             [](const BusterSweep& s, int d, WeaponId w) { sigma4::wolf::hit(s.index, d, w); return false; },
+	                             nullptr, sigma4::wolf::shotDamage, true },
 };
 
 static void traceTargets(BusterSweep& sweep)
 {
 	for (unsigned i = BUSTER_ENEMY; i < sizeof(BUSTER_TARGETS) / sizeof(*BUSTER_TARGETS); ++i)
 	{
-		if (sweep.homing && i != BUSTER_ENEMY && i != BUSTER_WATER_GIMMICK && !(BOSS_TARGETS & (1u << i)))
+		if (sweep.homing && i != BUSTER_ENEMY && i != BUSTER_WATER_GIMMICK && !(BOSS_TARGETS & (1ull << i)))
 			continue;
 		BUSTER_TARGETS[i].trace(sweep);
 	}
@@ -549,7 +595,8 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
 	    sweep.target == BUSTER_AIR_GIMMICK ||
 	    ((sweep.target == BUSTER_WATER_GIMMICK || sweep.target == BUSTER_SPACE_GIMMICK ||
-	      sweep.target == BUSTER_SIGMA1_GIMMICK) &&
+	      sweep.target == BUSTER_SIGMA1_GIMMICK || sweep.target == BUSTER_SIGMA2_GIMMICK ||
+	      sweep.target == BUSTER_SIGMA3_GIMMICK) &&
 	     shot.kind != SHOT_SWAMP_SHIELD))
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
@@ -586,7 +633,9 @@ bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossD
 	}
 	const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
 	const bool boss = isBossTarget(sweep.target, sweep.index);
-	const int damage = boss && !(useTargetBossDamage && hit.useDamageForSpecialHits) ? bossDamage :
+	const bool sigma4Boss = sweep.target == BUSTER_VELGUARDER_BOSS || sweep.target == BUSTER_SIGMA_BOSS ||
+	                        sweep.target == BUSTER_SIGMAWOLF_BOSS;
+	const int damage = boss && !sigma4Boss && !(useTargetBossDamage && hit.useDamageForSpecialHits) ? bossDamage :
 	                   hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
 	if (hit.apply(sweep, damage, shot.weapon))
 		feRefreshSolids();
@@ -649,10 +698,21 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 			{
 				/* standard_fire_shot.gd: a protected target stops the fireball with the
 				 * sound of the deflection. */
-				stopShot(&shot, sweep.impactX, shot.kind == SHOT_SWAMP ? SWAMP_HIT_LIFE : FIRE_HIT_LIFE);
+				if (shot.weapon == WEAPON_SNOW)
+					snowImpact(shot, sweep.impactX);
+				else
+					stopShot(&shot, sweep.impactX, shot.kind == SHOT_SWAMP ? SWAMP_HIT_LIFE : FIRE_HIT_LIFE);
 				audioPlaySfx(SFX_DEFLECT);
 				if (shot.kind == SHOT_SWAMP)
 					audioPlaySfx(SFX_SWAMP_SMASH);
+				return true;
+			}
+			if (sweep.target == BUSTER_SIGMA_BOSS &&
+			    (shot.kind == SHOT_CHARGE1 || shot.kind == SHOT_CHARGE2))
+			{
+				shot.hitAnim = vfxFindAnim(shot.kind == SHOT_CHARGE1 ? "charge1ProtectedHit" : "charge2ProtectedHit");
+				stopShot(&shot, sweep.impactX + 8.0f, 0.1f);
+				audioPlaySfx(SFX_DEFLECT);
 				return true;
 			}
 			if (hit.armor)
@@ -669,6 +729,20 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 
 		const int hp = hit.hp(sweep.index);
 		const int damage = applyTargetHit(hit, sweep, shot);
+		if (shot.weapon == WEAPON_SNOW)
+		{
+			snowImpact(shot, sweep.impactX);
+			const bool boss = isBossTarget(sweep.target, sweep.index);
+			audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
+			if (boss && shot.kind == SHOT_SNOW_CHARGED)
+				cameraShake(1.0f);
+			return true;
+		}
+		if (sweep.target == BUSTER_SIGMAWOLF_BOSS && !shot.pierces)
+		{
+			stopShot(&shot, sweep.impactX, shot.kind == SHOT_SWAMP ? SWAMP_HIT_LIFE : FIRE_HIT_LIFE);
+			return true;
+		}
 
 		if (shot.pierces)
 		{
@@ -687,6 +761,7 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 		{
 			stopShot(&shot, sweep.impactX, SWAMP_HIT_LIFE);
 			audioPlaySfx(SFX_SWAMP_SMASH);
+			audioPlaySfx(isBossTarget(sweep.target, sweep.index) ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 			return true;
 		}
 		if (shot.kind == SHOT_LEMON || damage < hp)
@@ -777,10 +852,11 @@ SpaceShotHit weaponsHitSpaceArmorShot(float fromX, float toX, float y, float hal
 		const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
 		const int hp = hit.hp(sweep.index);
 		const bool boss = isBossTarget(sweep.target, sweep.index);
-		const int dealt = boss ? bossDamage : damage;
+		const int dealt = sweep.target == BUSTER_SIGMAWOLF_BOSS ? 4 : boss ? bossDamage : damage;
 		if (hit.apply(sweep, dealt, WEAPON_BUSTER))
 			feRefreshSolids();
-		if (sweep.target == BUSTER_SPACE_GIMMICK || sweep.target == BUSTER_SIGMA1_GIMMICK)
+		if (sweep.target == BUSTER_SPACE_GIMMICK || sweep.target == BUSTER_SIGMA1_GIMMICK ||
+		    sweep.target == BUSTER_SIGMA2_GIMMICK || sweep.target == BUSTER_SIGMA3_GIMMICK)
 			gimmickHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 		audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 
@@ -896,10 +972,152 @@ static void busterShoot(Player* p, const PlayerInput*, int charge)
 	armShot(p, s);
 }
 
+static bool hadoukenUpdateShot(PlayerShot& shot, float dt)
+{
+	shot.life -= dt;
+	shot.vx += (shot.direction * HADOUKEN_SPEED - shot.vx) * 0.5f;
+	const float fromX = shot.x;
+	shot.x += shot.vx * dt;
+	vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
+
+	if ((++shot.iteration & 1) == 0)
+	{
+		const float oy = ((shot.iteration / 2) % 3 - 1) * 4.0f;
+		vfxSpawnParticle(shot.x - shot.direction * 4.0f, shot.y + oy,
+		                 -shot.direction * 18.0f, -12.0f, 15.0f, 0.22f,
+		                 0xC8FFFFE8u, 0x00FFF030u);
+	}
+
+	if (shot.life <= 0.0f)
+		return false;
+	if (s_targetsEnabled &&
+	    (shot.x < (float)cameraLeft() - 32.0f ||
+	     shot.x > (float)cameraRight() + 32.0f ||
+	     shot.y < (float)cameraTop() - 32.0f ||
+	     shot.y > (float)cameraBottom() + 32.0f))
+		return false;
+
+	if (!s_targetsEnabled)
+		return true;
+
+	BusterSweep sweep = {};
+	sweep.fromX = fromX;
+	sweep.toX = shot.x;
+	sweep.y = shot.y;
+	sweep.halfW = shot.hitW * 0.5f;
+	sweep.halfH = shot.hitH * 0.5f;
+	sweep.weapon = WEAPON_BUSTER;
+	sweep.shotKind = SHOT_HADOUKEN;
+	sweep.desertHits = shot.desertHits;
+	sweep.swampHits = shot.swampHits;
+	sweep.multipartEnemyHits = shot.multipartEnemyHits;
+	sweep.trainBossHits = shot.trainBossHits;
+	sweep.airBossHit = shot.airBossHit;
+	sweep.waterBossHit = shot.waterBossHit;
+	sweep.spaceBossHits = shot.spaceBossHits;
+
+	for (;;)
+	{
+		sweep.target = BUSTER_NO_TARGET;
+		sweep.impactX = shot.x >= fromX ? 1.0e9f : -1.0e9f;
+		traceTargets(sweep);
+		if (sweep.target == BUSTER_NO_TARGET)
+			break;
+
+		const uint32_t id = (uint32_t(sweep.target) << 24) | uint32_t(sweep.index);
+		bool alreadyHit = false;
+		for (int i = 0; i < shot.contactCount; ++i)
+			alreadyHit |= shot.contacts[i] == id;
+
+		if (!alreadyHit)
+		{
+			if (shot.contactCount < MAX_SHOT_HITS)
+				shot.contacts[shot.contactCount++] = id;
+			if (sweep.armored)
+			{
+				audioPlaySfx(SFX_DEFLECT);
+			}
+			else
+			{
+				const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
+				const bool boss = isBossTarget(sweep.target, sweep.index);
+				const int damage = sweep.target == BUSTER_SIGMA_BOSS || sweep.target == BUSTER_SIGMAWOLF_BOSS ? hit.damage(sweep.index, shot) :
+				                   boss ? HADOUKEN_BOSS_DAMAGE : HADOUKEN_ENEMY_DAMAGE;
+				if (hit.apply(sweep, damage, WEAPON_BUSTER))
+					feRefreshSolids();
+				if (sweep.target == BUSTER_SWAMP_GIMMICK)
+					shot.swampHits |= (uint8_t)(1u << sweep.index);
+				if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
+				    sweep.target == BUSTER_AIR_GIMMICK || sweep.target == BUSTER_WATER_GIMMICK ||
+				    sweep.target == BUSTER_SPACE_GIMMICK || sweep.target == BUSTER_SIGMA1_GIMMICK ||
+				    sweep.target == BUSTER_SIGMA2_GIMMICK || sweep.target == BUSTER_SIGMA3_GIMMICK)
+					shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
+				if (sweep.target == BUSTER_TRAIN_BOSS)
+					shot.trainBossHits |= 1u << sweep.index;
+				if (sweep.target == BUSTER_AIR_BOSS)
+					shot.airBossHit = true;
+				if (sweep.target == BUSTER_WATER_BOSS)
+					shot.waterBossHit = true;
+				if (sweep.target == BUSTER_SPACE_BOSS)
+					shot.spaceBossHits |= (uint8_t)(1u << sweep.index);
+				if (sweep.part)
+					shot.multipartEnemyHits |= 1u << sweep.index;
+				if (boss)
+				{
+					audioPlaySfx(SFX_BIG_HIT);
+					cameraShake(1.0f);
+				}
+				else
+				{
+					audioPlaySfx(SFX_ENEMY_HIT);
+				}
+				if (shot.hitAnim >= 0)
+					vfxSpawn(shot.hitAnim, sweep.impactX, shot.y, 0.0f, 0.0f, shot.flip, 0.18f);
+			}
+		}
+
+		if (sweep.skipCount >= MAX_SHOT_HITS)
+			break;
+		sweep.skipTarget[sweep.skipCount] = sweep.target;
+		sweep.skipIndex[sweep.skipCount++] = sweep.index;
+	}
+	return true;
+}
+
+void weaponsShootHadouken(Player* p)
+{
+	PlayerShot* s = allocateShot();
+	if (!s)
+		return;
+	const int dir = p->facing < 0 ? -1 : 1;
+	s->kind = SHOT_HADOUKEN;
+	s->weapon = WEAPON_BUSTER;
+	s->counted = false;
+	s->pierces = true;
+	s->damage = HADOUKEN_ENEMY_DAMAGE;
+	s->direction = dir;
+	s->flip = dir < 0;
+	s->x = p->x + (float)dir * 16.0f;
+	s->y = p->y - 20.0f;
+	s->vx = 0.0f;
+	s->vy = 0.0f;
+	s->flying = 1;
+	s->delay = 0.0f;
+	s->life = HADOUKEN_LIFE;
+	s->hitW = 16.0f;
+	s->hitH = 16.0f;
+	s->anim = s->startAnim = s->flyAnim = vfxFindAnim("hadouken");
+	s->hitAnim = vfxFindAnim("hadoukenHit");
+	audioPlaySfx(SFX_HADOUKEN);
+	cameraShake(3.0f);
+}
+
 static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 {
 	if (shot.kind == SHOT_CHARGE_BEAM)
 		return chargeBeamUpdate(shot, dt);
+	if (shot.kind == SHOT_HADOUKEN)
+		return hadoukenUpdateShot(shot, dt);
 	shot.life -= dt;
 
 	if (!shot.hit)
@@ -991,7 +1209,8 @@ static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 static void holdShot(void)
 {
 	const auto canCharge = WEAPON_OPS[gameState.currentWeapon].canCharge;
-	if (!(canCharge ? canCharge() : (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0))
+	const bool testSpecialWeapon = gameState.debugAllWeapons && gameStateWeaponUsesAmmo(gameState.currentWeapon);
+	if (!testSpecialWeapon && !(canCharge ? canCharge() : (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0))
 		return;
 	if (s_chargeLevel == 0)
 	{

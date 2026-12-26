@@ -23,8 +23,14 @@ void trace(BusterSweep& sweep);
 int hp(int index);
 bool hit(int index, int damage, WeaponId weapon);
 
+// Reserved framebuffer depth for opaque texels on Sigma 1's lit lower parallax layers (light_mask 2048).
+constexpr float SEARCH_LIGHT_DEPTH = 0.25f;
+
 void submitLights();
-void drawSearchLights(float centerX, float centerY, float repeatX);
+bool searchLightsActive();
+void drawSearchLightsBack(float centerX, float centerY, float repeatX, bool depthMasked);
+void drawSearchLightsFront(float centerX, float centerY, float repeatX);
+void drawArenaSand(float ox, float oy);
 void drawBack(float ox, float oy);
 void draw(float ox, float oy);
 void drawOverPlayer(float ox, float oy);

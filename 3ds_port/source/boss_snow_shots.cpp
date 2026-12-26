@@ -28,7 +28,7 @@ constexpr int MAX_WALLS = 6;
 constexpr int FIRST_WALL_SLOT = 4; // 0 arena, 1..3 doors; two solids per wall
 constexpr float WALL_PIECE_CENTER[2] = { -103.0f, 103.5f };
 constexpr float WALL_SPEED = 95.0f;
-constexpr float WALL_MEET_X = SPAWN_X - 95.0f;
+constexpr float WALL_MEET_OFFSET = 95.0f;
 constexpr float WALL_STOP = 15.0f;
 constexpr int WALL_BREAK_TICKS = 7;
 constexpr float WALL_HALF_WIDTH = 15.0f;
@@ -41,6 +41,7 @@ struct Wall
 	float x, y;
 };
 Wall walls[MAX_WALLS];
+collision::Rect rematchWallSolids[MAX_WALLS * 2];
 
 bool solid(float x, float y, float hw, float hh)
 {
@@ -195,6 +196,26 @@ static_assert(SHOT_SNOW_BLAST + sizeof(BOSS_SHOTS) / sizeof(BOSS_SHOTS[0]) == SH
 
 void syncSolids()
 {
+	if (tundrion.rematch)
+	{
+		bool anyActive = false;
+		for (int i = 0; i < MAX_WALLS; ++i)
+			for (int k = 0; k < 2; ++k)
+			{
+				const Wall& w = walls[i];
+				if (w.active)
+				{
+					const float cy = w.y + WALL_PIECE_CENTER[k];
+					rematchWallSolids[2 * i + k] = { w.x - WALL_HALF_WIDTH, cy - WALL_HALF_HEIGHT,
+					                                 w.x + WALL_HALF_WIDTH, cy + WALL_HALF_HEIGHT };
+					anyActive = true;
+				}
+				else
+					rematchWallSolids[2 * i + k] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			}
+		worldBindBossSolids(anyActive ? rematchWallSolids : nullptr, anyActive ? MAX_WALLS * 2 : 0);
+		return;
+	}
 	for (int i = 0; i < MAX_WALLS; ++i)
 		for (int k = 0; k < 2; ++k)
 		{
@@ -301,8 +322,8 @@ void spawnSpike()
 {
 	Shot shot = {};
 	shot.kind = SHOT_SNOW_SPIKE;
-	shot.x = SPAWN_X + randomFloat(-270.0f, 75.0f);
-	shot.y = SPAWN_Y - 170.0f;
+	shot.x = arenaSpawnX() + randomFloat(-270.0f, 75.0f);
+	shot.y = arenaSpawnY() - 170.0f;
 	shot.vy = 0.0f;
 	shot.life = SPIKE_LIFE;
 	shot.motionTicks = SPIKE_HP;
@@ -378,13 +399,13 @@ bool wallsActive()
 
 void spawnWallPair()
 {
-	const float y = SPAWN_Y + (float)randomInt(-160, -40);
+	const float y = arenaSpawnY() + (float)randomInt(-160, -40);
 	int placed = 0;
 	for (Wall& w : walls)
 	{
 		if (w.active)
 			continue;
-		w = { true, placed ? -1 : 1, 0, placed ? SPAWN_X + 130.0f : SPAWN_X - 320.0f, y };
+		w = { true, placed ? -1 : 1, 0, placed ? arenaSpawnX() + 130.0f : arenaSpawnX() - 320.0f, y };
 		if (++placed == 2)
 			break;
 	}
@@ -404,7 +425,7 @@ void updateWalls(float dt)
 			continue;
 		}
 		w.x += w.direction * WALL_SPEED * dt;
-		const float stop = WALL_MEET_X - w.direction * WALL_STOP;
+		const float stop = (arenaSpawnX() - WALL_MEET_OFFSET) - w.direction * WALL_STOP;
 		if ((w.direction > 0 && w.x >= stop) || (w.direction < 0 && w.x <= stop))
 		{
 			w.x = stop;
@@ -474,7 +495,7 @@ void drawWalls(float ox, float oy)
 		const C2D_Image full = bossImage(SNB_WALL_RECT);
 		const float height = full.subtex->height;
 		const float top = roundf(w.y + oy - height * 0.5f + 0.5f);
-		const float visible = fminf(height, SPAWN_Y + oy - top);
+		const float visible = fminf(height, arenaSpawnY() + oy - top);
 		if (visible <= 0.0f)
 			continue;
 		Tex3DS_SubTexture sub = *full.subtex;

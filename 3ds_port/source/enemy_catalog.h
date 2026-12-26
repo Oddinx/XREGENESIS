@@ -13,6 +13,7 @@ extern const EnemyDef BIRDY_DEF;
 extern const EnemyDef TELLY_DEF;
 extern const EnemyDef PHUNTER_DEF;
 extern const EnemyDef PUSHER_DEF;
+extern const EnemyDef CITY_STORMER_DEF;
 void drawIntroAnimation(const C2D_Image* images, const SpriteAnim& anim, float x, float y,
                         bool flip, const C2D_ImageTint* tint);
 
@@ -58,8 +59,16 @@ void setShotDefs(ShotDef* shots);
 
 namespace snow::enemies {
 
+extern const EnemyDef ICE_JUMPER_DEF;
+extern const EnemyDef WOLF_DEF;
+extern const EnemyDef WOLF_BLOCK_DEF;
+extern const EnemyDef FROST_HOGANMER_DEF;
 extern const EnemyDef RIDE_ARMOR_DEF;
 extern const EnemyDef STORK_DEF;
+void setShotDefs(ShotDef (&defs)[SHOT_KIND_COUNT]);
+void frostParticlesReset();
+void frostParticlesUpdate(float dt);
+void frostParticlesDraw(float ox, float oy);
 
 }
 
@@ -85,6 +94,7 @@ extern const ShotDef CANNON_BALL_DEF;
 
 namespace air::enemies {
 
+extern const EnemyDef AIR_CANNON_DEF;
 extern const EnemyDef JAMMINGER_DEF;
 
 }
@@ -94,7 +104,9 @@ namespace water::enemies {
 extern const EnemyDef CLAM_DEF;
 extern const EnemyDef PROP_FISH_DEF;
 extern const EnemyDef VICTOROID_DEF;
+extern const EnemyDef JELLY_FISH_DEF;
 extern const ShotDef CLAM_SHOT_DEF;
 extern const ShotDef VICTOROID_SHOT_DEF;
+void drawClip(const SpriteAnim& anim, float x, float y, bool flip, const C2D_ImageTint* tint);
 
 }

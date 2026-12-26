@@ -43,6 +43,8 @@ struct Encounter
 	int direction, shotCount, shootType, shotTimer, inAirTimer;
 	int smokeAnim;
 	float x, y, vx, vy, realVy;
+	RematchArena arena;
+	bool rematch;
 	bool onGround, collisionEnabled, protectedBody;
 	bool canShoot, canShakeFloor, weakHit, newWeapon, dialogSeen, arrivalDone;
 };

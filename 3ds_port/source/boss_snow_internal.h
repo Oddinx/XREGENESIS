@@ -30,9 +30,14 @@ struct Encounter
 	int idleTimer, spikeTimer, spikeCount, wallTimer, wallActionTimer, wave;
 	bool firstAction, hidden, hurtOn, armored, collisionSet, shooting, weakness, flashActive;
 	bool soundPlayed, newWeapon;
+	RematchArena arena;
+	bool rematch;
 };
 
 extern Encounter tundrion;
+
+inline float arenaSpawnX() { return tundrion.arena.spawnX; }
+inline float arenaSpawnY() { return tundrion.arena.spawnY; }
 
 bool advance(SpriteAnim& anim);
 int randomInt(int lo, int hi);

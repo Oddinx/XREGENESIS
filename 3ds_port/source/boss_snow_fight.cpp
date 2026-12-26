@@ -16,7 +16,7 @@ constexpr int WALL_COOLDOWN = 1500;  // wallActionTimer 25 s
 constexpr int WALL_WAVES = 3;
 constexpr int SPIKE_TICKS = 8;       // spikeTimer 0.13 s
 constexpr int SPIKE_TOTAL = 30;
-constexpr float MIDDLE = SPAWN_X - 97.0f;
+constexpr float MIDDLE_OFFSET = 97.0f;
 
 void face(const Player& player)
 {
@@ -31,9 +31,10 @@ bool clearAt(float x)
 
 void startTurnFromSnow(const Player& player)
 {
+	const float middle = arenaSpawnX() - MIDDLE_OFFSET;
 	const float px = player.x - PLAYER_GODOT_X_OFFSET;
-	const float lo = px < MIDDLE ? MIDDLE + 15.0f : MIDDLE - 160.0f;
-	const float hi = px < MIDDLE ? MIDDLE + 160.0f : MIDDLE - 15.0f;
+	const float lo = px < middle ? middle + 15.0f : middle - 160.0f;
+	const float hi = px < middle ? middle + 160.0f : middle - 15.0f;
 	float x = randomFloat(lo, hi);
 	for (int i = 0; i < 8 && !clearAt(x); ++i)
 		x = randomFloat(lo, hi);

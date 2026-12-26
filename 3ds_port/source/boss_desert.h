@@ -6,9 +6,22 @@
 
 namespace desert::boss {
 
+struct RematchArena
+{
+	float spawnX, spawnY;
+	int bgmTrack;
+	void (*onCrush)();
+};
+
 bool load();
 void exit();
 void reset();
+void startRematch(const RematchArena& arena);
+void clearRematch();
+bool active();
+bool warningActive();
+bool rematchStartedDying();
+bool rematchFinished();
 void update(Player& player, int checkpoint, float dt, bool worldFrozen);
 void updateDialogue();
 void overrideInput(PlayerInput& input, const Player& player);
