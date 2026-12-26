@@ -689,7 +689,7 @@ void resetAirStage(Player& player, int checkpoint, int warp)
 	air::reset(player, checkpoint, warp);
 	upgradePodReset();
 	air::gimmicks::reset(player);
-	air::enemies::reset(checkpoint);
+	air::enemies::reset(checkpoint, player);
 	air::boss::reset();
 }
 
@@ -1304,6 +1304,11 @@ bool startStage(StageId id, int& animIndex)
 void resetStage(Player& player, int activeCheckpoint, int warp, bool respawning)
 {
 	gameStateRestartStage();
+	// TransitionScreen selects the Buster even on a checkpoint reload. LevelBase
+	// refills ammunition at checkpoint zero, or at any checkpoint on Easy.
+	gameStateSetWeapon(WEAPON_BUSTER);
+	if (activeCheckpoint == 0 || gameStateDifficulty() == GameDifficulty::Easy)
+		gameStateRefillWeaponAmmo();
 	const StageHooks& stage = currentStage();
 	stageResetTileAnimations();
 	stage.reset(player, activeCheckpoint, warp);
@@ -1438,13 +1443,16 @@ void updateStagePresentation(const Player& player, bool duringRespawn)
 		stage.updateAmbient(player, STEP_TIME, duringRespawn);
 }
 
-void updateStageEnemiesAfterDeath(const Player& player, int checkpoint)
+void updateStageAfterPlayerDeath(const Player& player, int checkpoint)
 {
 	const StageHooks& stage = currentStage();
 	if (stage.updateEnemies)
 		stage.updateEnemies(&player, STEP_TIME, checkpoint);
 	else
 		enemySystemUpdate(player, STEP_TIME); // Some encounters own the regular enemy pool.
+	// Godot unpauses the scene after X's death pose. Existing shots resume
+	// their movement, collisions and lifetime until the scene is reloaded.
+	weaponsAdvanceShots(&player, STEP_TIME);
 }
 
 static void updateStageWater(const StageWater& state, Player& player)

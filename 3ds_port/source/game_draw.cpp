@@ -1048,6 +1048,7 @@ u64 renderFrame(const FrameInfo& info)
 	/* The layer of the stage in front of X: the railing of the
 	 * highway hides X, like in the original game. */
 	drawStageForeground(player, 255 - caveShade, desertTerrainBrightness);
+	drawSandSpreaderFlashes();
 	if (desertStage)
 		desert::boss::drawBlastEffects(offsetX, offsetY);
 	else if (waterStage)

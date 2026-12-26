@@ -47,6 +47,8 @@ const StageEnemySet* enemySystemSet();   // the bound stage, null before the fir
 
 // Clears the pool and binds the stage.  opening: spawn the `opening` markers on the next update.
 void enemySystemBind(const StageEnemySet& set, bool opening);
+// Populate the level's Godot transition spawn band without advancing enemy AI.
+void enemySystemSpawnForTransition(const Player& player);
 void enemySystemUnbind();
 bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player);
 bool enemySystemSpawnMarked(int index, const Player& player);

@@ -115,7 +115,7 @@ bool stageDoorFreezesAnimation();
 float stageDoorAnimationScale();
 bool inInstantDeathArea(const Player& player);
 void updateStagePresentation(const Player& player, bool duringRespawn = false);
-void updateStageEnemiesAfterDeath(const Player& player, int checkpoint);
+void updateStageAfterPlayerDeath(const Player& player, int checkpoint);
 void updateStageRespawn(Player& player);
 void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckpoint, const StageFrame& frame);
 

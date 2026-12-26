@@ -118,12 +118,13 @@ void exit()
 	}
 }
 
-void reset(int checkpoint)
+void reset(int checkpoint, const Player& player)
 {
 	enemySystemBind(SET, false);
 	s_checkpoint = checkpoint;
 	s_heartSpawned = gameStateHasHeart(MAV_AIR);
 	s_etankSpawned = gameStateHasEtank(MAV_AIR);
+	enemySystemSpawnForTransition(player);
 }
 
 void update(const Player* player, float dt, int checkpoint)

@@ -96,7 +96,18 @@ bool spawnOne(const EnemySpawn& spawn, int index, const Player& player, const En
 	return true;
 }
 
-void activate(const Player& player)
+bool inTransitionSpawnBand(const EnemySpawn& spawn, const Player& player)
+{
+	// LevelBase._spawn_enemies widens the inner boundary while TransitionScreen is active.
+	constexpr float INNER_DISTANCE_SQUARED = 450.0f * 450.0f / 5.0f;
+	constexpr float OUTER_DISTANCE_SQUARED = 460.0f * 460.0f;
+	const float dx = player.x - PLAYER_GODOT_X_OFFSET - spawn.x;
+	const float dy = player.y - spawn.y;
+	const float distanceSquared = dx * dx + dy * dy;
+	return distanceSquared > INNER_DISTANCE_SQUARED && distanceSquared < OUTER_DISTANCE_SQUARED;
+}
+
+void activate(const Player& player, bool duringTransition = false)
 {
 	for (int i = 0; i < s_set->count; ++i)
 	{
@@ -112,9 +123,10 @@ void activate(const Player& player)
 				continue;
 			spent.spent = false;
 		}
-		bool atStart = s_openingPending && spawn.opening;
-		bool inRange = def->spawnInRange ? def->spawnInRange(spawn) :
-		               enemyNearView(spawn.x, spawn.y, ENEMY_SPAWN_MARGIN);
+		const bool atStart = !duringTransition && s_openingPending && spawn.opening;
+		const bool inRange = duringTransition ? inTransitionSpawnBand(spawn, player) :
+		                     (def->spawnInRange ? def->spawnInRange(spawn) :
+		                                          enemyNearView(spawn.x, spawn.y, ENEMY_SPAWN_MARGIN));
 		if (inRange || atStart)
 			spawnOne(spawn, i, player, *def);
 	}
@@ -167,6 +179,12 @@ void enemySystemBind(const StageEnemySet& set, bool opening)
 	memset(s_spent, 0, sizeof(s_spent));
 	s_openingPending = opening;
 	enemyShotsReset();
+}
+
+void enemySystemSpawnForTransition(const Player& player)
+{
+	if (s_set && player.hp > 0 && (!s_set->spawnsEnabled || s_set->spawnsEnabled()))
+		activate(player, true);
 }
 
 bool enemySystemSpawn(const EnemySpawn& spawn, const Player& player)

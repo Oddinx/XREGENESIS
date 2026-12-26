@@ -67,6 +67,7 @@ void advanceAnimation(int wanted, float elapsed, int& animIndex, int& frameIndex
 void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight,
                 bool scaledLight = false);
 void drawShots(void);
+void drawSandSpreaderFlashes();
 void drawPlayerDeath(const Player& player);
 void drawEffects(void);
 void updateChargeAura(float dt);

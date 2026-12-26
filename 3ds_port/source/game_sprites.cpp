@@ -31,7 +31,6 @@
 #include "fire_progression.h"
 #include "game_state.h"
 #include "game_view.h"
-#include "weapon_world_light_data.h"
 #include "gameplay_anims.h"
 #include "intro_progression.h"
 #include "lighting.h"
@@ -467,42 +466,47 @@ static void drawSandFlash(const DesertConeFlashFrame& step, float x, float y, fl
 	C2D_DrawImage(image, &params, nullptr);
 }
 
-static void drawDesertConeFlash(float x, float y, float age, bool left)
+void drawSandSpreaderFlashes()
 {
-	// Godot starts the flash animation with a transparent frame.
-	const int frame = (int)(age * DESERT_FLASH_FPS) - 1;
-	constexpr int frames = sizeof(desertConeFlashFrames) / sizeof(*desertConeFlashFrames);
-	const bool flash = frame >= 0 && frame < frames;
-	const bool glow = gameState.lightsEnabled && radialLight.subtex && age < 2.0f * DESERT_SPRAY_TIME;
-	if (!flash && !glow)
+	// The four flash sprites have z_index 10 in Godot, above terrain and grains.
+	constexpr int coneFrames = sizeof(desertConeFlashFrames) / sizeof(*desertConeFlashFrames);
+	constexpr int burstFrames = sizeof(desertBurstFrames) / sizeof(*desertBurstFrames);
+	bool drawing = false;
+	for (int i = 0; i < MAX_PLAYER_SHOTS; ++i)
+	{
+		const PlayerShot* shot = weaponsShotAt(i);
+		if (!shot || shot->weapon != WEAPON_DESERT)
+			continue;
+		const bool charged = shot->kind == SHOT_DESERT_CHARGED;
+		if (charged ? !shot->hit : !shot->flying)
+			continue;
+		// Both animations start with a transparent frame.
+		const int frame = (int)(shot->landTimer * (charged ? DESERT_BURST_FLASH_FPS : DESERT_FLASH_FPS)) - 1;
+		if (frame < 0 || frame >= (charged ? burstFrames : coneFrames))
+			continue;
+		if (!drawing)
+		{
+			C2D_Flush();
+			C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+			C3D_BlendingColor(C2D_Color32(224, 224, 224, 255));
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
+			               GPU_ZERO, GPU_ONE);
+			drawing = true;
+		}
+		const float x = VIEW_X + shot->x - camPixelX;
+		const float y = VIEW_Y + shot->y - camPixelY;
+		if (charged)
+		{
+			for (const auto& placement : desertBurstFlashes)
+				drawSandFlash(desertBurstFrames[frame], x + placement.x, y + placement.y, placement.angle);
+		}
+		else
+			drawSandFlash(desertConeFlashFrames[frame], x + DESERT_FLASH_X, y + DESERT_FLASH_Y,
+			              shot->direction < 0 ? DESERT_FLASH_LEFT : DESERT_FLASH_RIGHT);
+	}
+	if (!drawing)
 		return;
-
 	C2D_Flush();
-	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-	if (glow)
-	{
-		// Multiply the light by the world colour so the sky stays dark.
-		constexpr float radius = DESERT_SHOT_LIGHT_RADIUS;
-		const float strength = 1.0f - age / (2.0f * DESERT_SPRAY_TIME);
-		C2D_ImageTint tint;
-		C2D_PlainImageTint(&tint, C2D_Color32((u8)(210 * strength), (u8)(209 * strength),
-		                                    (u8)(191 * strength), 255), 1.0f);
-		C2D_SetTintMode(C2D_TintMult);
-		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
-		C2D_DrawImageAt(radialLight, x - radius, y - radius, 0.0f, &tint,
-		                2.0f * radius / radialLight.subtex->width, 2.0f * radius / radialLight.subtex->height);
-		C2D_Flush();
-		C2D_SetTintMode(C2D_TintSolid);
-	}
-	if (flash)
-	{
-		C3D_BlendingColor(C2D_Color32(224, 224, 224, 255));
-		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
-		               GPU_ZERO, GPU_ONE);
-		drawSandFlash(desertConeFlashFrames[frame], x + DESERT_FLASH_X, y + DESERT_FLASH_Y,
-		              left ? DESERT_FLASH_LEFT : DESERT_FLASH_RIGHT);
-		C2D_Flush();
-	}
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
@@ -514,7 +518,6 @@ static void drawDesertCone(const PlayerShot& shot)
 	const float y = VIEW_Y + shot.y - camPixelY;
 	const float age = shot.landTimer;
 	const bool left = shot.direction < 0;
-	drawDesertConeFlash(x, y, age, left);
 
 	constexpr int emitters = sizeof(desertConeEmitters) / sizeof(*desertConeEmitters);
 	constexpr int headings = sizeof(desertConeHeadings) / sizeof(*desertConeHeadings);
@@ -557,20 +560,20 @@ static void drawDesertCone(const PlayerShot& shot)
 	C2D_SetTintMode(C2D_TintSolid);
 }
 
-static void drawDesertBurstGrains(const PlayerShot& shot, float x, float y)
+static void drawDesertBurstGrains(const PlayerShot& shot, float x, float y, int& budget)
 {
 	constexpr int layers = sizeof(desertBurstEmitters) / sizeof(*desertBurstEmitters);
 	constexpr int headings = sizeof(desertBurstHeadings) / sizeof(*desertBurstHeadings);
 	C2D_SetTintMode(C2D_TintMult);
-	for (int layer = 0; layer < layers; ++layer)
+	for (int layer = 0; layer < layers && budget > 0; ++layer)
 	{
 		const auto& emitter = desertBurstEmitters[layer];
 		const float time = shot.landTimer * emitter.speedScale;
 		if (time >= (1.0f + emitter.emissionSpan) * emitter.lifetime)
 			continue;
-		const auto image = fxFrameImage(desertConeEmitters[layer].image);
+		const auto image = fxFrameImage(gameState.lightsEnabled ? emitter.litImage : emitter.image);
 		const u32 seed = (u32)shot.bornFrame * 73856093u + layer;
-		for (int i = 0; i < emitter.count; ++i)
+		for (int i = 0; i < emitter.count && budget > 0; ++i)
 		{
 			const float slotTime = i * (emitter.lifetime / emitter.count);
 			const float age = time - slotTime * emitter.emissionSpan;
@@ -585,65 +588,37 @@ static void drawDesertBurstGrains(const PlayerShot& shot, float x, float y)
 			const u8* rgba = desertBurstRamps[layer][(int)(age * (63.0f / emitter.lifetime) + 0.5f)];
 			if (!rgba[3])
 				continue;
-			const auto& direction = desertBurstHeadings[(int)((grain.offsetX + 1.0f) * (headings * 0.5f))];
+			// The simultaneous emission forms a ring. Spread the samples around its
+			// circumference and jitter each angle without leaving large empty arcs.
+			const int heading = emitter.emissionSpan == 0.0f
+			                    ? (i * headings / emitter.count + int(seed % headings) + int(2 * grain.offsetX) + headings) % headings
+			                    : int((grain.offsetX + 1.0f) * (headings * 0.5f));
+			const auto& direction = desertBurstHeadings[heading];
 			const float variation = (grain.offsetY + 1.0f) * 0.5f;
 			const float distance = age * (emitter.minSpeed + (emitter.maxSpeed - emitter.minSpeed) * variation);
 			const float scale = emitter.minScale + (emitter.maxScale - emitter.minScale) * variation;
+			const float left = roundf(x + direction.x * distance - image.subtex->width * scale * 0.5f);
+			const float top = roundf(y + direction.y * distance - image.subtex->height * scale * 0.5f);
+			if (left >= VIEW_RIGHT || left + image.subtex->width * scale <= VIEW_X ||
+			    top >= VIEW_BOTTOM || top + image.subtex->height * scale <= VIEW_Y)
+				continue;
 			C2D_ImageTint tint;
 			C2D_PlainImageTint(&tint, C2D_Color32(rgba[0], rgba[1], rgba[2], rgba[3]), 1.0f);
-			C2D_DrawImageAt(image, roundf(x + direction.x * distance - image.subtex->width * scale * 0.5f),
-			                roundf(y + direction.y * distance - image.subtex->height * scale * 0.5f),
-			                0.0f, &tint, scale, scale);
+			C2D_DrawImageAt(image, left, top, 0.0f, &tint, scale, scale);
+			--budget;
 		}
 	}
 	C2D_SetTintMode(C2D_TintSolid);
 }
 
-static void drawDesertCharged(const PlayerShot& shot, float angle)
+static void drawDesertCharged(const PlayerShot& shot, float angle, int& grainBudget)
 {
 	const float x = VIEW_X + shot.x - camPixelX, y = VIEW_Y + shot.y - camPixelY;
-	const int frame = (int)(shot.landTimer * DESERT_BURST_FLASH_FPS) - 1;
-	constexpr int flashFrames = sizeof(desertBurstFrames) / sizeof(*desertBurstFrames);
-	const bool flash = shot.hit && frame >= 0 && frame < flashFrames;
-	const bool glow = gameState.lightsEnabled && radialLight.subtex &&
-	                  (shot.flying && (!shot.hit || shot.landTimer < 0.24f));
-	if (flash || glow)
-	{
-		C2D_Flush();
-		C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-		if (glow)
-		{
-			const float radius = shot.hit ? DESERT_BURST_LIGHT_RADIUS : DESERT_ORB_LIGHT_RADIUS;
-			const bool bright = ((int)((5.0f - shot.life) * 60.0f) & 1) != 0;
-			const float strength = shot.hit ? 0.5f * (1.0f - shot.landTimer / 0.24f) : (bright ? 0.5f : 0.1f);
-			C2D_ImageTint tint;
-			C2D_SetTintMode(C2D_TintMult);
-			C2D_PlainImageTint(&tint, C2D_Color32((u8)(158 * strength), (u8)(246 * strength),
-			                                    (u8)(255 * strength), 255), 1.0f);
-			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
-			C2D_DrawImageAt(radialLight, x - radius, y - radius, 0.0f, &tint,
-			                2 * radius / radialLight.subtex->width, 2 * radius / radialLight.subtex->height);
-			C2D_Flush();
-			C2D_SetTintMode(C2D_TintSolid);
-		}
-		if (flash)
-		{
-			C3D_BlendingColor(C2D_Color32(235, 232, 211, 255));
-			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_COLOR, GPU_ONE_MINUS_SRC_COLOR,
-			               GPU_ZERO, GPU_ONE);
-			for (const auto& placement : desertBurstFlashes)
-				drawSandFlash(desertBurstFrames[frame], x + placement.x, y + placement.y, placement.angle);
-			C2D_Flush();
-		}
-		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
-		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
-		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
-	}
 	// shotHit has two visible cels before its transparent hold.
 	if (!shot.hit || shot.landTimer < 2.0f / 17.0f)
 		drawEffect(shot.anim, shot.frame, shot.flip, shot.x, shot.y + shot.drawOffsetY, 1.0f, angle);
 	if (shot.hit)
-		drawDesertBurstGrains(shot, x, y - 5.0f);
+		drawDesertBurstGrains(shot, x, y - 5.0f, grainBudget);
 }
 
 static void drawChargeBeam(const PlayerShot& shot)
@@ -682,57 +657,10 @@ static void drawChargeBeam(const PlayerShot& shot)
 	drawEffect(shot.anim, shot.frame, left, shot.x, shot.y, 1.0f);
 }
 
-static void drawWeaponWorldLights()
-{
-	if (!gameState.lightsEnabled || !radialLight.subtex)
-		return;
-	constexpr int LIGHT_BUDGET = 12;
-	int drawn = 0;
-	for (int i = 0; i < MAX_PLAYER_SHOTS && drawn < LIGHT_BUDGET; ++i)
-	{
-		const auto* shot = weaponsShotAt(i);
-		if (!shot || !shot->flying || shot->hit)
-			continue;
-		const auto light = weaponWorldLight(shot->kind);
-		if (!light.period)
-			continue;
-		const float x = VIEW_X + shot->x - camPixelX + light.x;
-		const float y = VIEW_Y + shot->y - camPixelY + light.y;
-		if (x + light.radiusX <= VIEW_X || x - light.radiusX >= VIEW_RIGHT ||
-		    y + light.radiusY <= VIEW_Y || y - light.radiusY >= VIEW_BOTTOM)
-			continue;
-		// Preserve Godot's hue and flicker while fitting the additive gain to Citro2D.
-		const bool high = (weaponsShotAgeTicks(*shot) / light.period) & 1;
-		const float gain = fminf(1.0f, (high ? light.high : light.low) * 0.34f) * (1.0f - shot->fade);
-		if (gain <= 0.0f)
-			continue;
-		if (drawn++ == 0)
-		{
-			C2D_Flush();
-			C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-			C2D_SetTintMode(C2D_TintMult);
-			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
-		}
-		C2D_ImageTint tint;
-		C2D_PlainImageTint(&tint, C2D_Color32((u8)(255 * gain * light.r), (u8)(255 * gain * light.g),
-		                                    (u8)(255 * gain * light.b), 255), 1.0f);
-		C2D_DrawImageAt(radialLight, x - light.radiusX, y - light.radiusY, 0.0f, &tint,
-		                2 * light.radiusX / radialLight.subtex->width, 2 * light.radiusY / radialLight.subtex->height);
-	}
-	if (drawn)
-	{
-		C2D_Flush();
-		C2D_SetTintMode(C2D_TintSolid);
-		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
-		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
-		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
-	}
-}
-
 /* Draw the shots of the buster and of the special weapons. */
 void drawShots(void)
 {
-	drawWeaponWorldLights();
+	int desertGrainBudget = 300;
 	int i;
 
 	for (i = 0; i < MAX_PLAYER_SHOTS; ++i)
@@ -754,7 +682,7 @@ void drawShots(void)
 		}
 		if (shot->kind == SHOT_DESERT_CHARGED)
 		{
-			drawDesertCharged(*shot, angle);
+			drawDesertCharged(*shot, angle, desertGrainBudget);
 			continue;
 		}
 		if (shot->kind == SHOT_SPACE_SHIELD && shot->flying && !shot->hit)

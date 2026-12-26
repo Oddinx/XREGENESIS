@@ -668,7 +668,7 @@ static void updateGameplay(Game& g, Pad& pad, bool entering = false)
 		if (player.deathTimer == PLAYER_DEATH_TICKS)
 			audioSetBgm(-1);
 		if (player.deathTimer <= PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS)
-			updateStageEnemiesAfterDeath(player, g.activeCheckpoint);
+			updateStageAfterPlayerDeath(player, g.activeCheckpoint);
 		updateStagePresentation(player, true);
 		if (--player.deathTimer == PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS)
 			audioPlaySfx(SFX_PLAYER_DYING);
@@ -993,7 +993,7 @@ int main(int argc, char** argv)
 			if (g.respawnTick > stageRespawn::RELOAD_TICK)
 				updateStageRespawn(g.player);
 			else if (g.respawnTick < stageRespawn::RELOAD_TICK)
-				updateStageEnemiesAfterDeath(g.player, g.activeCheckpoint);
+				updateStageAfterPlayerDeath(g.player, g.activeCheckpoint);
 			// Keep the scenery moving through the fade and the READY sequence.
 			if (g.respawnTick != stageRespawn::RELOAD_TICK)
 				updateStagePresentation(g.player, true);
@@ -1065,8 +1065,6 @@ int main(int argc, char** argv)
 		}
 		if (restart)
 		{
-			if (respawning)
-				gameState.currentWeapon = WEAPON_BUSTER;
 			resetStage(g.player, g.activeCheckpoint, g.warpRequest, respawning);
 			g.warpRequest = -1;
 		}

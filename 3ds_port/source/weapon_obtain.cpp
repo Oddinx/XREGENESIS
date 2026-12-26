@@ -722,6 +722,7 @@ void draw(C3D_RenderTarget* top)
 			drawDemo();
 		drawShots();
 		drawEffects();
+		drawSandSpreaderFlashes();
 
 		/* The reward labels follow the scene's fade tracks. */
 		const bool air = s_weapon == WEAPON_AIR;
