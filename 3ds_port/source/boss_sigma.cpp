@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "achievements.h"
 #include "audio.h"
 #include "boss_death.h"
 #include "boss_hit_fx.h"
@@ -13,6 +14,7 @@
 #include "game_view.h"
 #include "lighting.h"
 #include "sigma4_internal.h"
+#include "sigma4_lights.h"
 #include "sigma4_progression.h"
 #include "sigma4_stage.h"
 #include "sigma_boss_data.h"
@@ -27,7 +29,7 @@ BossAtlas s_rayAtlas = { {}, s_rayRects, nullptr, nullptr, nullptr };
 
 }
 
-BossAtlas sigmaAtlas = { {}, s_rects, sigmaSteps, sigmaClips, sigmaPoses };
+BossAtlas sigmaAtlas = { {}, s_rects, sigmaSteps, sigmaClips, sigmaPoses, true };
 
 namespace sigma {
 namespace {
@@ -486,12 +488,17 @@ bool load()
 	       s_rayAtlas.load("romfs:/boss_sigma_death_fx.t3x", sigmaDeathRayRects,
 	                       sizeof(sigmaDeathRayRects) / sizeof(*sigmaDeathRayRects));
 }
-void reset() { s = {}; }
+void reset()
+{
+	s = {};
+	achievementsResetSigmaFight();
+}
 void exit() { reset(); s_rayAtlas.release(); sigmaAtlas.release(); }
 
 void spawn(bool showDialog)
 {
 	s = {};
+	achievementsBeginSigmaFight();
 	s.phase = Phase::Drop;
 	s.body = { float(sigmaSpawn[0]), float(sigmaSpawn[1]), 0.0f, 50.0f, false };
 	s.anim = { SG_WEAR_CAPE, 0, 0, false };
@@ -673,8 +680,8 @@ void trace(BusterSweep& sweep)
 	if (dy < r)
 	{
 		const float halfWidth = std::sqrt(r * r - dy * dy);
-		sweep.test(s.body.x - halfWidth, y - spine - r, s.body.x + halfWidth,
-		           y + spine + r, BUSTER_SIGMA_BOSS, 0, projectile && s.invuln > 0);
+		sweep.testBoss(s.body.x - halfWidth, y - spine - r, s.body.x + halfWidth,
+		               y + spine + r, BUSTER_SIGMA_BOSS, 0, false, (projectile || sweep.saber) && s.invuln > 0);
 	}
 	// The sword guard and the post-hit immunity both deflect shots. Only the
 	// guard raises the sword, and only when it was the first shape encountered.
@@ -687,13 +694,13 @@ int hp(int) { return s.phase == Phase::Fight ? s.hp : 0; }
 int shotDamage(int, const PlayerShot& shot)
 {
 	// BossBase gives ChargedShot2 four base damage even after the Fire Stage upgrade.
-	const int baseDamage = shot.kind == SHOT_CHARGE2 ? 4 : bossShotDamage(shot, WEAPON_SPACE);
+	const int baseDamage = shot.kind == SHOT_CHARGE2 ? 4 : weaponsBossShotDamage(shot, WEAPON_SPACE);
 	return std::max(1, (baseDamage + 2) / 3);
 }
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (s.phase != Phase::Fight || s.invuln > 0)
+	if (s.phase != Phase::Fight || (s.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 	s.hp = std::max(0, s.hp - damage);
 	setHudHp(s.hp);
@@ -776,8 +783,12 @@ void draw(float ox, float oy)
 	}
 	else if (dying() || !drawHitFlash(ox, oy))
 	{
-		drawBossBody(sigmaAtlas, s.anim, s.body, ox, oy, s.dir > 0, 0.0f, 0.52f,
-		             dying() ? 0 : s.invuln, INVULN_TICKS, s.weakHit);
+		const bool combatLighting = s.phase == Phase::Fight && gameState.lightsEnabled;
+		// The combat cels already contain Sigma's own lights and the arena's settled ambient.
+		const float energy = combatLighting ? SIGMA4_FADE_UP_LIMIT : 0.52f;
+		drawBossBody(sigmaAtlas, s.anim, s.body, ox, oy, s.dir > 0, 0.0f, energy,
+		             dying() ? 0 : s.invuln, INVULN_TICKS, s.weakHit,
+		             combatLighting ? sigmaAltRects : nullptr);
 	}
 	if (s.phase == Phase::Dialog && dialogSpeakerTalking(DLG_SIGMA))
 		sigmaAtlas.draw(s.mouth, s.body.x + ox, s.body.y + oy);

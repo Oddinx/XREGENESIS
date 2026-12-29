@@ -1,4 +1,4 @@
-/* Ambient prop effects: vent steam, background bees, spinning and swinging lamps, rail glows. */
+/* Ambient prop effects: vent steam, background bees, spinning and swinging lamps. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -251,14 +251,4 @@ void propsDrawSwingingLamps(float offsetX, float offsetY, C2D_Image cone)
 		drawAmbientImage(view, head, lamp.x + c - 21.0f * s, lamp.y + s + 21.0f * c,
 		                 head.subtex->width, head.subtex->height, angle);
 	}
-}
-
-void propsDrawRailGlows(float offsetX, float offsetY, C2D_Image radial)
-{
-	const AmbientView view = { ambientViewport(), offsetX, offsetY };
-	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(240, 128, 70, 68), 1.0f);
-	for (const RailGlow& glow : railGlows)
-		drawAmbientImage(view, radial, glow.x, glow.y, 2.0f * glow.radiusX, 2.0f * glow.radiusY,
-		                 0.0f, &tint);
 }

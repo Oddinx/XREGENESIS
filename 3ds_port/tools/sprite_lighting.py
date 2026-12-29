@@ -1,5 +1,8 @@
 """Sample an additive Godot PointLight2D during asset export."""
 
+from collections import defaultdict
+import math
+
 from PIL import Image
 
 import audit_godot_stage as godot
@@ -15,6 +18,13 @@ def scene_light(resources, exts, nodes, name, *, energy_offset=0.0):
         texture = godot.res_path(template["."].props["texture"], template_exts)
     _, _, sample = light_profile(light, resources / texture, energy_offset=energy_offset)
     return int(light.props.get("range_item_cull_mask", 1)), godot.world_pos(light, nodes), sample
+
+
+def bake_broken_part_frames(resources, frames, *, ambient_energy, ambient_level):
+    """Bake BrokenPart's local light. The renderer still handles its opacity timer."""
+    exts, _, nodes = godot.parse(resources / "scenes/FX/broken_part.tscn")
+    light = scene_light(resources, exts, nodes, "SelfLight", energy_offset=ambient_level)
+    return bake_sprite_frames(frames, nodes, "Sprite", [light], ambient_energy=ambient_energy)
 
 
 def bake_sprite_frames(frames, nodes, name, lights, *, ambient_energy, placement=(0, 0),
@@ -74,3 +84,43 @@ def light_profile(light, texture, *, energy_offset=0.0, color=None):
         return tuple(round(v * color * a * energy * pixel[3] / 255) for v, color in zip(pixel[:3], (r, g, b)))
 
     return light_w * 0.5, light_h * 0.5, sample
+
+
+def terrain_light_header(stage, base, masks, lights, nodes, cells, report, size):
+    """Export sparse per-corner terrain tints for grayscale point lights."""
+    vertices = {name: defaultdict(int) for name in masks}
+    for light, texture, (x, y) in lights:
+        mask = int(light.props.get("range_item_cull_mask", 1))
+        affected = [vertices[name] for name in masks if mask & masks[name]]
+        if not affected:
+            continue
+        assert not godot.is_transformed(light, nodes)
+        assert all(abs(float(c) - 1.0) < 0.000001
+                   for c in light.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(","))
+        half_w, half_h, sample = light_profile(light, texture)
+        for ty in range(math.ceil((y - half_h) / size), math.floor((y + half_h) / size) + 1):
+            for tx in range(math.ceil((x - half_w) / size), math.floor((x + half_w) / size) + 1):
+                strength = sample(tx * size - x, ty * size - y)[0]
+                if strength:
+                    for layer in affected:
+                        layer[tx, ty] += strength
+
+    output = ['#include "intro_bridge_lights.h"',
+              f"constexpr unsigned char {stage.upper()}_TERRAIN_BRIGHTNESS = {base};"]
+    layers = []
+    for name, samples in vertices.items():
+        entries = []
+        for x, y, *_ in sorted(cells[name], key=lambda cell: (cell[1], cell[0])):
+            corners = [min(255, base + samples.get((x + dx, y + dy), 0))
+                       for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))]
+            if any(corner != base for corner in corners):
+                index = (y - report["min_y"]) * report["width"] + x - report["min_x"]
+                entries.append(f"    {{ {index}, {{ {', '.join(map(str, corners))} }} }},")
+        if entries:
+            table = f"{stage}{name}TileLights"
+            output.append(f"constexpr IntroBridgeTileLight {table}[] = {{\n" + "\n".join(entries) + "\n};")
+            layers.append(f"    {{ {table}, {len(entries)} }},")
+        else:
+            layers.append("    { nullptr, 0 },")
+    output.append(f"constexpr IntroBridgeLightLayer {stage}TileLightLayers[] = {{\n" + "\n".join(layers) + "\n};")
+    return "\n\n".join(output) + "\n"

@@ -1,4 +1,7 @@
 /* Effects of the movement of X: dash smoke, wall smoke and wall sparks. */
+#include <cmath>
+
+#include "player_afterimage.h"
 #include "player_internal.h"
 #include "vfx.h"
 #include "water.h"
@@ -6,10 +9,78 @@
 /* The pictures of the smoke of the dash, of the smoke of the wall and of
  * the sparks of the wall.  They live in the small texture of the effects. */
 static int s_dashSmokeAnim = -1;
+static int s_dashSparkAnim = -1;
+static float s_dashSparkLife;
 static int s_wallSmokeAnim = -1;
 static int s_wallSparkAnim = -1;
 static int s_airJumpAnim = -1;
 static int s_airDashAnim = -1;
+
+namespace {
+
+// player_sprite.gd::_dash_shadow follows velocity with these two offsets.
+constexpr float SHADOW_DIVISORS[PLAYER_AFTERIMAGE_COUNT] = { 35.0f, 15.0f };
+constexpr float SHADOW_FOLLOW = 0.3f;
+constexpr float SHADOW_REST_Y = 6.0f; // Neutral sprite position (-26) plus 32.
+// Both shadow materials output texture alpha times 0.30.
+constexpr int SHADOW_ALPHA = 77;
+constexpr int SHADOW_FADE_TICKS = 6;
+
+struct ShadowOffset { float x, y; };
+ShadowOffset s_shadowOffsets[PLAYER_AFTERIMAGE_COUNT] = { { 0, SHADOW_REST_Y }, { 0, SHADOW_REST_Y } };
+PlayerAfterimages s_afterimages;
+int s_shadowLife;
+
+void resetShadowOffsets()
+{
+	for (auto& offset : s_shadowOffsets)
+		offset = { 0.0f, SHADOW_REST_Y };
+}
+
+} // namespace
+
+void playerAfterimagesReset()
+{
+	for (auto& afterimage : s_afterimages)
+		afterimage.alpha = 0;
+	resetShadowOffsets();
+	s_shadowLife = 0;
+}
+
+void playerAfterimagesUpdate(const Player& player, int animation, int frame, bool allowTrail)
+{
+	if (player.hp <= 0)
+	{
+		playerAfterimagesReset();
+		return;
+	}
+	const bool leavingTrail = allowTrail && (player.dashing || (player.dashJump && !player.wallSliding));
+	if (!leavingTrail)
+	{
+		if (s_shadowLife > 0)
+		{
+			--s_shadowLife;
+			for (auto& afterimage : s_afterimages)
+				afterimage.alpha = SHADOW_ALPHA * s_shadowLife / SHADOW_FADE_TICKS;
+			resetShadowOffsets();
+		}
+		return;
+	}
+
+	s_shadowLife = SHADOW_FADE_TICKS;
+	const WeaponId weapon = gameStateWeaponUsesAmmo(gameState.currentWeapon) ? gameState.currentWeapon : WEAPON_BUSTER;
+	for (int i = 0; i < PLAYER_AFTERIMAGE_COUNT; ++i)
+	{
+		auto& offset = s_shadowOffsets[i];
+		const float divisor = SHADOW_DIVISORS[i];
+		offset.x += SHADOW_FOLLOW * (std::round(-player.vx / divisor) - offset.x);
+		offset.y += SHADOW_FOLLOW * (std::round(-player.vy / divisor) - offset.y);
+		s_afterimages[i] = { player.x + offset.x, player.y + offset.y, gameState.upgradesUnlocked,
+		                     weapon, animation, frame, player.facing, SHADOW_ALPHA };
+	}
+}
+
+const PlayerAfterimages& playerAfterimages() { return s_afterimages; }
 
 /* Look the pictures of the effects up once. */
 void playerEffectsInit(void)
@@ -18,26 +89,44 @@ void playerEffectsInit(void)
 		return;
 
 	s_dashSmokeAnim = vfxFindAnim("dashSmoke");
+	s_dashSparkAnim = vfxFindAnim("dashSpark");
+	s_dashSparkLife = vfxAnimLength(s_dashSparkAnim);
 	s_wallSmokeAnim = vfxFindAnim("wallSmoke");
 	s_wallSparkAnim = vfxFindAnim("wallSpark");
 	s_airJumpAnim = vfxFindAnim("airJump");
 	s_airDashAnim = vfxFindAnim("airDash");
 }
 
+static void spawnAirSpark(const Player* p, int anim, float offsetX, float offsetY)
+{
+	const bool flip = p->facing < 0;
+	// Both scenes use air_dash.gd, which adds this offset after spawnPos is set.
+	const float x = p->x - PLAYER_GODOT_X_OFFSET + offsetX + (flip ? 28.0f : 8.0f);
+	vfxSpawn(anim, x, p->y + offsetY - 7.0f, 0.0f, 0.0f, flip, 6.0f / 28.0f);
+}
+
+void spawnDashSpark(const Player* p)
+{
+	playerEffectsInit();
+	// dash_spark.gd offsets the origin by 15 px behind X, then mirrors the art.
+	constexpr float SPACING = 15.0f;
+	// AnimatedSprite2D.position in dash_spark.tscn.
+	constexpr float SPRITE_X = 21.0f;
+	constexpr float SPRITE_Y = -16.0f;
+	const float x = p->x - PLAYER_GODOT_X_OFFSET + SPRITE_X - p->facing * SPACING;
+	vfxSpawn(s_dashSparkAnim, x, p->y + SPRITE_Y, 0.0f, 0.0f, p->facing > 0, s_dashSparkLife, false);
+}
+
 void spawnAirDashSpark(const Player* p)
 {
 	playerEffectsInit();
-	// air_dash.gd offsets the effect by (8,-7) from the Godot origin, plus 20 x when flipped.
-	const float x = p->x - PLAYER_GODOT_X_OFFSET + (p->facing < 0 ? 28.0f : 8.0f);
-	vfxSpawn(s_airDashAnim, x, p->y - 7.0f, 0.0f, 0.0f, p->facing < 0, 6.0f / 28.0f);
+	spawnAirSpark(p, s_airDashAnim, 0.0f, 0.0f);
 }
 
 void spawnAirJumpSpark(const Player* p)
 {
-	// player_sprite.gd: (+14, +20) from the Godot origin, minus 24 x when flipped.
-	const float originX = p->x - PLAYER_GODOT_X_OFFSET;
-	vfxSpawn(s_airJumpAnim, originX + (p->facing < 0 ? -10.0f : 14.0f), p->y + 20.0f,
-	         0.0f, 0.0f, p->facing < 0, 6.0f / 28.0f);
+	// player_sprite.gd and player_sprite_zero.gd set the same air jump spawnPos.
+	spawnAirSpark(p, s_airJumpAnim, p->facing < 0 ? -10.0f : 14.0f, 20.0f);
 }
 
 /* The smoke that the dash leaves behind.

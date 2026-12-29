@@ -19,6 +19,7 @@ void updatePostPlayer(Player& player, float dt);
 void updateAmbient(const Player&, float dt);
 
 void setupDraw();
+u8 ambientBrightness();
 void drawParallax(bool foreground);
 C2D_Image animImage(const SpriteAnim& anim);
 void drawDoors(float offsetX, float offsetY);

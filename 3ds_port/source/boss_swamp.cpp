@@ -212,11 +212,8 @@ void updateDialogue()
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		clearShots(false);
+	if (player.hp <= 0 && bog.phase != Phase::Fight)
 		return;
-	}
 	if (bossDeathFinished() && bog.phase == Phase::Dying)
 	{
 		if (bog.rematch)
@@ -306,17 +303,30 @@ void damagePlayer(Player& player)
 		playerDamage(&player, 8, bog.x);
 }
 
+void traceBody(BusterSweep& sweep)
+{
+	if (bog.phase != Phase::Fight || bog.hp <= 0)
+		return;
+	const float reach = capsuleReach(sweep.y - sweep.halfH, sweep.y + sweep.halfH);
+	if (reach > 0.0f)
+		sweep.testBoss(bog.x - reach, bog.y + HURT_Y - HURT_RADIUS, bog.x + reach,
+		               bog.y + HURT_Y + HURT_RADIUS, BUSTER_SWAMP_BOSS, 0, false, bog.invuln > 0);
+}
+
 void trace(BusterSweep& sweep)
 {
 	if (bog.phase != Phase::Fight || bog.hp <= 0)
 		return;
-	const float shell = bog.x + bog.shellOffset;
-	sweep.test(shell - SHELL_HALF_WIDTH, bog.y - 22.0f - SHELL_HALF_HEIGHT,
-	           shell + SHELL_HALF_WIDTH, bog.y - 22.0f + SHELL_HALF_HEIGHT, BUSTER_SWAMP_BOSS, 0, true);
-	const float reach = capsuleReach(sweep.y - sweep.halfH, sweep.y + sweep.halfH);
-	if (reach > 0.0f)
-		sweep.test(bog.x - reach, bog.y + HURT_Y - HURT_RADIUS, bog.x + reach,
-		           bog.y + HURT_Y + HURT_RADIUS, BUSTER_SWAMP_BOSS, 0, bog.invuln > 0);
+	// ProtectedArea intercepts projectiles. BossBase handles saber areas
+	// only on overlap with the separate Damage capsule.
+	if (!sweep.saber)
+	{
+		const float shell = bog.x + bog.shellOffset;
+		sweep.testBoss(shell - SHELL_HALF_WIDTH, bog.y - 22.0f - SHELL_HALF_HEIGHT,
+		               shell + SHELL_HALF_WIDTH, bog.y - 22.0f + SHELL_HALF_HEIGHT,
+		               BUSTER_SWAMP_BOSS, 0, true, false);
+	}
+	traceBody(sweep);
 	traceShots(sweep);
 }
 
@@ -329,16 +339,7 @@ int shotDamage(int index, const PlayerShot& shot)
 {
 	if (index != 0)
 		return shot.damage;
-	if (shot.weapon == WEAPON_FIRE)
-		return shot.kind == SHOT_FIRE_CHARGED ? 8 : 6;
-	if (shot.weapon != WEAPON_BUSTER)
-		return shot.pierces ? 3 : 2;
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return gameState.upgradesUnlocked & UPGRADE_BUSTER ? 5 : 4;
-		default: return shot.damage > 2 ? 3 : 2; // StandardShot plus one for dash_bonus.
-	}
+	return weaponsBossShotDamage(shot, WEAPON_FIRE);
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -354,7 +355,7 @@ void hit(int index, int damage, WeaponId weapon)
 	if (!bog.hp)
 	{
 		enter(Phase::Dying);
-		animPlay(bog.body, SB_DYING);
+		animPlay(bog.body, weaponsApplyingSaberHit() ? SB_DYING_SABER : SB_DYING);
 		bog.vx = bog.vy = 0.0f;
 		audioStopLoops();
 	}

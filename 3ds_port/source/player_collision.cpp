@@ -3,6 +3,7 @@
 
 #include "audio.h"
 #include "boss_beeblader.h"
+#include "game_state.h"
 #include "ladder.h"
 #include "player_internal.h"
 #include "props.h"
@@ -10,6 +11,7 @@
 #include "swamp_gimmicks.h"
 #include "vfx.h"
 #include "water.h"
+#include "weapons_zero.h"
 
 static void playerColumns(float x, int* first, int* last)
 {
@@ -21,7 +23,7 @@ static void playerColumns(float x, int* first, int* last)
 /* The rows of the world that the box of X covers. */
 static void playerRows(const Player* p, int* row0, int* row1)
 {
-	*row0 = (int)floorf(p->y - PLAYER_HITBOX_HEIGHT);
+	*row0 = (int)floorf(p->y - playerBodyHeight(*p));
 	*row1 = (int)ceilf(p->y);
 }
 
@@ -52,6 +54,45 @@ static int blockedColumns(int first, int last, int row0, int row1)
 #define PLAYER_WALL_ROW_FEET   (-5.0f)
 #undef PLAYER_WALL_PROBE
 #define PLAYER_WALL_PROBE 3
+
+static bool wallRayHits(const Player& player, int direction, float yOffset, int reach)
+{
+	int first, last;
+	playerColumns(player.x, &first, &last);
+	const int row = (int)floorf(player.y + yOffset);
+	const int end = (int)floorf(player.x + direction * reach) + direction;
+	for (int column = direction < 0 ? first - 1 : last + 1; column != end; column += direction)
+	{
+		if (worldClimbableColumn(column, row, row + 1))
+			return true;
+	}
+	return false;
+}
+
+int playerWallKickDirection(const Player& player)
+{
+	// RayCast*Jump reaches 13 px from the origin, farther than wall drag.
+	constexpr int JUMP_REACH = 13;
+	constexpr float rows[] = { PLAYER_WALL_ROW_HEAD, PLAYER_WALL_ROW_CHEST,
+	                           PLAYER_WALL_ROW_MIDDLE, PLAYER_WALL_ROW_FEET };
+	if (player.onLeftWall)
+		return 1;
+	for (float row : rows)
+		if (wallRayHits(player, -1, row, JUMP_REACH))
+			return 1;
+	if (player.onRightWall)
+		return -1;
+	for (float row : rows)
+		if (wallRayHits(player, 1, row, JUMP_REACH))
+			return -1;
+	return 0;
+}
+
+bool playerWallKickTouchesAtSpark(const Player& player, int kickDirection)
+{
+	// Godot gates the spark on RayCastLeft2/Right2, 9 px from the origin.
+	return wallRayHits(player, -kickDirection, PLAYER_WALL_ROW_MIDDLE, 9);
+}
 
 /* Is the left or the right side of X against a wall?
  *
@@ -183,7 +224,7 @@ static int moveSideways(Player* p, float dt)
 		for (step = 1; step <= PLAYER_STEP_UP; ++step)
 		{
 			float up = p->y - (float)step;
-			int up0 = (int)floorf(up - PLAYER_HITBOX_HEIGHT);
+			int up0 = (int)floorf(up - playerBodyHeight(*p));
 			int up1 = (int)ceilf(up);
 
 			if (!blockedColumns(first, last, up0, up1))
@@ -283,8 +324,9 @@ void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY)
 		{
 			/* Sweep every column the head covers. The largest solid
 			 * row is the first underside reached while rising. */
-			float oldHead = oldY - PLAYER_HITBOX_HEIGHT;
-			float newHead = newY - PLAYER_HITBOX_HEIGHT;
+			const float bodyHeight = playerBodyHeight(*p);
+			float oldHead = oldY - bodyHeight;
+			float newHead = newY - bodyHeight;
 			int first, last;
 			int ceiling = STAGE_NO_ROW;
 			int newRow = (int)floorf(newHead);
@@ -301,10 +343,12 @@ void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY)
 			if (ceiling != STAGE_NO_ROW)
 			{
 				/* A solid pixel in row y occupies [y, y + 1). */
-				p->y = (float)(ceiling + 1) + PLAYER_HITBOX_HEIGHT;
+				p->y = (float)(ceiling + 1) + bodyHeight;
 				p->vy = 0.0f;
 				p->jumping = 0;
 				p->falling = 1;
+				if (!gameStateIsZeroActive() && p->fromWall)
+					p->pushingOff = 0;
 			}
 			else
 			{
@@ -323,7 +367,8 @@ void moveAndCollide(Player* p, float dt, int wasOnGround, float prevFeetY)
 	if (p->onGround && !wasOnGround)
 	{
 		/* X has landed */
-		audioPlaySfx(SFX_LAND);
+		if (!gameStateIsZeroActive() || !weaponsZero::suppressesNormalLandingSound())
+			audioPlaySfx(SFX_LAND);
 		p->jumping = 0;
 		p->falling = 0;
 		p->fromWall = 0;

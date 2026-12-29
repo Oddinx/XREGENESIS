@@ -46,7 +46,9 @@ void drawWaterBubbles(float offsetX, float offsetY);
 void drawWaterSurface(float offsetX, float offsetY);
 u8 ambientShade();
 u8 caveShade(const Player& player);
-u8 backgroundShade(u8 caveShade);
+u8 sunlightBrightness(float x, float y, unsigned mask);
+u8 terrainBrightnessAt(int layer, float x, float y);
+void drawBackgroundLight();
 void drawDustStorm();
 
 } // namespace desert

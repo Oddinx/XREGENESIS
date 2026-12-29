@@ -1,7 +1,5 @@
 """Pack Bog Snapper, his attacks and arena dialogue from the local Godot project."""
 
-import csv
-import json
 import re
 import subprocess
 from pathlib import Path
@@ -20,6 +18,7 @@ ANIMATIONS = {
     BODY: {
         "walking": "WALK", "idle": "IDLE", "intro": "INTRO", "slideStop": "SLIDE",
         "laserPrep": "LASER_PREP", "laser": "LASER", "shoot": "SHOOT", "dying": "DYING",
+        "dyingSaber": "DYING_SABER",
         ("SpriteFrames_f1xw0", "default"): "MOUTH",
     },
     BOSS + "parachute_bomb.tscn": {"default": "BOMB", "deploy": "PARACHUTE"},
@@ -43,14 +42,12 @@ BEAM_ANIMATIONS = {
 def dialogue_rows():
     path = SOURCE / "scripts/Cutscenes/Dialogs/Swamp_Level/boss.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        translations = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     rows = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         body = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         text = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        rows.append(({"bog": "DLG_BOG", "x": "DLG_X"}[speaker], json.dumps(translations[text])))
+        rows.append(({"bog": "DLG_BOG", "x": "DLG_X"}[speaker], f"LocKey::{text}"))
     return table_rows(rows)
 
 

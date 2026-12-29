@@ -14,6 +14,7 @@
 #include "snow_gimmicks.h"
 #include "snow_dialog.h"
 #include "snow_progression.h"
+#include "stage_intro_dialog.h"
 
 namespace snow {
 namespace {
@@ -37,8 +38,7 @@ struct Door
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
 SpriteAnim s_lifeAnim, s_breathAnim;
-int s_introDelay;
-bool s_introSeen;
+StageIntroDialog s_introDialog(snowIntroLines);
 unsigned s_snowTicks;
 
 void syncDoorSolids()
@@ -64,7 +64,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(snowCameraZones, sizeof(snowCameraZones) / sizeof(snowCameraZones[0]));
-	s_introSeen = false;
+	s_introDialog.reset();
 	setupDraw();
 }
 
@@ -103,7 +103,7 @@ void afterReset(int checkpoint)
 	s_lifeAnim = { SNOW_LIFE_FLASHING, 0, 0 };
 	s_breathAnim = { SNOW_BREATH, 0, 0 };
 	s_snowTicks = 0;
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_SNOW) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_SNOW), INTRO_DELAY_TICKS);
 	audioSetBgm(BGM_TRACK);
 }
 
@@ -123,7 +123,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -133,12 +133,9 @@ bool doorActive(int* direction, bool* walking)
 
 void updatePrePlayer(Player& player, float, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(snowIntroLines, sizeof(snowIntroLines) / sizeof(snowIntroLines[0]));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (dialogFinished())
-		s_introSeen = true;
 
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{

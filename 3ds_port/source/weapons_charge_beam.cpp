@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "boss_sigma.h"
+#include "boss_swamp.h"
 #include "camera.h"
 #include "game_view.h"
 #include "vfx.h"
@@ -8,8 +9,6 @@
 namespace weapons {
 namespace {
 
-constexpr int DAMAGE = 8;
-constexpr int BOSS_DAMAGE = 5;
 constexpr float START_TIME = 2.0f / 22.0f;
 constexpr float BEAM_LIFE = 1.5f;
 constexpr float FADE_TIME = 6.0f / 17.0f;
@@ -29,34 +28,35 @@ BusterSweep beamSweep(const PlayerShot& shot, float center, float halfW, float h
 	return sweep;
 }
 
-void damageSigmaOnBeamEntry(PlayerShot& shot)
+void damageBossOnBeamEntry(const PlayerShot& shot, BusterTarget boss,
+                           void (*traceBody)(BusterSweep&), bool& wasTouching)
 {
-	// Godot's beam body is active from spawn and damages Sigma on body_entered.
-	// Sword contact is separate from the body damage check.
+	// The level-three beam body is active from spawn. Godot's Damage area
+	// handles it on body_entered, independently of the boss's guard sensor.
 	BusterSweep sweep = beamSweep(shot, 308.0f, 662.31244f * 0.5f, 14.0f);
-	sigma4::sigma::trace(sweep); // SHOT_NONE selects the body, bypassing the guard trace.
-	const bool contact = sweep.target == BUSTER_SIGMA_BOSS;
-	if (contact && !shot.sigmaBeamContact)
-		hitWeaponTarget(shot, sweep, BOSS_DAMAGE);
-	shot.sigmaBeamContact = contact;
+	traceBody(sweep);
+	const bool contact = sweep.target == boss;
+	if (contact && !wasTouching && !sweep.armored)
+		hitWeaponTarget(shot, sweep);
+	wasTouching = contact;
 }
 
 void damageBeamTargets(PlayerShot& shot)
 {
 	BusterSweep sweep = beamSweep(shot, 311.0f, shot.hitW * 0.5f, shot.hitH * 0.5f);
+	// Direct entry handles these boss bodies. Separate targets such as Bog
+	// Snapper's bombs still participate in the periodic scan.
 	if (sigma4::sigma::hp(0) > 0)
-	{
-		sweep.skipTarget[0] = BUSTER_SIGMA_BOSS;
-		sweep.skipIndex[0] = 0;
-		sweep.skipCount = 1;
-	}
+		sweep.skipTarget[sweep.skipCount++] = BUSTER_SIGMA_BOSS;
+	if (swamp::boss::hp(0) > 0)
+		sweep.skipTarget[sweep.skipCount++] = BUSTER_SWAMP_BOSS;
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
 		sweep.target = BUSTER_NO_TARGET;
 		traceWeaponTargets(sweep);
 		if (sweep.target == BUSTER_NO_TARGET)
 			break;
-		hitWeaponTarget(shot, sweep, BOSS_DAMAGE);
+		hitWeaponTarget(shot, sweep);
 		sweep.skipTarget[sweep.skipCount] = sweep.target;
 		sweep.skipIndex[sweep.skipCount++] = sweep.index;
 	}
@@ -86,7 +86,7 @@ void chargeBeamShoot(Player* player)
 	shot->kind = SHOT_CHARGE_BEAM;
 	shot->weapon = WEAPON_BUSTER;
 	shot->counted = true;
-	shot->damage = DAMAGE;
+	shot->damage = weaponsBusterBaseDamage(SHOT_CHARGE_BEAM);
 	shot->hitW = 663.0f;
 	shot->hitH = 27.0f;
 	shot->life = BEAM_LIFE;
@@ -123,8 +123,13 @@ bool chargeBeamUpdate(PlayerShot& shot, float dt)
 			shot.frameTimer = 0.0f;
 		}
 	}
-	if (!shot.hit && s_targetsEnabled && sigma4::sigma::hp(0) > 0)
-		damageSigmaOnBeamEntry(shot);
+	if (!shot.hit && s_targetsEnabled)
+	{
+		if (sigma4::sigma::hp(0) > 0)
+			damageBossOnBeamEntry(shot, BUSTER_SIGMA_BOSS, sigma4::sigma::trace, shot.sigmaBeamContact);
+		if (swamp::boss::hp(0) > 0)
+			damageBossOnBeamEntry(shot, BUSTER_SWAMP_BOSS, swamp::boss::traceBody, shot.swampBeamContact);
+	}
 	vfxAdvance(shot.anim, &shot.frame, &shot.frameTimer, dt);
 	if (shot.flying)
 	{
@@ -165,7 +170,7 @@ bool weaponsBusterPodDemo(Player& player, int ticks, const char*& pose)
 	input.left = ticks < RUN_TICKS;
 	playerUpdate(&player, &input, STEP_TIME, false);
 	input.shotHeld = ticks >= RUN_TICKS && (releaseTick < 0 || ticks < releaseTick);
-	weaponsUpdate(&player, &input, STEP_TIME, false);
+	weaponsUpdate(&player, &input, STEP_TIME, WeaponControls::Active);
 	if (weaponsChargeLevel() == 3 && releaseTick < 0)
 		releaseTick = ticks + HOLD_TICKS;
 

@@ -120,12 +120,7 @@ bool hitTarget(PlayerShot& shot, const HydroShot& def, float x, float y, bool un
 	if (sweep.target == BUSTER_NO_TARGET)
 		return false;
 
-	const bool charged = def.kind == SHOT_WATER_CHARGED;
-	const bool weakness = sweep.target == BUSTER_FIRE_BOSS;
-	const int bossDamage = weakness ? (charged ? 8 : 6) : (charged ? 3 : 2);
-	if (weakness)
-		shot.damage = bossDamage; // The Fire boss and its babies share the Water weakness.
-	const bool boss = hitWeaponTarget(shot, sweep, bossDamage, false);
+	const bool boss = hitWeaponTarget(shot, sweep);
 	if (!sweep.armored)
 		audioPlaySfx(boss ? SFX_BIG_HIT : SFX_SPLASH);
 	const float fraction = x == shot.x ? 1.0f : (sweep.impactX - shot.x) / (x - shot.x);

@@ -3,10 +3,13 @@
 #include <citro2d.h>
 
 #include "player.h"
+#include "sigma_lighting.h"
 
 struct SpriteAnim;
 
 namespace sigma1 {
+
+using sigmaLighting::DISPLAY_GAIN;
 
 C2D_Image artImage(int rectIndex);
 C2D_Image animImage(const SpriteAnim& anim);

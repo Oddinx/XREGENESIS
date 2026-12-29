@@ -9,6 +9,7 @@
 #include "boss_vile.h"
 #include "boss_vile_data.h"
 #include "camera.h"
+#include "collision_rect.h"
 #include "dialog.h"
 #include "props.h"
 #include "stage.h"
@@ -152,20 +153,38 @@ void spawnShot(int type)
 	}
 }
 
-bool playerInFront(const Player& player)
+static bool playerInFront(const collision::Rect& body)
 {
-	// The diagonal ray casts reach about 40 px ahead of Vile and 49 px below his chest.
-	const float ahead = (player.x - s_v.x) * s_v.dir;
-	return ahead > 8.0f && ahead < 40.0f && player.y > s_v.y - 23.0f &&
-	       player.y - PLAYER_HITBOX_HEIGHT < s_v.y + 26.0f;
+	// leftRayCast and rightRayCast in vile_ride_armour.tscn.
+	const bool right = s_v.dir > 0;
+	const float rayX = s_v.x + (right ? 15.0f : -16.0f);
+	const float rayY = s_v.y + (right ? -23.0f : -22.0f);
+	const float dy = right ? 49.0f : 51.0f;
+	const float slope = right ? 18.0f / 49.0f : -15.0f / 51.0f;
+	const float top = fmaxf(body.top, rayY), bottom = fminf(body.bottom, rayY + dy);
+	if (top > bottom)
+		return false;
+	const float x0 = rayX + (top - rayY) * slope;
+	const float x1 = rayX + (bottom - rayY) * slope;
+	return fminf(x0, x1) <= body.right && fmaxf(x0, x1) >= body.left;
 }
 
-bool wallInFront()
+static bool playerAbove(const collision::Rect& body)
 {
-	if ((s_v.dir == -1 && s_v.x <= MIN_X + 1.0f) || (s_v.dir == 1 && s_v.x >= MAX_X - 1.0f))
+	// upCast sweeps a 40 x 10.45 rectangle from (0, -52) to (0, -232).
+	return collision::overlap(body, { s_v.x - 20.0f, s_v.y - 237.225f,
+	                                  s_v.x + 20.0f, s_v.y - 46.775f });
+}
+
+static bool wallHit(int direction)
+{
+	const bool right = direction > 0;
+	const float tip = s_v.x + (right ? 28.0f : -29.0f);
+	if (right ? tip >= RIGHT_EDGE : tip <= LEFT_EDGE)
 		return true;
-	const float probe = s_v.x + s_v.dir * 28.0f;
-	return worldColumnSolid((int)floorf(probe), (int)floorf(s_v.y) - 20, (int)floorf(s_v.y) + 10);
+	const float start = tip - direction * 10.0f;
+	const float y = s_v.y + (right ? 0.0f : 2.0f);
+	return worldBoxSolid(fminf(start, tip), y, fmaxf(start, tip), y + 1.0f);
 }
 
 void startJump(Action action)
@@ -175,25 +194,27 @@ void startJump(Action action)
 	s_v.jumping = true;
 }
 
-void setRandomAction(const Player& player)
+static void setRandomAction(bool front, bool wall)
 {
-	const int roll = randomRange(0, 2);
-	const bool front = playerInFront(player);
 	if (!s_v.onGround)
 		return;
-	if (wallInFront())
+	if (wall)
 	{
 		s_v.action = Action::Idle;
 		return;
 	}
-	if (!s_v.firstActionUsed && !front)
+	if (!s_v.firstActionUsed)
 	{
-		// first_action = "dashPunch" in the scene.
+		// Godot consumes first_action even if dashPunch is invalid at this distance.
 		s_v.firstActionUsed = true;
-		s_v.action = Action::DashPunch;
-		s_v.canDashSmoke = true;
-		return;
+		if (!front)
+		{
+			s_v.action = Action::DashPunch;
+			s_v.canDashSmoke = true;
+			return;
+		}
 	}
+	const int roll = randomRange(0, 2);
 	if (front)
 	{
 		if (roll <= 1)
@@ -209,13 +230,12 @@ void setRandomAction(const Player& player)
 		s_v.action = Action::DashPunch;
 }
 
-void randomAttack()
+static void wallEscapeAttack(bool wallLeft, bool wallRight)
 {
+	s_v.idleTimer = -1;
 	if (randomRange(0, 1) == 0)
 	{
 		startJump(Action::Jump);
-		const bool wallLeft = s_v.x <= MIN_X + 1.0f;
-		const bool wallRight = s_v.x >= MAX_X - 1.0f;
 		if ((wallLeft && s_v.dir == 1) || (wallRight && s_v.dir == -1))
 			flip();
 	}
@@ -278,6 +298,10 @@ void jumpSequence(bool shoots)
 void endFight(const Player& player, bool xLost)
 {
 	(void)player;
+	// vile_ride_armour.gd stops the battle music on either outcome.
+	audioSetBgm(-1);
+	// intro_level.gd stops the charge for the post-fight walk and dialogue.
+	weaponsCancelCharge();
 	s_v.phase = Phase::Retreat;
 	s_v.phaseTicks = 0;
 	s_v.loserIsX = xLost;
@@ -294,15 +318,10 @@ void endFight(const Player& player, bool xLost)
 		s_v.vy = 0.0f;
 }
 
-static void tickTimers(const Player& player)
+static void tickTimers()
 {
 	if (s_v.dashSmokeTimer > 0 && --s_v.dashSmokeTimer == 0)
 		s_v.canDashSmoke = true;
-	if (s_v.idleTimer > 0 && --s_v.idleTimer == 0)
-	{
-		s_v.idleTimer = -1;
-		setRandomAction(player);
-	}
 	if (s_v.shot2 > 0 && --s_v.shot2 == 0)
 	{
 		spawnShot(1);
@@ -312,22 +331,33 @@ static void tickTimers(const Player& player)
 		spawnShot(2);
 }
 
-static void actionIdle(const Player& player, bool wall)
+static void actionIdle(const collision::Rect& body, bool front, bool wallLeft, bool wallRight)
 {
 	setAnim(VILE_IDLE);
-	if (s_v.onGround && s_v.idleTimer < 0 && wall && playerInFront(player))
-		randomAttack();
+	s_v.vx = 0.0f;
+	if (s_v.onGround && (wallLeft || wallRight) && playerAbove(body))
+		wallEscapeAttack(wallLeft, wallRight);
 	else if (s_v.idleTimer < 0)
 		s_v.idleTimer = IDLE_TICKS;
+	else if (--s_v.idleTimer == 0)
+	{
+		s_v.idleTimer = -1;
+		const bool wall = s_v.dir > 0 ? wallRight : wallLeft;
+		// Reuse the wall escape if the arena still blocks the normal attack selection.
+		if (s_v.onGround && wall)
+			wallEscapeAttack(wallLeft, wallRight);
+		else
+			setRandomAction(front, wall);
+	}
 }
 
-static void actionWalk(const Player& player, bool front, bool wall)
+static void actionWalk(bool front, bool wall)
 {
 	setAnim(VILE_WALK);
 	if (front || wall)
 	{
 		s_v.vx = 0.0f;
-		setRandomAction(player);
+		setRandomAction(front, wall);
 	}
 	else
 	{
@@ -336,7 +366,7 @@ static void actionWalk(const Player& player, bool front, bool wall)
 	}
 }
 
-static void actionDash(const Player& player, bool front, bool wall)
+static void actionDash(bool front, bool wall)
 {
 	setAnim(VILE_DASH);
 	if (s_v.anim.entered && s_v.anim.frame == 0)
@@ -346,7 +376,7 @@ static void actionDash(const Player& player, bool front, bool wall)
 	{
 		s_v.vx = 0.0f;
 		setAnim(VILE_END_DASH);
-		setRandomAction(player);
+		setRandomAction(front, wall);
 	}
 	else
 		lerpVx(VILE_DASH_SPEED * s_v.dir);
@@ -401,15 +431,21 @@ void fightTick(const Player& player)
 	if (s_v.action == Action::Idle)
 		faceTowards(player);
 
-	tickTimers(player);
+	tickTimers();
 
-	const bool front = playerInFront(player);
-	const bool wall = wallInFront();
+	const collision::Rect body = collision::playerRect(player);
+	const bool front = playerInFront(body);
+	const bool wall = wallHit(s_v.dir);
 	switch (s_v.action)
 	{
-		case Action::Idle: actionIdle(player, wall); break;
-		case Action::Walk: actionWalk(player, front, wall); break;
-		case Action::Dash: actionDash(player, front, wall); break;
+		case Action::Idle:
+		{
+			const bool otherWall = wallHit(-s_v.dir);
+			actionIdle(body, front, s_v.dir < 0 ? wall : otherWall, s_v.dir > 0 ? wall : otherWall);
+			break;
+		}
+		case Action::Walk: actionWalk(front, wall); break;
+		case Action::Dash: actionDash(front, wall); break;
 		case Action::DashPunch: actionDashPunch(wall); break;
 		case Action::Jump: jumpSequence(true); break;
 		case Action::JumpStraight: jumpSequence(false); break;
@@ -421,7 +457,7 @@ void fightTick(const Player& player)
 
 	if (s_v.hp <= 0)
 		endFight(player, false);
-	else if (player.hp < (int)VILE_LOSS_HP)
+	else if (player.hp > 0 && player.hp < (int)VILE_LOSS_HP)
 		endFight(player, true);
 }
 
@@ -489,8 +525,8 @@ void vileTraceBuster(BusterSweep& sweep)
 	if (s_v.phase != Phase::Fight)
 		return;
 	// During the 1 s hit window Vile's armor deflects the buster.
-	sweep.test(s_v.x + HURTBOX.left, s_v.y + HURTBOX.top, s_v.x + HURTBOX.right,
-	           s_v.y + HURTBOX.bottom, BUSTER_VILE, 0, s_v.invuln > 0);
+	sweep.testBoss(s_v.x + HURTBOX.left, s_v.y + HURTBOX.top, s_v.x + HURTBOX.right,
+	               s_v.y + HURTBOX.bottom, BUSTER_VILE, 0, false, s_v.invuln > 0);
 }
 
 int vileBusterHp()

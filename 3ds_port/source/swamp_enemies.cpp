@@ -1,6 +1,8 @@
 #include <math.h>
 
 #include "enemy_catalog.h"
+#include "game_state.h"
+#include "gameplay_anims.h"
 #include "props.h"
 #include "swamp_enemy_internal.h"
 #include "swamp_enemy_spawns.h"
@@ -50,6 +52,19 @@ bool spawnAllowed(const EnemySpawn& spawn)
 
 void drawDefault(const Enemy& e, const EnemyDrawCtx& ctx, bool flip)
 {
+	if (e.type == ENEMY_BALL_DE_VOUX)
+	{
+		SpriteAnim anim = e.anim;
+		const bool walking = anim.id == BALL_DE_VOUX_WALK;
+		if (!gameState.lightsEnabled)
+			anim.id = walking ? BALL_WALK : BALL_TURN;
+		else if (walking)
+			anim.id = flip ? BALL_WALK_RIGHT : BALL_WALK_LEFT;
+		else
+			anim.id = flip ? BALL_TURN_RIGHT : BALL_TURN_LEFT;
+		drawClip(anim, ctx.x, ctx.y, flip, ctx.tint, false, true);
+		return;
+	}
 	introEnemy::drawIntroAnimation(ctx.images, e.anim, ctx.x, ctx.y, flip, ctx.tint);
 }
 
@@ -141,7 +156,7 @@ bool advance(SpriteAnim& anim)
 }
 
 void drawClip(const SpriteAnim& anim, float x, float y, bool flipX,
-              const C2D_ImageTint* tint, bool flipY)
+              const C2D_ImageTint* tint, bool flipY, bool snapToPixel)
 {
 	const auto& step = steps[clips[anim.id].start + anim.frame];
 	if (step.rect < 0)
@@ -149,9 +164,15 @@ void drawClip(const SpriteAnim& anim, float x, float y, bool flipX,
 	const C2D_Image sprite = image(step.rect);
 	const float sx = flipX ? -1.0f : 1.0f;
 	const float sy = flipY ? -1.0f : 1.0f;
-	C2D_DrawImageAt(sprite, roundf(x) + (step.centerX2 * sx - sprite.subtex->width) * 0.5f,
-	                roundf(y) + (step.centerY2 * sy - sprite.subtex->height) * 0.5f,
-	                0.0f, tint, sx, sy);
+	float left = roundf(x) + (step.centerX2 * sx - sprite.subtex->width) * 0.5f;
+	float top = roundf(y) + (step.centerY2 * sy - sprite.subtex->height) * 0.5f;
+	if (snapToPixel)
+	{
+		// Ball De Voux's 59 px source canvas leaves the cropped quad on half pixels.
+		left = floorf(left + 0.5f);
+		top = floorf(top + 0.5f);
+	}
+	C2D_DrawImageAt(sprite, left, top, 0.0f, tint, sx, sy);
 }
 
 void smoke(float x, float y, bool flip)

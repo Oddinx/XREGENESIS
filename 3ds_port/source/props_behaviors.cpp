@@ -230,6 +230,18 @@ void settle(Prop& prop, float dt)
 		prop.y += prop.vy * dt;
 }
 
+static void boxDebris(float x, float y, bool large)
+{
+	// _create_broken_parts in box.gd and large_box.gd uses these offsets and directions.
+	constexpr int offsets[][2] = { {10, 5}, {5, -10}, {15, -15}, {10, 0}, {3, -20}, {14, -5} };
+	constexpr int largeParts[] = { 0, 1, 2, 0, 4, 3 };
+	for (int i = 0; i < 6; ++i)
+	{
+		const int sprite = large ? LARGE_BOX_DEBRIS[largeParts[i]] : BOX_DEBRIS[i];
+		vfxSpawnDebris(sprite, x + offsets[i][0], y + offsets[i][1], i % 2 ? -1 : 1, DEBRIS_PROPS);
+	}
+}
+
 void beginDestruction(Prop& prop)
 {
 	PropKind type = kind(prop);
@@ -240,18 +252,21 @@ void beginDestruction(Prop& prop)
 	else
 		prop.flash = type == PROP_CAR ? 18 : 6;
 	float x = prop.placement->x;
-	explosion(x - 5.0f, prop.y + 5.0f);
+	if (type == PROP_BOX)
+		explosion(x - 15.0f, prop.y + 30.0f);
+	else
+		explosion(x - 5.0f, prop.y + 5.0f);
 	if (type == PROP_CAR || type == PROP_LARGE_BOX)
 	{
 		prop.timer = type == PROP_CAR ? 36 : 12;
 		if (type == PROP_LARGE_BOX)
-			debris(LARGE_BOX_DEBRIS, x, prop.y);
+			boxDebris(x - 5.0f, prop.y + 5.0f, true);
 	}
 	else
 	{
 		if (type == PROP_BOX)
 		{
-			debris(BOX_DEBRIS, x, prop.y);
+			boxDebris(x - 15.0f, prop.y + 30.0f, false);
 			pickupsTryDrop(x, prop.y, true);
 		}
 		else
@@ -268,11 +283,11 @@ void updateDestructible(Prop& prop, float dt)
 	{
 		if (--prop.timer == 0)
 		{
-			explosion(x - 15.0f, prop.y + (type == PROP_CAR ? 30.0f : 12.0f));
+			explosion(x - 15.0f, prop.y + 30.0f);
 			if (type == PROP_CAR)
 				debris(CAR_DEBRIS, x, prop.y + 10.0f);
 			else
-				debris(LARGE_BOX_DEBRIS, x, prop.y);
+				boxDebris(x - 15.0f, prop.y + 30.0f, true);
 			pickupsTryDrop(x, prop.y, true);
 			prop.placement = nullptr;
 		}
@@ -331,34 +346,38 @@ void updateLeftIntroWall(Prop& prop, const Player& player)
 		breakIntroWall(prop);
 }
 
-void breakStartingProps()
+void breakStartingProps(const Player& player)
 {
-	// The port gives X control immediately. Use the room spawn for the scripted
-	// blast so walking away during the timer cannot leave a crate or wall behind.
-	const Stage* stage = stageGet();
+	// Godot measures from the player node, which is offset from the collision box.
+	const float originX = player.x - PLAYER_GODOT_X_OFFSET;
 	for (int i = 0; i < PROP_PLACEMENT_COUNT; ++i)
 	{
 		const PropPlacement& placement = propPlacements[i];
 		PlacementState& state = s_state[i];
-		bool wall = placement.kind == PROP_INTRO_WALL && !placement.reversed;
+		bool wall = placement.kind == PROP_INTRO_WALL;
 		bool crate = placement.kind == PROP_BOX || placement.kind == PROP_LARGE_BOX;
 		if (state.removed || !(wall || crate) ||
-		    !withinIntroBreakRadius(stage->spawnX, stage->spawnY, placement.x, placement.y))
+		    !withinIntroBreakRadius(originX, player.y, placement.x, placement.y))
 			continue;
 
+		Prop offscreen{};
+		offscreen.placement = &placement;
+		offscreen.saved = &state;
+		offscreen.y = placement.y;
+		Prop* target = &offscreen;
 		for (Prop& prop : s_props)
 		{
-			if (prop.placement != &placement)
-				continue;
-			if (wall)
-				breakIntroWall(prop);
-			else
-				beginDestruction(prop);
-			break;
+			// The placement table has a copy in each translation unit. The live state is shared.
+			if (prop.saved == &state && prop.placement)
+			{
+				target = &prop;
+				break;
+			}
 		}
-		// Remember the break even if X has already moved beyond the streaming range.
-		state.hp = 0;
-		state.removed = true;
+		if (wall)
+			breakIntroWall(*target);
+		else
+			beginDestruction(*target);
 	}
 }
 

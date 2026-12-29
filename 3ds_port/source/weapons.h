@@ -109,7 +109,10 @@ typedef struct
 	float delay;      /* the seconds the shot waits before it flies */
 	int flying;       /* the shot flies */
 	int hit;          /* the shot hit a wall and shows the flash of the hit */
-	bool deflected;   /* the reflected shot flies without hitting targets */
+	bool deflected;
+	uint8_t ricochetDelay; /* StandardShot deflectedTimer, in 60 Hz steps. */
+	BusterTarget ricochetSurface;
+	int ricochetSurfaceIndex;
 	bool counted;     /* the shot holds one of the simultaneous shot slots */
 	bool pierces;     /* the shot goes on after it hit a target */
 	bool grounded;    /* a falling shot came to rest on the floor */
@@ -137,8 +140,10 @@ typedef struct
 	uint32_t trainBossHits; // Piercing shots damage each boss or scrap wall once.
 	bool airBossHit;
 	bool waterBossHit;
-	bool sigmaBeamContact;     // Sigma's Damage area accepts level three on body entry.
+	bool sigmaBeamContact;     // Level-three beam body-entry latches.
+	bool swampBeamContact;
 	uint8_t spaceBossHits;
+	bool zeroBuster;
 } PlayerShot;
 
 struct MuzzleFlash
@@ -148,6 +153,11 @@ struct MuzzleFlash
 	int ticks;
 };
 
+int weaponsBusterBaseDamage(ShotKind kind);
+bool weaponsBusterDashBonus(const PlayerShot& shot);
+int weaponsSpecialEnemyDamage(int baseDamage);
+int weaponsBossShotDamage(const PlayerShot& shot, WeaponId weakness);
+
 struct BusterHoming
 {
 	float x, y;
@@ -156,6 +166,16 @@ struct BusterHoming
 	float bestDistance;
 	float targetX, targetY;
 	bool locked;
+};
+
+struct SaberTrace
+{
+	BusterTarget comboTarget;
+	int comboIndex;
+	bool passGuard;
+	const uint32_t* touched;
+	int touchedCount;
+	const float* waveCenter;
 };
 
 struct BusterSweep
@@ -180,21 +200,40 @@ struct BusterSweep
 	bool waterBossHit;
 	ShotKind shotKind;
 	uint8_t spaceBossHits;
+	const SaberTrace* saber;
+	bool saberAgainstGuard;
+	float saberX, saberY;
 
 	void test(float left, float top, float right, float bottom,
-	          BusterTarget kind, int slot, bool armor, int hitPart = 0);
+	          BusterTarget kind, int slot, bool armor, int hitPart = 0, bool saberGuard = false);
+	void testBoss(float left, float top, float right, float bottom,
+	              BusterTarget kind, int slot, bool guard, bool invulnerable);
+	bool saberFollowup(BusterTarget kind, int slot = 0) const
+	{
+		return saber && saber->comboTarget == kind && saber->comboIndex == slot;
+	}
 };
 
 /* Put every shot away and forget the charge. */
 void weaponsReset(void);
 
 /* The frame of the picture of X, which moves the tip of the cannon. */
-void weaponsSetPlayerFrame(int frame);
+void weaponsSetPlayerAnimation(int animation, int frame, float frameMs, float elapsedMs);
 
-/* Fire the shots and move them one step. */
-void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLocked);
+enum class WeaponControls { Active, SceneLocked, Disabled };
+/* Fire or advance shots according to the player's control state. */
+void weaponsUpdate(Player* p, const PlayerInput* input, float dt, WeaponControls controls);
+/* Tick the active character's pending Buster charge while the scene freezes shots. */
+void weaponsAdvanceSceneCharge(const Player& player, bool shotHeld);
 /* Move existing projectiles without updating firing input or charge. */
 void weaponsAdvanceShots(const Player* player, float dt);
+bool weaponsShootZeroBuster(Player& player, int charge, float x, float y, int direction);
+
+enum class SaberHit { Miss, Guarded, Damaged, Boss };
+SaberHit weaponsHitSaber(const BusterSweep& sweep, bool rising);
+bool weaponsApplyingSaberHit();
+bool weaponsSaberFollowup();
+bool weaponsSaberThroughGuard();
 
 /* Spawn a Hadouken projectile from X's palms (piercing, 99 enemy / 64 boss damage). */
 void weaponsShootHadouken(Player* player);
@@ -204,6 +243,7 @@ void weaponsCycleWeapon(int direction);
 
 /* Forget the charge in progress, for when the equipped weapon changes from the outside. */
 void weaponsCancelCharge(void);
+void weaponsResetForSwap();
 
 /* The weapon obtain screen has no stage, so its demonstration shots neither test a target nor
  * leave the picture.  These calls put a volley of the standard fire shot at a place of the

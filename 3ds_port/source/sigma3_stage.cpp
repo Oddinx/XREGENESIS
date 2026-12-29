@@ -44,7 +44,10 @@ constexpr int AIR_BOSS_WALL_SLOT = STATIC_WALL_SLOT + STATIC_WALL_COUNT;
 constexpr int EXTRA_SOLID_SLOTS = AIR_BOSS_WALL_SLOT + AIR_BOSS_WALL_COUNT;
 static_assert(EXTRA_SOLID_SLOTS <= 16, "Sigma 3 extra solids must fit in propsSetExtraSolid");
 
-constexpr int TERRAIN_LAYERS = sizeof(sigma3TerrainMasks) / sizeof(*sigma3TerrainMasks);
+constexpr int TERRAIN_RECEIVERS = sizeof(sigma3TerrainReceiverLayers) / sizeof(*sigma3TerrainReceiverLayers);
+// The Old 3DS display correction used in Water Stage's dark cave.
+constexpr float DARK_TERRAIN_RGB[] = { 0.68f, 0.55f, 0.44f };
+constexpr float DARK_PLAYER_GAIN = 0.85f;
 constexpr unsigned TERRAIN_MASK =
 	sigma3TerrainMasks[0] | sigma3TerrainMasks[1] | sigma3TerrainMasks[2] |
 	sigma3TerrainMasks[3] | sigma3TerrainMasks[4] | sigma3TerrainMasks[5];
@@ -94,7 +97,9 @@ bool s_elevatorCutscene;
 bool s_vileFightTriggered;
 bool s_darkLightActive;
 int s_lightTileX, s_lightTileY;
-u32 s_terrainTints[TERRAIN_LAYERS][LIGHT_ROWS][LIGHT_COLUMNS];
+u32 s_lightFrame;
+struct TerrainTint { u32 frame, rgb; };
+TerrainTint s_terrainTints[TERRAIN_RECEIVERS][LIGHT_ROWS][LIGHT_COLUMNS];
 
 void syncSolids()
 {
@@ -125,26 +130,74 @@ u8 shadeByte(float value)
 	return static_cast<u8>(std::min(1.0f, std::max(0.0f, value)) * 255.0f + 0.5f);
 }
 
-void playerLight(const Player& player, float (&rgb)[3])
+float darkWaterAmount(float x, float y, float shadow)
 {
-	const auto& self = SIGMA3_PLAYER_SELF_LIGHT;
-	const float py = player.y + self.y;
-	const float base = ambientGain() - darknessAt(player.x, py, self.mask) + self.energy;
-	const auto beam = lighting::waterBeamColor(player.x, py, self.mask);
-	for (int i = 0; i < 3; ++i)
-		rgb[i] = base + beam.rgb[i];
+	if (shadow <= 0.0f)
+		return 0.0f;
+	const auto& water = SIGMA3_WATER_TINT_BOUNDS;
+	const float edge = std::min(std::min(x - water.left, water.right - x),
+	                            std::min(y - water.top, water.bottom - y));
+	return std::max(0.0f, std::min(1.0f, edge / STAGE_TILE_SIZE)) * (shadow / SIGMA3_DARK_LIGHT.energy);
 }
 
-u32 terrainVertex(int layer, int tileX, int tileY, float ambient, const StageLayer& map)
+void submitStaticLights()
 {
+	constexpr unsigned receiverMask = TERRAIN_MASK | SIGMA3_PLAYER_SELF_LIGHT.mask;
+	for (const auto& light : sigma3Lights)
+	{
+		const unsigned mask = light.mask & receiverMask;
+		if (!light.activeByDefault || !mask)
+			continue;
+		// addWaterLight culls to the tile grid, so the result can be reused while it stays put.
+		lighting::addWaterLight(light.x, light.y, light.rx, light.ry, light.angle, light.rgb,
+		                        mask, sigma3LightSamples[light.gradient],
+		                        SIGMA3_LIGHT_GRADIENT_SIZE, SIGMA3_LIGHT_GRADIENT_SIZE);
+	}
+}
+
+void playerLight(const Player& player, float (&rgb)[3])
+{
+	const auto& self = gameStateIsZeroActive() ? SIGMA3_ZERO_SELF_LIGHT : SIGMA3_PLAYER_SELF_LIGHT;
+	const float py = player.y + self.y;
+	const float shadow = darknessAt(player.x, py, self.mask);
+	const float base = ambientGain() - shadow + self.energy;
+	const float adjusted = base - std::max(0.0f, base) *
+	                       darkWaterAmount(player.x, py, shadow) * (1.0f - DARK_PLAYER_GAIN);
+	const auto beam = lighting::waterBeamColor(player.x, py, self.mask);
+	for (int i = 0; i < 3; ++i)
+		rgb[i] = adjusted + beam.rgb[i];
+}
+
+u32 litTerrainVertex(int receiver, int tileX, int tileY)
+{
+	const int layer = sigma3TerrainReceiverLayers[receiver];
+	const StageLayer& map = stageGet()->layers[layer];
 	const unsigned mask = sigma3TerrainMasks[layer];
-	const float base = ambient - darknessAt(tileX * STAGE_TILE_SIZE, tileY * STAGE_TILE_SIZE, mask);
+	const float x = tileX * STAGE_TILE_SIZE, y = tileY * STAGE_TILE_SIZE;
+	const float shadow = darknessAt(x, y, mask);
+	const float base = 1.0f - SIGMA3_AMBIENT_ENERGY - shadow;
+	const float dark = darkWaterAmount(x, y, shadow) * std::max(0.0f, base);
 	const auto beam = lighting::waterBeamVertex(tileX, tileY, mask);
-	constexpr float divisor = 255.0f * lighting::WATER_TERRAIN_TINT_SCALE;
-	const u32 r = shadeByte((base + beam.rgb[0]) * map.red / divisor);
-	const u32 g = shadeByte((base + beam.rgb[1]) * map.green / divisor);
-	const u32 b = shadeByte((base + beam.rgb[2]) * map.blue / divisor);
+	constexpr float gain = sigmaLighting::DISPLAY_GAIN / (255.0f * lighting::WATER_TERRAIN_TINT_SCALE);
+	constexpr float point = sigmaLighting::TERRAIN_POINT_GAIN;
+	const u32 r = shadeByte((base - dark * (1.0f - DARK_TERRAIN_RGB[0]) + beam.rgb[0] * point) * map.red * gain);
+	const u32 g = shadeByte((base - dark * (1.0f - DARK_TERRAIN_RGB[1]) + beam.rgb[1] * point) * map.green * gain);
+	const u32 b = shadeByte((base - dark * (1.0f - DARK_TERRAIN_RGB[2]) + beam.rgb[2] * point) * map.blue * gain);
 	return (r << 16) | (g << 8) | b;
+}
+
+u32 terrainVertex(int receiver, int tileX, int tileY)
+{
+	const int x = tileX - s_lightTileX, y = tileY - s_lightTileY;
+	if (x < 0 || x >= LIGHT_COLUMNS || y < 0 || y >= LIGHT_ROWS)
+		return litTerrainVertex(receiver, tileX, tileY);
+	auto& entry = s_terrainTints[receiver][y][x];
+	if (entry.frame != s_lightFrame)
+	{
+		entry.frame = s_lightFrame;
+		entry.rgb = litTerrainVertex(receiver, tileX, tileY);
+	}
+	return entry.rgb;
 }
 
 float waterSurfaceY(const water::Zone* zone)
@@ -372,8 +425,8 @@ float darknessAt(float x, float y, unsigned mask)
 
 u32 scaledLightTint(float red, float green, float blue)
 {
-	constexpr float scale = lighting::WATER_TERRAIN_TINT_SCALE;
-	return C2D_Color32(shadeByte(red / scale), shadeByte(green / scale), shadeByte(blue / scale), 255);
+	constexpr float gain = sigmaLighting::DISPLAY_GAIN / lighting::WATER_TERRAIN_TINT_SCALE;
+	return C2D_Color32(shadeByte(red * gain), shadeByte(green * gain), shadeByte(blue * gain), 255);
 }
 
 void setCameraZoneEnabled(int zoneId, bool enabled)
@@ -711,14 +764,21 @@ void drawWaterTint()
 	const float ambient = ambientGain();
 	const float blend = ambient * SIGMA3_WATER_TINT_AMOUNT;
 	const float alpha = 1.0f - ambient * (1.0f - SIGMA3_WATER_TINT_AMOUNT);
-	const u32 tint = C2D_Color32(shadeByte(blend * sigma3WaterTintRgb[0]),
-	                             shadeByte(blend * sigma3WaterTintRgb[1]),
-	                             shadeByte(blend * sigma3WaterTintRgb[2]),
-	                             shadeByte(alpha));
+	// The backdrop already received DarkLight. Grade only the blue added by the water shader.
+	const auto tintAt = [&](float x, float y)
+	{
+		const float dark = darknessAt(x, y, SIGMA3_DARK_LIGHT.mask) / SIGMA3_DARK_LIGHT.energy;
+		u8 rgb[3];
+		for (int c = 0; c < 3; ++c)
+			rgb[c] = shadeByte(blend * (sigma3WaterTintRgb[c] +
+			                  (sigma3DarkWaterTintRgb[c] - sigma3WaterTintRgb[c]) * dark));
+		return C2D_Color32(rgb[0], rgb[1], rgb[2], shadeByte(alpha));
+	};
 	C2D_Flush();
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
-	C2D_DrawRectSolid(VIEW_X + left - camPixelX, VIEW_Y + top - camPixelY, 0.0f,
-	                  right - left, bottom - top, tint);
+	C2D_DrawRectangle(VIEW_X + left - camPixelX, VIEW_Y + top - camPixelY, 0.0f,
+	                  right - left, bottom - top,
+	                  tintAt(left, top), tintAt(right, top), tintAt(left, bottom), tintAt(right, bottom));
 	C2D_Flush();
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
@@ -849,12 +909,13 @@ void submitLights(const Player& player)
 	{
 		const auto& back = SIGMA3_PLAYER_BACK_LIGHT;
 		const float rgb[3] = { back.energy, back.energy, back.energy };
-		lighting::addWaterLight(player.x, player.y + back.y, back.radius, back.radius, 0.0f,
+		const float y = player.y + (gameStateIsZeroActive() ? sigmaLighting::ZERO_BACK_LIGHT_Y : back.y);
+		lighting::addWaterLight(player.x, y, back.radius, back.radius, 0.0f,
 		                        rgb, back.mask, sigma3LightSamples[0],
 		                        SIGMA3_LIGHT_GRADIENT_SIZE, SIGMA3_LIGHT_GRADIENT_SIZE);
 
 		// PlayerSprite/ChargeLight (player_sprite.gd): mask 278 = 2|4|16|256, radius 32, colors 0x00AAFF/0xE3D100/0xFF83E3.
-		const int chargeLvl = gameState.currentWeapon == WEAPON_BUSTER ? weaponsChargeLevel() : 0;
+		const int chargeLvl = !gameStateIsZeroActive() && gameState.currentWeapon == WEAPON_BUSTER ? weaponsChargeLevel() : 0;
 		if (chargeLvl > 0 && (player.invulnTimer / 4) % 2 == 0)
 		{
 			constexpr u32 CHARGE_COLORS[] = { 0x00AAFF, 0xE3D100, 0xFF83E3 };
@@ -902,44 +963,19 @@ void submitLights(const Player& player)
 		                        g.radiusX, g.radiusY, 0.0f, rgb, 22u, grad.samples, grad.width, grad.height);
 	}
 
-	constexpr unsigned receiverMask = TERRAIN_MASK | SIGMA3_PLAYER_SELF_LIGHT.mask;
-	for (const auto& light : sigma3Lights)
-	{
-		if (!light.activeByDefault)
-			continue;
-		const float radius = light.cullRadius;
-		const unsigned mask = light.mask & receiverMask;
-		if (!mask ||
-		    light.x + radius < camPixelX || light.x - radius > camPixelX + VIEW_WIDTH ||
-		    light.y + radius < camPixelY || light.y - radius > camPixelY + VIEW_HEIGHT)
-			continue;
-		lighting::addWaterLight(light.x, light.y, light.rx, light.ry, light.angle, light.rgb,
-		                        mask, sigma3LightSamples[light.gradient],
-		                        SIGMA3_LIGHT_GRADIENT_SIZE, SIGMA3_LIGHT_GRADIENT_SIZE);
-	}
+	lighting::addCachedWaterLights(submitStaticLights);
 	s_lightTileX = static_cast<int>(std::floor(float(camPixelX) / STAGE_TILE_SIZE));
 	s_lightTileY = static_cast<int>(std::floor(float(camPixelY) / STAGE_TILE_SIZE));
-	const Stage& map = *stageGet();
-	const float ambient = ambientGain();
-	for (int layer = 0; layer < TERRAIN_LAYERS; ++layer)
-	{
-		if (sigma3TerrainMasks[layer] == 0)
-			continue;
-		for (int y = 0; y < LIGHT_ROWS; ++y)
-			for (int x = 0; x < LIGHT_COLUMNS; ++x)
-				s_terrainTints[layer][y][x] = terrainVertex(layer, s_lightTileX + x, s_lightTileY + y,
-				                                          ambient, map.layers[layer]);
-	}
+	++s_lightFrame;
 }
 
 void terrainLightTile(int layer, int tileX, int tileY, u32 (&corners)[4])
 {
-	const int x = tileX - s_lightTileX, y = tileY - s_lightTileY;
-	const auto& cache = s_terrainTints[layer];
-	corners[0] = cache[y][x];
-	corners[1] = cache[y][x + 1];
-	corners[2] = cache[y + 1][x];
-	corners[3] = cache[y + 1][x + 1];
+	const int receiver = sigma3TerrainReceivers[layer];
+	corners[0] = terrainVertex(receiver, tileX, tileY);
+	corners[1] = terrainVertex(receiver, tileX + 1, tileY);
+	corners[2] = terrainVertex(receiver, tileX, tileY + 1);
+	corners[3] = terrainVertex(receiver, tileX + 1, tileY + 1);
 }
 
 u32 playerLightTint(const Player& player)
@@ -955,7 +991,7 @@ u8 playerShade(const Player& player)
 		return 0;
 	float rgb[3];
 	playerLight(player, rgb);
-	return shadeByte(1.0f - (rgb[0] + rgb[1] + rgb[2]) / 3.0f);
+	return shadeByte(1.0f - (rgb[0] + rgb[1] + rgb[2]) * (sigmaLighting::DISPLAY_GAIN / 3.0f));
 }
 
 void clearExtraSolids()

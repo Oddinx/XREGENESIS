@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "enemy_common.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "sigma2_art.h"
 #include "sigma2_internal.h"
@@ -44,7 +45,7 @@ void drawLayer(const Sigma2ParallaxLayer& layer)
 	const float stepX = layer.period[0] > 0.0f ? layer.period[0] : VIEW_WIDTH + w;
 	const float stepY = layer.period[1] > 0.0f ? layer.period[1] : VIEW_HEIGHT + h;
 
-	const float ambient = ambientGain();
+	const float ambient = gameState.lightsEnabled ? ambientGain() * sigmaLighting::DISPLAY_GAIN : 1.0f;
 	const u8 tintR = static_cast<u8>(std::round(layer.rgb[0] * ambient));
 	const u8 tintG = static_cast<u8>(std::round(layer.rgb[1] * ambient));
 	const u8 tintB = static_cast<u8>(std::round(layer.rgb[2] * ambient));

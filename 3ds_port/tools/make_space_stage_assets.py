@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export the Space Stage's terrain, base navigation, art and static lights."""
 
-import csv
 import json
 import math
 import re
@@ -14,6 +13,7 @@ from make_desert_stage_assets import shape_rect
 from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
 from make_lighting_assets import local_matrix, world_matrix
+from make_sigma3_stage_assets import player_self_profile
 from make_snow_stage_assets import pow2, rect_sizes
 from space_enemy_assets import export_enemies
 from space_gimmick_assets import AMBIENT_LEVEL, export_gimmicks
@@ -371,14 +371,17 @@ def export_lights(exts, nodes):
     masks = [nodes[f"Tileset/{layer}"].props.get("light_mask", "1") for layer in LAYERS]
     gradient_rows = [row(", ".join(map(str, profile[i:i + GRADIENT_SIZE]))
                          for i in range(0, len(profile), GRADIENT_SIZE)) for profile in profiles]
-    _, _, player = godot.parse(RES / "scenes/Player/player.tscn")
+    player_scene = RES / godot.instance_path(nodes["Player"], exts).removeprefix("res://")
+    zero_scene = RES / godot.instance_path(nodes["PlayerZero"], exts).removeprefix("res://")
+    _, _, player = godot.parse(player_scene)
+    _, _, zero = godot.parse(zero_scene)
     light_script = (RES / godot.res_path(nodes["."].props["script"], exts)).read_text(encoding="utf-8")
-    # BackLight produced a visible moving halo across Space's dark walls on 3DS.
-    self_light = player["PlayerSprite/SelfLight"]
+    # The level script reduces $Player's self light. PlayerZero uses his own scene's light.
     adjustment = float(re.search(r"self_light1\.energy -= ([\d.]+)", light_script)[1])
-    energy = float(self_light.props.get("energy", 1)) + AMBIENT_LEVEL - adjustment
-    y = godot.vec(player["PlayerSprite"], "position")[1] + godot.vec(self_light, "position")[1]
-    player_profile = row([cpp_float(y), cpp_float(energy), self_light.props["range_item_cull_mask"]])
+    player_profile = player_self_profile(player_scene, AMBIENT_LEVEL - adjustment)
+    zero_profile = player_self_profile(zero_scene, AMBIENT_LEVEL)
+    self_light = player["PlayerSprite/SelfLight"]
+    assert self_light.props["range_item_cull_mask"] == zero["PlayerSprite/SelfLight"].props["range_item_cull_mask"]
     hogan_exts, _, hogan = godot.parse(RES / HOGANMER)
     flame = hogan["fireGlowLight"]
     flame_path = godot.instance_path(flame, hogan_exts).removeprefix("res://")
@@ -405,6 +408,7 @@ constexpr unsigned char spaceLightSamples[][SPACE_LIGHT_GRADIENT_SIZE * SPACE_LI
 struct SpaceLight {{ float x, y, rx, ry, angle, cullRadius, rgb[3]; unsigned mask; int gradient; }};
 struct SpacePlayerLight {{ float y, energy; unsigned mask; }};
 constexpr SpacePlayerLight SPACE_PLAYER_SELF_LIGHT = {player_profile};
+constexpr SpacePlayerLight SPACE_ZERO_SELF_LIGHT = {zero_profile};
 constexpr float SPACE_HOGAN_FLAME_RADIUS = {cpp_float(rx)};
 constexpr float SPACE_HOGAN_FLAME_RGB[] = {float_row([flame_energy] * 3)};
 constexpr unsigned SPACE_HOGAN_FLAME_MASK = {flame_mask & receiver_mask};
@@ -416,14 +420,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Space_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     header("dialog", '#include "../source/dialog.h"\n\n' + table("DialogLine", "spaceIntroLines", lines))
 
 

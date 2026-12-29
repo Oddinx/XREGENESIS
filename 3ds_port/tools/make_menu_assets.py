@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from make_fire_boss_assets import BossAtlas
 from make_stage_assets import find_devkitpro, find_tex3ds
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,39 +28,34 @@ BOSSES = (
 
 
 def load(path):
-    image = Image.open(path).convert("RGBA")
-    # RGBA5551 only has a 1-bit alpha.
-    image.putalpha(image.getchannel("A").point(lambda a: 255 if a >= 128 else 0))
-    return image
+    with Image.open(path) as image:
+        return image.convert("RGBA")
 
 
 def main():
-    atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
-    rects = []
+    atlas = BossAtlas(ATLAS, ATLAS)
+    sprites = []
 
-    def put(name, image, x, y):
-        assert x >= 0 and y >= 0 and x + image.width < ATLAS + 1 and y + image.height < ATLAS + 1, name
-        for _, rx, ry, rw, rh in rects:
-            assert x + image.width <= rx or rx + rw <= x or y + image.height <= ry or ry + rh <= y, name
-        atlas.paste(image, (x, y))
-        rects.append((name, x, y, image.width, image.height))
+    def put(name, image):
+        sprites.append((name, atlas.add(image)))
 
     stage = SOURCE / "StageSelect"
     bg = load(stage / "stageSelectBackground.png")
-    put("BG", bg.crop((30, 10, 430, 250)), 0, 0)
-    put("X_LOGO", load(SOURCE / "MainMenu/Logo/x.png").crop((0, 0, 112, 73)), 400, 0)
-    put("PANEL", load(stage / "MainSelector.png"), 0, 240)
+    put("BG", bg.crop((30, 10, 430, 250)))
+    put("X_LOGO", load(SOURCE / "MainMenu/Logo/x.png").crop((0, 0, 112, 73)))
+    put("PANEL", load(stage / "MainSelector.png"))
     sel = load(stage / "selector.png")
     for i in range(5):
-        put(f"SEL_{i}", sel.crop((i * 48, 48, i * 48 + 48, 96)), i * 48, 447)
-    put("LOGO", load(SOURCE / "MainMenu/Logo/MegaManLogo.png"), 284, 240)
-    for i, (name, stem, _, _) in enumerate(BOSSES):
+        put(f"SEL_{i}", sel.crop((i * 48, 48, i * 48 + 48, 96)))
+    put("LOGO", load(SOURCE / "MainMenu/Logo/MegaManLogo.png"))
+    for name, stem, _, _ in BOSSES:
         portrait = load(stage / f"{stem}BossAnimated.png").crop((0, 0, 44, 44))
-        put(f"BOSS_{name}", portrait, 280 + (i % 5) * 44, 305 + (i // 5) * 44)
+        put(f"BOSS_{name}", portrait)
 
-    # Every rect must sit strictly inside the 512x512 atlas.
+    atlas.layout(bounds=(ATLAS, ATLAS), padding=1)
+    rects = [(name, *atlas.rects[index]) for name, index in sprites]
     for name, x, y, w, h in rects:
-        assert 0 <= x and 0 <= y and x + w <= ATLAS and y + h <= ATLAS, f"{name} is outside the atlas"
+        assert 0 < x < x + w < ATLAS and 0 < y < y + h < ATLAS, f"{name} is outside the atlas"
 
     output = ROOT / "romfs/ui_menu.t3x"
     header = ROOT / "generated/menu_data.h"
@@ -108,9 +104,9 @@ constexpr MenuSlot MENU_BOSS_SLOTS[] =
     tex3ds = find_tex3ds(find_devkitpro())
     with TemporaryDirectory() as temp:
         image = Path(temp) / "ui_menu.png"
-        atlas.save(image)
-        subprocess.run([str(tex3ds), "-f", "rgba5551", "-o", str(output), str(image)], check=True)
-    print(f"Menu atlas: {ATLAS}x{ATLAS} RGBA5551, {output.stat().st_size:,} bytes on disk, "
+        atlas.image.save(image)
+        subprocess.run([str(tex3ds), "-f", "rgba4444", "-o", str(output), str(image)], check=True)
+    print(f"Menu atlas: {ATLAS}x{ATLAS} RGBA4444, {output.stat().st_size:,} bytes on disk, "
           f"{ATLAS * ATLAS * 2:,} bytes in VRAM, {len(rects)} rects")
 
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export Sigma 1 Stage terrain, base navigation, parallax art, dialog and static lights."""
 
-import csv
 import json
 import math
 import re
@@ -511,14 +510,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Sigma1_Level/sigma1_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     header("dialog", '#include "../source/dialog.h"\n\n' + table("DialogLine", "sigma1IntroLines", lines))
 
 

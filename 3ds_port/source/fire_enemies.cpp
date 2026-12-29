@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "audio.h"
+#include "enemy_catalog.h"
 #include "enemy_common.h"
 #include "enemy_def.h"
 #include "enemy_shot.h"
@@ -264,6 +265,16 @@ void feEnemiesDraw(const C2D_Image* images, float ox, float oy)
 {
 	if (fireBound())
 		enemySystemDraw(images, ox, oy, s_animationTick);
+}
+
+void feEnemiesSubmitLights()
+{
+	// flame_hoganmer.tscn energy + Fire's stage_select.gd ambient - flame_hoganmer.gd offset.
+	constexpr float energy = 0.6f + 0.5f - 0.3f;
+	constexpr float rgb[] = { energy, energy, energy };
+	constexpr unsigned mask = 150; // fireGlowLight.range_item_cull_mask
+	if (fireBound())
+		hoganFlamesSubmitLights(rgb, mask);
 }
 
 void feEnemiesDrawFlames(float ox, float oy)

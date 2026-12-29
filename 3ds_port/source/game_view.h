@@ -39,6 +39,8 @@ namespace pausemenu
 struct PauseText;
 }
 
+namespace lighting { struct BeamColor; }
+
 namespace gameview {
 
 // Where the camera is, in world pixels, and how many tiles the last frame drew.
@@ -62,8 +64,13 @@ void spritesFree();
 void initAnimations();
 int findAnimation(const char* name);
 int animIndexOf(const char* name);
+int animationLastFrame(int animIndex);
 void advanceAnimation(int wanted, float elapsed, int& animIndex, int& frameIndex,
                       float& frameTimer);
+void prepareIntroPlayerPalette();
+void copyIntroPlayerPalette(C3D_Tex& target, const C3D_Tex& source);
+void drawPlayerAfterimages();
+void drawXArmorAt(int animIndex, int frameIndex, float x, float y, float depth, const C2D_ImageTint* tint);
 void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTint, bool waterLight,
                 bool scaledLight = false);
 void drawShots(void);
@@ -72,7 +79,8 @@ void drawPlayerDeath(const Player& player);
 void drawEffects(void);
 void updateChargeAura(float dt);
 void drawChargeAura(const Player* player, const char* animName);
-void updateHealthHud(void);
+void queueHealthRefillSfx(int amount);
+void updateHealthHud(bool resetRefillSfx);
 void drawHealthHud(const Player* player, float offsetY = 0.0f);
 void updateWeaponHud(void);
 void drawWeaponHud(float offsetY = 0.0f);
@@ -84,8 +92,14 @@ void drawFireBackground(const Player& player);
 void drawIntroBackground(void);
 
 // game_lighting.cpp
+u32 introPlayerLightTint(const Player& player, bool zero);
 void drawIntroBridgePiece(C2D_Image image, float worldX, float worldY, bool flip);
+void submitIntroProjectileLights();
+void submitFireLights();
+u32 introProjectileTint(u32 base, const lighting::BeamColor& beam);
 void drawStageLighting();
+void submitZeroBusterLights(const Player& player, bool sampledStage);
+void drawZeroSaberLights(const Player& player, bool showPlayer);
 void drawFireLights();
 void drawSigma2Lights();
 void drawSigma3Lights();
@@ -106,9 +120,10 @@ struct FrameInfo
 	int warpSelection;
 	int respawnTick;
 	int readyAge;
+	C3D_RenderTarget* bottom;
 };
 
-// Draw the top-screen frame and return Water's tick after waiting for VBlank.
+// Draw both panels in one frame and return Water's tick after waiting for VBlank.
 u64 renderFrame(const FrameInfo& info);
 
 } // namespace gameview

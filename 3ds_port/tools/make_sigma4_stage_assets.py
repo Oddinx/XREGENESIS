@@ -22,6 +22,7 @@ from make_sigma3_stage_assets import (
 from make_snow_stage_assets import column_floor, pow2, rect_sizes
 from make_swamp_stage_assets import blocked_spawn, cpp_float, float_row, modulation, row, rows, sub_id
 from make_water_stage_assets import bounds, export_texture, instances
+from sprite_lighting import scene_light
 
 RES = stage.RESOURCES
 LEVEL = "scenes/Levels/sigma4_level.tscn"
@@ -299,6 +300,9 @@ def export_lights(exts, nodes, script):
             mat = world_matrix(node, nodes)
             r, g, b, a = properties(p.get("color", "Color(1, 1, 1, 1)"))
             energy = a * float(p.get("energy", 1))
+            if node.path == "Landscape/WallLights/WallLight18":
+                # Local display correction for the bright ceiling fixture before the arena door.
+                energy *= 0.75
             lights.append(row([*map(cpp_float, light_geometry(p, mat, size)),
                                cpp_float(math.atan2(mat.b, mat.a)), float_row((r * energy, g * energy, b * energy)),
                                p.get("range_item_cull_mask", "1"), str(index)]))
@@ -331,15 +335,31 @@ def export_lights(exts, nodes, script):
                        "0.0f", float_row([float(bg_props["energy"])] * 3), bg_props["range_item_cull_mask"], str(len(profiles))]))
     profiles.append([255] * 1024)
     _, _, player = godot.parse(RES / PLAYER)
-    _, _, door = godot.parse(RES / DOOR)
+    door_exts, _, door = godot.parse(RES / DOOR)
     self_light = player["PlayerSprite/SelfLight"]
     back_light = player["PlayerSprite/BackLight"]
-    door_light = door["SelfLight"]
+    _, (light_x, light_y), door_sample = scene_light(RES, door_exts, door, "SelfLight", energy_offset=entry)
+    door_sprite = "AnimatedSprite2D"
+    door_art = (RES / DOOR).read_text(encoding="utf-8")
+    width, height = map(int, re.search(r"region = Rect2\(\d+, \d+, (\d+), (\d+)\)", door_art).groups())
+    patch = 8
+    assert width % patch == height % patch == 0
+    door_samples = [
+        row(str(door_sample(x - width / 2 - light_x, y - height / 2 - light_y)[0])
+            for x in range(0, width + 1, patch))
+        for y in range(0, height + 1, patch)
+    ]
+    door_fx = [godot.world_pos(door[f"{door_sprite}/{name}"], door) for name in ("DoorFX", "DoorFX2")]
+    door_fx_samples = [door_sample(x - light_x, y - light_y)[0] for x, y in door_fx]
     header("lights", f'''constexpr float SIGMA4_AMBIENT_ENERGY = {cpp_float(energy)};
 constexpr float SIGMA4_ENTRY_AMBIENT = {cpp_float(entry)};
 constexpr float SIGMA4_PLAYER_LIGHT_Y = {cpp_float(godot.world_pos(self_light, player)[1])};
 constexpr float SIGMA4_PLAYER_BACK_RADIUS = {cpp_float(32 * float(back_light.props['texture_scale']))};
-constexpr float SIGMA4_DOOR_SELF_ENERGY = {cpp_float(float(door_light.props['energy']) + entry)};
+constexpr int SIGMA4_DOOR_LIGHT_PATCH = {patch};
+constexpr unsigned char sigma4DoorLightSamples[][{width // patch + 1}] = {{
+{rows(door_samples)}
+}};
+constexpr unsigned char sigma4DoorFxLightSamples[] = {row(map(str, door_fx_samples))};
 constexpr float SIGMA4_FADE_DOWN_RATE = {cpp_float(dark_rate)}, SIGMA4_FADE_DOWN_LIMIT = {cpp_float(dark_limit)};
 constexpr float SIGMA4_FADE_UP_RATE = {cpp_float(light_rate)}, SIGMA4_FADE_UP_LIMIT = {cpp_float(light_limit)};
 constexpr int SIGMA4_LIGHT_SIZE = 32;

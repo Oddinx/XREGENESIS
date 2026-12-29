@@ -1,7 +1,9 @@
 #include <citro2d.h>
 #include <math.h>
 
+#include "achievements.h"
 #include "audio.h"
+#include "audio_manifest.h"
 #include "camera.h"
 #include "collision_rect.h"
 #include "dialog.h"
@@ -17,6 +19,9 @@ namespace {
 enum class Phase { Idle, Opening, Intro, Dialogue, HologramExit, Unavailable, Ready, Installing, Victory, Demo, Complete };
 
 constexpr int HOLOGRAM_EXIT_TICKS = 90;  // restartLevelMusicTimer, 1.5 s
+constexpr int CAPSULE_MUSIC_DELAY_TICKS = 54;  // musicTimer, 0.9 s
+constexpr int MUSIC_FADE_TICKS = 270;  // SoundManager.fade_out_duration_fast, 4.5 s
+constexpr float MUSIC_FADE_DB = 73.5f;  // Default Music bus level (-6.5 dB) to -80 dB.
 constexpr int BEAM_HOLD_TICKS = 4 * 60;
 constexpr int BEAM_END_TICKS = 5 * 60;
 constexpr int BOLT_TICK = 168;
@@ -40,6 +45,8 @@ C3D_Tex s_texture;
 Tex3DS_SubTexture s_sub[sizeof(POD_RECTS) / sizeof(POD_RECTS[0])];
 Phase s_phase;
 int s_ticks;
+int s_capsuleMusicDelay;
+int s_previousBgm;
 bool s_active, s_introSeen, s_affordable, s_cainVisible, s_lightningVisible, s_paymentPending, s_victorySound;
 bool s_freeInstall;
 const char* s_demoPose;
@@ -85,6 +92,21 @@ bool podOnScreen()
 	});
 }
 
+void fadeMusic(int elapsedTicks)
+{
+	audioSetBgmGain(powf(10.0f, -MUSIC_FADE_DB * elapsedTicks / (20.0f * MUSIC_FADE_TICKS)));
+}
+
+void finishPodMusic(bool keepStageOpen)
+{
+	const int currentBgm = audioBgmTrack();
+	if (currentBgm == CAPSULE_BGM_TRACK)
+		audioSetBgm(keepStageOpen ? s_previousBgm : -1);
+	else if (s_capsuleMusicDelay > 0 && currentBgm == s_previousBgm)
+		audioSetBgmGain(1.0f);
+	s_capsuleMusicDelay = 0;
+}
+
 void startInteraction()
 {
 	s_cainVisible = true;
@@ -93,6 +115,8 @@ void startInteraction()
 	audioStopLoops();
 	weaponsCancelCharge();
 	audioPlaySfx(SFX_UPGRADE_POD);
+	s_previousBgm = audioBgmTrack();
+	s_capsuleMusicDelay = CAPSULE_MUSIC_DELAY_TICKS;
 	enterPhase(Phase::Opening);
 }
 
@@ -146,6 +170,7 @@ void updateInstallation(int playerFrame)
 	if (s_ticks == BOLT_TICK)
 	{
 		gameState.upgradesUnlocked |= s_def->upgrade;
+		achievementsCheckArmor();
 		if (s_paymentPending && s_def->onPaidInstall)
 			s_def->onPaidInstall();
 		s_paymentPending = false;
@@ -230,6 +255,7 @@ void upgradePodExit()
 {
 	if (s_def)
 	{
+		finishPodMusic(false);
 		refundPendingPurchase();
 		C3D_TexDelete(&s_texture);
 	}
@@ -241,6 +267,7 @@ void upgradePodReset()
 {
 	if (!s_def)
 		return;
+	finishPodMusic(true);
 	refundPendingPurchase();
 	const bool complete = isInstalled();
 	enterPhase(complete ? Phase::Complete : Phase::Idle);
@@ -255,6 +282,15 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 {
 	if (!s_def || !s_active)
 		return false;
+	if (s_capsuleMusicDelay > 0)
+	{
+		if (audioBgmTrack() != s_previousBgm)
+			s_capsuleMusicDelay = 0;
+		else if (--s_capsuleMusicDelay == 0)
+			audioSetBgm(CAPSULE_BGM_TRACK);
+		else
+			fadeMusic(CAPSULE_MUSIC_DELAY_TICKS - s_capsuleMusicDelay);
+	}
 	const bool bodyDone = advance(s_body);
 	advance(s_top);
 	updateCain();
@@ -292,13 +328,20 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 		case Phase::Dialogue:
 			if (dialogFinished())
 			{
+				if (s_capsuleMusicDelay > 0)
+					finishPodMusic(true);
 				animPlay(s_cain, POD_CAIN_DISAPPEAR);
 				enterPhase(Phase::HologramExit);
 			}
 			break;
 		case Phase::HologramExit:
 			if (s_ticks >= HOLOGRAM_EXIT_TICKS)
+			{
+				finishPodMusic(true);
 				enterPhase(s_affordable ? Phase::Ready : Phase::Unavailable);
+			}
+			else if (audioBgmTrack() == CAPSULE_BGM_TRACK)
+				fadeMusic(s_ticks);
 			break;
 		case Phase::Unavailable:
 			if (gameState.debugAllChips || !podOnScreen())
@@ -319,7 +362,11 @@ bool upgradePodUpdate(Player& player, bool canTrigger, int playerFrame)
 		case Phase::Victory: updateVictory(playerFrame); break;
 		case Phase::Demo:
 			if (s_def->updateDemo(player, s_ticks++, s_demoPose))
+			{
+				if (s_def->upgrade == UPGRADE_HADOUKEN)
+					achievementsUnlock(AchievementId::Hadouken);
 				enterPhase(Phase::Complete);
+			}
 			break;
 		case Phase::Complete: return false;
 	}

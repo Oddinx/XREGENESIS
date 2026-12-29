@@ -103,7 +103,8 @@ const EnemyDef CANNON_DEF = {
 	.hp = CANNON_HP, .contactDamage = FIRE_CONTACT_DAMAGE,
 	.init = initCannon, .update = updateCannon, .hurtBox = cannonHurtBox,
 	.debris = cannonDebris, .draw = drawCannon,
-	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -8.0f, .dropDy = 20.0f
+	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -8.0f, .dropDy = 20.0f,
+	.standardDebrisDy = 11.0f,
 };
 
 } // namespace fireEnemy

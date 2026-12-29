@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export Water Stage terrain, navigation, parallax, lighting and gimmicks."""
 
-import csv
 import json
 import math
 import re
@@ -12,7 +11,7 @@ from PIL import Image
 
 import audit_godot_stage as godot
 import make_stage_assets as stage
-from ambient_palette import AMBIENT_GAMMA, bake_display_curve
+from ambient_palette import AMBIENT_GAMMA, bake_display_curve, dark_water_tint
 from make_desert_stage_assets import shape_rect
 from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
@@ -745,8 +744,6 @@ def export_lights(exts, nodes, report):
     tint = tuple(map(float, re.search(r"^shader_parameter/water_tint = Color\(([^)]+)\)", body, re.M)[1].split(",")[:3]))
     # Preserve Godot's hue in the dark cave by applying the display curve to
     # its luminance. A curve per channel exaggerates the blue in the water.
-    luminance = sum(channel * weight for channel, weight in zip(tint, (0.2126, 0.7152, 0.0722)))
-    dark_water_gain = 0.40 * 0.85 * luminance ** (AMBIENT_GAMMA - 1)
     amount = re.search(r"^shader_parameter/tint_amount = (\S+)", body, re.M)[1]
     player_exts, _, player = godot.parse(RES / PLAYER)
     sprite = player["PlayerSprite"]
@@ -811,7 +808,7 @@ constexpr int waterTerrainReceivers[] = {row(map(str, receivers))};
 constexpr float waterTerrainModulation[][3] = {row(layer_tints)};
 constexpr WorldRect WATER_SCREEN_TINT_BOUNDS = {float_row((x, y, x + w, y + h))};
 constexpr float waterScreenTint[] = {float_row(channel ** AMBIENT_GAMMA for channel in tint)};
-constexpr float waterDarkScreenTint[] = {float_row(channel * dark_water_gain for channel in tint)};
+constexpr float waterDarkScreenTint[] = {float_row(dark_water_tint(tint))};
 constexpr float WATER_SCREEN_TINT_AMOUNT = {cpp_float(float(amount))};
 constexpr int WATER_LIGHT_TILE_X = {left}, WATER_LIGHT_TILE_Y = {top};
 constexpr int WATER_LIGHT_TILE_WIDTH = {width}, WATER_LIGHT_TILE_HEIGHT = {height};
@@ -845,6 +842,7 @@ def export_buster_lights(nodes, ambient):
             light = shot[node_name]
             mask = int(light.props["range_item_cull_mask"])
             if node_name == "WorldLight":
+                world_mask = mask
                 receivers = [bool(mask & layer) for layer in terrain_masks]
                 assert terrain_receivers is None or receivers == terrain_receivers
                 terrain_receivers = receivers
@@ -877,7 +875,7 @@ def export_buster_lights(nodes, ambient):
                                float_row((float(light.props["energy"]) + ambient, *pulse)), str(gradient_id)]))
         timer = shot["alternateBeamTimer" if number == 3 else "lightFlickerTimer"]
         period = max(1, round(60 * float(timer.props["wait_time"])))
-        profiles.append(row([*lights, str(period)]))
+        profiles.append(row([*lights, str(period), str(world_mask)]))
     assert terrain_receivers is not None
     arrays = []
     gradient_rows = []
@@ -892,8 +890,9 @@ def export_buster_lights(nodes, ambient):
     struct {{ float initial, low, high; }} energy;
     int gradient;
 }};
-struct WaterBusterShotLights {{ WaterBusterLightDef world, self; int period; }};
+struct WaterBusterShotLights {{ WaterBusterLightDef world, self; int period; unsigned worldMask; }};
 struct WaterBusterGradient {{ const unsigned char* samples; int width, height; }};
+constexpr float WATER_BUSTER_AMBIENT = {cpp_float(ambient)};
 {chr(10).join(arrays)}
 constexpr WaterBusterGradient waterBusterGradients[] = {{
 {rows(gradient_rows)}
@@ -909,14 +908,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Water_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine waterIntroLines[] = {{

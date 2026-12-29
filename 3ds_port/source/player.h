@@ -109,7 +109,7 @@ typedef enum
 	PLAYER_STATE_COUNT
 } PlayerState;
 
-typedef struct
+typedef struct Player
 {
 	/* The middle of the feet of X and the speed of the movement. */
 	float x;
@@ -177,8 +177,20 @@ typedef struct
 	uint32_t punchContacts[8];
 	int punchContactCount;
 
+	bool zeroAirJump;
+	bool zeroLowProfile;
+	bool zeroSaberDashSpent;
+	int zeroDashBuffer;
+	int zeroFallDelay;
+
 	PlayerState state;
 } Player;
+
+inline float playerBodyHeight(const Player& player)
+{
+	// player_zero.tscn keeps the 16 px leg polygon during a ground dash.
+	return player.zeroLowProfile ? 16.0f : PLAYER_HITBOX_HEIGHT;
+}
 
 typedef struct
 {
@@ -195,6 +207,8 @@ typedef struct
 	int shotPressed;
 	int shotHeld;
 	int secondaryHeld;
+	int secondaryPressed;
+	bool scripted;      /* a cutscene drives movement and suppresses fire */
 } PlayerInput;
 
 /* Put X on the floor of the room. */
@@ -202,6 +216,8 @@ void playerReset(Player* p);
 
 /* Restore full health and movement state at a checkpoint. */
 void playerResetAt(Player* p, float x, float y);
+bool playerCanSwapCharacter(const Player& player);
+void playerResetForSwap(Player& player, int hp);
 
 /* Restore health up to maxHp for a living player. */
 void playerHeal(Player* p, int amount);

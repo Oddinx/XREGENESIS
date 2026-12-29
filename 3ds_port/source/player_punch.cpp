@@ -1,5 +1,8 @@
 #include "player_punch.h"
 
+#include "achievements.h"
+#include "enemy_system.h"
+
 #include <math.h>
 
 #include "audio.h"
@@ -98,7 +101,20 @@ void punchTargets(Player& player, float fromX, float fromY)
 		for (int i = 0; i < player.punchContactCount; ++i)
 			continuous |= player.punchContacts[i] == id;
 		if (!continuous)
+		{
+			if (sweep.target == BUSTER_ENEMY)
+			{
+				const auto& enemy = enemyPool[sweep.index];
+				if (enemy.type == ENEMY_METALL)
+				{
+					// Metall's PlayerPun contact can hit through the helmet in Godot.
+					sweep.armored = false;
+					if (!enemy.grounded)
+						achievementsUnlock(AchievementId::MetallPunch);
+				}
+			}
 			weapons::hitWeaponTarget(attack, sweep, BOSS_DAMAGE);
+		}
 		contacts[sweep.skipCount] = id;
 		sweep.skipTarget[sweep.skipCount] = sweep.target;
 		sweep.skipIndex[sweep.skipCount++] = sweep.index;

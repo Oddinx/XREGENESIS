@@ -19,4 +19,5 @@ void feEnemiesDamagePlayer(Player* player);
 void feEnemiesKillInRect(float left, float top, float right, float bottom);
 
 void feEnemiesDraw(const C2D_Image* images, float ox, float oy);
+void feEnemiesSubmitLights();
 void feEnemiesDrawFlames(float ox, float oy);

@@ -4,10 +4,12 @@
 #include <utility>
 
 #include "air_art.h"
+#include "air_ambient.h"
 #include "air_gimmicks.h"
 #include "air_internal.h"
 #include "enemy_common.h"
 #include "game_view.h"
+#include "game_state.h"
 
 namespace air {
 namespace {
@@ -62,14 +64,20 @@ C2D_Image artImage(int rect)
 	return { &s_textures[0], &s_artRects[rect] };
 }
 
-void drawHorizonHaze(float y)
+u32 parallaxTint(const unsigned char* rgba, unsigned brightness)
+{
+	return C2D_Color32(rgba[0] * brightness / 255, rgba[1] * brightness / 255,
+	                   rgba[2] * brightness / 255, rgba[3]);
+}
+
+void drawHorizonHaze(float y, unsigned brightness)
 {
 	for (const AirHazeStrip& strip : airHorizonHaze)
 	{
 		const float py = roundf(y + strip.y);
 		if (py + strip.height > 0.0f && py < VIEW_HEIGHT)
 			gameview::drawRect(VIEW_X, VIEW_Y + py, VIEW_WIDTH, strip.height,
-			                   C2D_Color32(strip.rgba[0], strip.rgba[1], strip.rgba[2], strip.rgba[3]));
+			                   parallaxTint(strip.rgba, brightness));
 	}
 }
 
@@ -95,7 +103,7 @@ void drawStandingClouds()
 	}
 }
 
-void drawSprite(const AirParallaxLayer& layer, const AirParallaxSprite& sprite, float x, float y)
+void drawSprite(const AirParallaxLayer& layer, const AirParallaxSprite& sprite, float x, float y, unsigned brightness)
 {
 	const C2D_Image image = { &s_textures[sprite.texture],
 	                          sprite.rect >= 0 ? &s_artRects[sprite.rect] : &s_fullRects[sprite.texture] };
@@ -104,11 +112,11 @@ void drawSprite(const AirParallaxLayer& layer, const AirParallaxSprite& sprite, 
 	const float firstY = firstSpriteRepeat(y + sprite.y, h, layer.repeat[1]);
 	const float stepX = layer.repeat[0] > 0.0f ? layer.repeat[0] : VIEW_WIDTH + w;
 	const float stepY = layer.repeat[1] > 0.0f ? layer.repeat[1] : VIEW_HEIGHT + h;
-	const unsigned char* rgba = sprite.rgba;
-	const bool tinted = rgba[0] != 255 || rgba[1] != 255 || rgba[2] != 255 || rgba[3] != 255;
+	const u32 color = parallaxTint(sprite.rgba, brightness);
+	const bool tinted = color != 0xFFFFFFFF;
 	C2D_ImageTint tint;
 	if (tinted)
-		C2D_PlainImageTint(&tint, C2D_Color32(rgba[0], rgba[1], rgba[2], rgba[3]), 1.0f);
+		C2D_PlainImageTint(&tint, color, 1.0f);
 	for (float py = firstY; py < VIEW_HEIGHT; py += stepY)
 	{
 		const float pixelY = pixelPosition(py);
@@ -223,6 +231,7 @@ void drawParallax()
 {
 	if (!s_textures)
 		return;
+	const unsigned brightness = gameState.lightsEnabled ? AIR_AMBIENT_BRIGHTNESS : 255;
 	C2D_SetTintMode(C2D_TintMult);
 	for (int i = 0; i < LAYER_COUNT; ++i)
 	{
@@ -233,10 +242,10 @@ void drawParallax()
 		if (i == AIR_TURBINE_LAYER)
 		{
 			gimmicks::drawWindTurbines(x, y, layer.repeat[0]);
-			drawHorizonHaze(y);
+			drawHorizonHaze(y, brightness);
 		}
 		for (int j = 0; j < layer.spriteCount; ++j)
-			drawSprite(layer, layer.sprites[j], x, y);
+			drawSprite(layer, layer.sprites[j], x, y, brightness);
 	}
 	C2D_SetTintMode(C2D_TintSolid);
 }

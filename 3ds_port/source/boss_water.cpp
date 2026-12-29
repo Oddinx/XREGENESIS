@@ -481,15 +481,8 @@ bool newWeaponObtain() { return boss.newWeapon; }
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		if (boss.phase != Phase::Dormant)
-		{
-			clearShots();
-			phase(Phase::Dormant);
-		}
+	if (player.hp <= 0 && boss.phase != Phase::Fight)
 		return;
-	}
 	if (boss.phase == Phase::Fight && worldFrozen)
 		return;
 	++boss.ticks;
@@ -578,31 +571,19 @@ void trace(BusterSweep& sweep)
 	if (boss.phase != Phase::Fight || sweep.waterBossHit)
 		return;
 	const auto r = bounds(WB_HURT, boss.x, boss.y);
-	sweep.test(r.left, r.top, r.right, r.bottom, BUSTER_WATER_BOSS, 0, false);
+	sweep.testBoss(r.left, r.top, r.right, r.bottom, BUSTER_WATER_BOSS, 0, false, sweep.saber && boss.invuln > 0);
 }
 
 int hp(int) { return boss.hp; }
 
 int shotDamage(int, const PlayerShot& shot)
 {
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return gameState.upgradesUnlocked & UPGRADE_BUSTER ? 5 : 4;
-		case SHOT_CHARGE_BEAM: return 5;
-		case SHOT_FIRE_CHARGED: case SHOT_SWAMP_SHIELD: case SHOT_SNOW_CHARGED:
-		case SHOT_DESERT_CHARGED: case SHOT_TRAIN_CHARGED: case SHOT_AIR_CHARGED:
-			return shot.weapon == WEAPON_TRAIN ? 8 : 3;
-		default:
-			if (shot.weapon == WEAPON_BUSTER)
-				return shot.damage > 2 ? 3 : 2;
-			return shot.weapon == WEAPON_TRAIN ? 6 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_TRAIN);
 }
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (boss.phase != Phase::Fight || boss.invuln)
+	if (boss.phase != Phase::Fight || (boss.invuln && !weaponsSaberFollowup()))
 		return;
 	boss.hp = boss.hp > damage ? boss.hp - damage : 0;
 	boss.invuln = INVULN_TICKS;
@@ -612,7 +593,7 @@ void hit(int, int damage, WeaponId weapon)
 	if (boss.hp)
 		return;
 	clearShots(true);
-	act(Action::None, WB_DYING);
+	act(Action::None, weaponsApplyingSaberHit() ? WB_DYING_SABER : WB_DYING);
 	audioStopLoops();
 	phase(Phase::Dying);
 	bossDeathStart(boss.x, boss.y - 20.0f, 330, 48, true, true, !boss.rematch);

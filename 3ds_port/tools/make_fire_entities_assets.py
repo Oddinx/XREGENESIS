@@ -13,13 +13,21 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import audit_godot_stage as godot
-from ambient_palette import bake_ambient
+from ambient_palette import bake_fire_display_curve
 from box_assets import pack_box_hit_clip
 from make_gameplay_assets import (ATLAS_SIZE, ROOT, SOURCE, Atlas, find_devkitpro, find_tex3ds,
                                   pack_animations, sections, table_rows)
+from sprite_lighting import bake_broken_part_frames
 
 SPRITES = SOURCE / "assets/sprites"
 LEVEL = SOURCE / "scenes/Levels/fire_level.tscn"
+
+
+def light_enemy_fragments(frames, ambient_energy):
+    menu = (SOURCE / "scripts/Menu/stage_select.gd").read_text(encoding="utf-8")
+    entry, = re.findall(r"ambient_level = ([\d.]+)\s+if GameManager\.fire_level_complete:", menu)
+    return bake_broken_part_frames(SOURCE, frames, ambient_energy=ambient_energy, ambient_level=float(entry))
+
 
 ANIMATIONS = {
     "scenes/Objects/disappearing_block_1type.tscn": {
@@ -108,20 +116,21 @@ class FitAtlas(Atlas):
         self.rects.append(None)
         return index
 
-    def layout(self):
+    def layout(self, padding=0):
         order = sorted(range(len(self.images)), key=lambda i: (-self.images[i].height, -self.images[i].width))
-        x = y = row = 0
+        x = y = padding
+        row = 0
         for i in order:
             w, h = self.images[i].size
-            if x + w > self.width:
-                x = 0
-                y += row
+            if x + w + padding > self.width:
+                x = padding
+                y += row + padding
                 row = 0
-            if w > self.width or y + h > self.height:
+            if x + w + padding > self.width or y + h + padding > self.height:
                 raise ValueError(f"Sprites exceed the {self.width}x{self.height} atlas")
             self.rects[i] = (x, y, w, h)
             self.image.paste(self.images[i], (x, y))
-            x += w
+            x += w + padding
             row = max(row, h)
         self.y, self.row_height = y, row
 
@@ -318,8 +327,6 @@ def main():
 
     # Pack Fire Stage enemy/box/platform death debris fragments (1.0x un-darkened).
     debris_paths = [
-        "FX/standardEnemyBrokenPart1.png",
-        "FX/standardEnemyBrokenPart2.png",
         "Enemies/metall/BrokenPart1.png",
         "Enemies/metall/BrokenPart2.png",
         "Enemies/metall/BrokenPart3.png",
@@ -358,18 +365,10 @@ def main():
             debris_rect[path] = atlas.add(src.convert("RGBA"))
 
     def enemy_debris_rows(parts, adj_y=0):
-        # Exact enemy_base.gd _create_broken_parts(): dirs +1,-1,+1,-1,+1,-1,-1,-1 + 6 standard fragments.
+        # EnemyBase's common fragments are spawned by enemyKill.
         dirs = (1, -1, 1, -1, 1, -1, -1, -1)
         oy = -10 + adj_y
-        rows = [(debris_rect[p], 0, oy, dirs[i]) for i, p in enumerate(parts)]
-        s1 = debris_rect["FX/standardEnemyBrokenPart1.png"]
-        s2 = debris_rect["FX/standardEnemyBrokenPart2.png"]
-        rows.extend([
-            (s1, 4, oy, -1), (s1, -4, oy, 1),
-            (s2, 4, oy, -1), (s2, -4, oy, 1),
-            (s1, 0, oy, -1), (s1, 0, oy, 1),
-        ])
-        return rows
+        return [(debris_rect[p], 0, oy, dirs[i]) for i, p in enumerate(parts)]
 
     fe_debris_tables = {
         "feMetallDebris": enemy_debris_rows([
@@ -491,7 +490,7 @@ def main():
     for x, y, w, h in atlas.rects:
         if x < 0 or y < 0 or x + w > ATLAS_SIZE or y + h > ATLAS_SIZE:
             raise ValueError("rect clipped")
-    # Stage-lit objects (walls, boxes, platforms, doors, blocks, springs, spikes) use 0.55x linear
+    # Stage-lit objects (walls, boxes, platforms, doors, blocks, springs, spikes) use the scene's ambient
     # to match Mid/Front AmbientLight; enemies (SelfLight), lights, shots, and fire particles stay 1.0x.
     dark_anim_prefixes = ("FE_BLOCK_", "FE_BOX", "FE_PLATFORM", "FE_DOOR_", "FE_SPRING")
     dark_rects = {r for r, _, _ in big_slices} | {r for r, _, _ in small_slices} | {extras["FE_RECT_WALL_SPIKES"]}
@@ -500,17 +499,43 @@ def main():
             for s in steps[start:start + count]:
                 if s[0] >= 0:
                     dark_rects.add(s[0])
-    # BrokenPart uses light_mask = 2 with SelfLight energy = 0.02 under Fire Stage AmbientLight (0.5 SUB).
-    dark_rects.update(debris_rect.values())
+    enemy_fragment_rects = sorted({rect for path, rect in debris_rect.items() if path.startswith("Enemies/")})
+    dark_rects.update(rect for rect in debris_rect.values() if rect not in enemy_fragment_rects)
+    _, _, light_nodes = godot.parse(SOURCE / "scenes/FX/fire_level/wall_light.tscn")
+    fixture_color = light_nodes["AnimatedSprite2D"].props["modulate"]
+    fixture_modulate = tuple(float(v) for v in fixture_color[6:-1].split(","))[:3]
+    _, fixture_start, fixture_count, _ = next(anim for anim in anims if anim[0] == "FE_WALL_LIGHT")
+    fixture_steps = steps[fixture_start:fixture_start + fixture_count]
+    fixture_rects = {step[0] for step in fixture_steps}
+    fixture_script = (SOURCE / "scripts/FX/fire_level/wall_light.gd").read_text(encoding="utf-8")
+    fixture_targets = [float(target) for target in re.findall(
+        r"lerp\(large_light\.energy, ([\d.]+), 0\.1\)", fixture_script)]
+    assert len(fixture_targets) == fixture_count
+    energy = float(light_nodes["LargeLight"].props["energy"])
+    fixture_energies = []
+    # Resolve one steady cycle of Godot's 60 Hz light interpolation.
+    for _ in range(2):
+        fixture_energies.clear()
+        for step, target in zip(fixture_steps, fixture_targets):
+            for _ in range(step[1]):
+                energy += (target - energy) * 0.1
+                fixture_energies.append(energy)
+    ambient_energy = float(level_nodes["AmbientLight"].props["energy"])
+    ambient = 1.0 - ambient_energy
 
     with TemporaryDirectory(prefix="fire_entities_") as directory:
         png = Path(directory) / "fire_entities.png"
         baked = atlas.image.copy()
-        lut = [min(255, round(v * 0.55)) for v in range(256)]
-        for idx in dark_rects:
+        lit_fragments = light_enemy_fragments((atlas.images[idx] for idx in enemy_fragment_rects), ambient_energy)
+        for idx, frame in zip(enemy_fragment_rects, lit_fragments, strict=True):
+            baked.paste(frame, atlas.rects[idx][:2])
+        for idx in dark_rects | fixture_rects:
             rx, ry, _, _ = atlas.rects[idx]
-            r, g, b, a = atlas.images[idx].split()
-            baked.paste(Image.merge("RGBA", (r.point(lut), g.point(lut), b.point(lut), a)), (rx, ry))
+            r, g, b, a = bake_fire_display_curve(atlas.images[idx]).split()
+            grade = fixture_modulate if idx in fixture_rects else (ambient,) * 3
+            rgb = [channel.point([round(v * gain) for v in range(256)])
+                   for channel, gain in zip((r, g, b), grade)]
+            baked.paste(Image.merge("RGBA", (*rgb, a)), (rx, ry))
         baked.save(png)
         subprocess.run([str(tex3ds), "-f", "rgba5551", "-o", str(output), str(png)], check=True)
 
@@ -538,6 +563,7 @@ constexpr int FE_ATLAS_SIZE = {ATLAS_SIZE};
 constexpr int FE_RECT_COUNT = {len(atlas.rects)};
 constexpr int FE_RECT_WALL_SPIKES = {extras['FE_RECT_WALL_SPIKES']};
 constexpr int FE_RECT_CANNON_MOUNT = {extras['FE_RECT_CANNON_MOUNT']};
+constexpr float feWallLightEnergies[] = {{ {", ".join(f"{energy:.4f}f" for energy in fixture_energies)} }};
 constexpr int FE_FLAME_FRAME_COUNT = {len(flame_rects)};
 static const int feFlameRects[FE_FLAME_FRAME_COUNT] = {{ {', '.join(str(i) for i in flame_rects)} }};
 static const int feFlowLavaRects[3] = {{ {', '.join(str(i) for i in flow_lava_rects)} }};

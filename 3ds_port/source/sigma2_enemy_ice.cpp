@@ -269,6 +269,7 @@ const EnemyDef FALLING_SPIKE_DEF = {
 	.fixedFacing = true,
 	.despawnDistance = DESPAWN_DIST,
 	.noDrop = true,
+	.customDeathDebris = true,
 };
 
 const EnemyDef ICE_SPIKE_PLATFORM_DEF = {
@@ -286,6 +287,7 @@ const EnemyDef ICE_SPIKE_PLATFORM_DEF = {
 	.noDrop = true,
 	.weakToFire = true,
 	.isExposed = [](const Enemy& e) { return e.state == 0; },
+	.customDeathDebris = true,
 };
 
 } } // namespace sigma2::enemies

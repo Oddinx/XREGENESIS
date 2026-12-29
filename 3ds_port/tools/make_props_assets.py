@@ -1,18 +1,23 @@
 """Pack the Intro Stage's interactive props and environmental sprites."""
 
 import re
+import math
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from ambient_palette import bake_ambient
-from box_assets import bake_box_hit, pack_box_hit_clip
+import audit_godot_stage as godot
+from ambient_palette import AMBIENT_SCALE, INTRO_BRIDGE_GAMMA, bake_ambient, bake_luminance_curve
+from box_assets import bake_box_frames, bake_box_hit, pack_box_hit_clip
+from intro_bridge_lights import intro_entry_ambient
+from intro_room_lights import bake_room_image, load_room_lights, overlapping_sources
 from make_gameplay_assets import ROOT, SOURCE, pack_animations, sections, table_rows
 from make_stage_assets import (
     TILE_SIZE, VENT_TILE, Tileset, find_devkitpro, find_tex3ds, read_scene_layers, turn_image,
 )
+from sprite_lighting import bake_sprite_frames, scene_light
 
 INTRO_SCENE = SOURCE / "scenes/Levels/intro_level.tscn"
 
@@ -31,7 +36,7 @@ SCENE_TYPES = {
     "tall_door": "PROP_TALL_DOOR",
 }
 SCENE_ANIMATIONS = {
-    "bridge_part_long": {"unbroken": "PROP_LONG_INTACT"},
+    "bridge_part_long": {"unbroken": "PROP_LONG_INTACT", "broken": "PROP_LONG_BROKEN"},
     "elevator": {
         "idle": "PROP_LIFT_IDLE", "moving": "PROP_LIFT_MOVING",
         "up": "PROP_LIFT_UP", "down": "PROP_LIFT_DOWN",
@@ -178,7 +183,6 @@ def extract_environment(steps, animations):
 
     spinning = []
     swinging = []
-    rail_glows = []
     for (parent, name), body in nodes.items():
         if parent == "Landscape" and name.startswith("SpinningLight"):
             cone = nodes.get((f"Landscape/{name}/Sprite2D", "PointLight2D"))
@@ -186,13 +190,6 @@ def extract_environment(steps, animations):
             spinning.append(tuple(map(number, (*vector(body, "position"), energy))))
         elif parent == "FX" and name.startswith("SwingingLight"):
             swinging.append(tuple(map(number, (*vector(body, "position"), field(body, "rotation")))))
-        elif parent == "FX/OrangeLights":
-            # The four starting-room lights are already drawn in main.cpp.
-            if name in {"OrangeLight", "OrangeLight2", "OrangeLight3", "OrangeLight4"}:
-                continue
-            # SmallLight uses a 64x64 mask. The three shaft lights stretch it vertically.
-            sx, sy = vector(body, "scale") if "\nscale = " in body else (1.0, 1.0)
-            rail_glows.append(tuple(map(number, (*vector(body, "position"), 32 * sx, 32 * sy))))
 
     clips = {name: start for name, start, *_ in animations}
     bees = []
@@ -209,7 +206,7 @@ def extract_environment(steps, animations):
         bees.append((*map(number, vector(body, "position")), speed, reset_offset, anim,
                      int(progress * duration), *map(number, (bx, by, beam_scale, beam_opacity)),
                      int(field(body, "z_index"))))
-    return spinning, swinging, rail_glows, bees
+    return spinning, swinging, bees
 
 
 def extract_steam_vents():
@@ -242,6 +239,7 @@ def extract_steam_vents():
 
 def pack_room_consoles(atlas):
     """Compose every connected Back2 tile cluster with its original origin."""
+    (room_left, room_right), base, lights = load_room_lights(INTRO_SCENE, SOURCE, ("Back2",))
     back = read_scene_layers(INTRO_SCENE)["Back2"]
     tiles = {(x, y): (tx, ty, transform) for x, y, source, tx, ty, transform in back
              if source == 1}
@@ -276,13 +274,94 @@ def pack_room_consoles(atlas):
                                    (tx + 1) * TILE_SIZE, (ty + 1) * TILE_SIZE))
                 image.alpha_composite(turn_image(cell.convert("RGBA"), transform),
                                       ((cx - left) * TILE_SIZE, (cy - top) * TILE_SIZE))
-            placements.append((atlas.add(image), left * TILE_SIZE, top * TILE_SIZE))
+            x, y = left * TILE_SIZE, top * TILE_SIZE
+            rect = atlas.add(image)
+            lit = -1
+            if room_left <= x + image.width * 0.5 < room_right:
+                sources = overlapping_sources(lights["Back2"], x, y, image.width, image.height)
+                lit = atlas.add(bake_room_image(image, x, y, base, sources))
+            placements.append((rect, lit, x, y))
     return placements
+
+
+def pack_wake_lights(atlas):
+    layers = ("Back", "Back2")
+    (room_left, room_right), _, lights = load_room_lights(
+        INTRO_SCENE, SOURCE, layers,
+        select=lambda node: node.parent in ("FX/RedLights", "FX/SpotLight", "FX/GreenLights"))
+    room_lights = [(bounds, light) for bounds, light in lights["Back"] if room_left < light[0] < room_right]
+    left = math.floor(min(bounds[0] for bounds, _ in room_lights) / TILE_SIZE)
+    top = math.floor(min(bounds[1] for bounds, _ in room_lights) / TILE_SIZE)
+    right = math.ceil(max(bounds[2] for bounds, _ in room_lights) / TILE_SIZE)
+    bottom = math.ceil(max(bounds[3] for bounds, _ in room_lights) / TILE_SIZE)
+    image = Image.new("RGBA", ((right - left) * TILE_SIZE, (bottom - top) * TILE_SIZE))
+    tileset = Tileset(SOURCE / "resources/Tilesets/intro_level_tileset.tres")
+    tiles = read_scene_layers(INTRO_SCENE)
+    with Image.open(tileset.texture_of(1)) as sheet:
+        for layer in layers:
+            for cx, cy, source, tx, ty, flip in tiles[layer]:
+                if source != 1 or not (left <= cx < right and top <= cy < bottom):
+                    continue
+                tile = sheet.crop((tx * TILE_SIZE, ty * TILE_SIZE, (tx + 1) * TILE_SIZE, (ty + 1) * TILE_SIZE))
+                image.alpha_composite(turn_image(tile.convert("RGBA"), flip),
+                                      ((cx - left) * TILE_SIZE, (cy - top) * TILE_SIZE))
+    world_x, world_y = left * TILE_SIZE, top * TILE_SIZE
+    script = (SOURCE / "scripts/Levels/intro_level.gd").read_text(encoding="utf-8")
+    darkness = float(re.search(r"ambient_light\.energy = ([\d.]+)", script)[1])
+    fade = float(re.search(r"ambient_light\.energy -= delta \* ([\d.]+)", script)[1])
+    fade_seconds = 11  # Export a second lighting sample near the end of the reference dialogue.
+    # Remove the stage-wide LCD grade for the lights that remain visible through the blackout.
+    channel = tuple(min(255, round(value / AMBIENT_SCALE)) for value in range(256))
+
+    def bake_patches(energy):
+        lit = bake_room_image(image, world_x, world_y, 1.0 - energy, [light for _, light in room_lights])
+        lit = lit.point(channel * 3 + tuple(range(256)))
+        lit.putdata([pixel if max(pixel[:3]) >= 4 else (0, 0, 0, 0) for pixel in lit.getdata()])
+        patches = []
+        for y in range(0, lit.height, 64):
+            for x in range(0, lit.width, 64):
+                patch = lit.crop((x, y, min(x + 64, lit.width), min(y + 64, lit.height)))
+                bounds = patch.getbbox()
+                if bounds:
+                    patches.append((atlas.add(patch.crop(bounds)),
+                                    world_x + x + bounds[0], world_y + y + bounds[1]))
+        assert patches
+        return patches
+
+    return bake_patches(darkness), bake_patches(darkness - fade * fade_seconds), int(fade_seconds * 60)
+
+
+def pack_lit_elevator(atlas, steps, animations):
+    exts, _, nodes = godot.parse(SOURCE / "scenes/Objects/elevator.tscn")
+    script = (SOURCE / godot.res_path(nodes["."].props["script"], exts)).read_text(encoding="utf-8")
+    reduction = float(re.search(r"self_light\.energy \+= GameManager\.ambient_level - ([\d.]+)", script)[1])
+    _, _, intro = godot.parse(INTRO_SCENE)
+    ambient = float(intro["AmbientLight"].props["energy"])
+    self_light = scene_light(SOURCE, exts, nodes, "SelfLight", energy_offset=intro_entry_ambient(SOURCE) - reduction)
+    rects = set()
+    for animation in ("PROP_LIFT_IDLE", "PROP_LIFT_MOVING"):
+        first, count, loop = next(row[1:] for row in animations if row[0] == animation)
+        animations.append((animation + "_LIT", len(steps), count, loop))
+        for rect, ticks, center_x, center_y in steps[first:first + count]:
+            lit, = bake_sprite_frames((atlas.frames[rect],), nodes, "AnimatedSprite2D", (self_light,),
+                                      ambient_energy=ambient, placement=(center_x * 0.5, center_y * 0.5))
+            index = atlas.add(bake_luminance_curve(lit))
+            steps.append((index, ticks, center_x, center_y))
+            rects.add(index)
+    return rects
+
 
 def main():
     atlas, steps, animations, sprites, debris = extract_art()
     decorations = pack_room_consoles(atlas)
-    spinning, swinging, rail_glows, bees = extract_environment(steps, animations)
+    wake_lights, wake_lights_lifted, wake_light_ramp = pack_wake_lights(atlas)
+    lift_lights = pack_lit_elevator(atlas, steps, animations)
+    _, room_ambient, _ = load_room_lights(INTRO_SCENE, SOURCE, ())
+    wall = atlas.frames[sprites["PROP_WALL_IMAGE"]]
+    # The breakable wall's Sprite2D has no local light of its own.
+    wall_lit = atlas.add(bake_room_image(wall, 0, 0, room_ambient, ()))
+    sprites["PROP_WALL_LIT_IMAGE"] = wall_lit
+    spinning, swinging, bees = extract_environment(steps, animations)
     # Intro's AmbientLight is 0.45. The overbright frames bypass the normal
     # prop palette curve, which would darken the clipped white highlights.
     box_light = 0.55
@@ -290,6 +369,29 @@ def main():
     sprites["PROP_BOX_HIT_IMAGE"] = small_hit
     box_hit_rects = {small_hit, *pack_box_hit_clip(atlas, atlas.frames.__getitem__, steps, animations,
                                                 "PROP_LARGE_BOX_IDLE", "PROP_LARGE_BOX_HIT", box_light)}
+    ambient_energy = 1.0 - room_ambient
+    ambient_level = intro_entry_ambient(SOURCE)
+    lit_art = {}
+    for scene, sprite, indices in (
+        ("box", "Sprite2D", (sprites["PROP_BOX_IMAGE"],)),
+        ("large_box", "AnimatedSprite2D", tuple(
+            rect for name, start, count, _ in animations if name == "PROP_LARGE_BOX_IDLE"
+            for rect, *_ in steps[start:start + count]
+        )),
+    ):
+        _, _, nodes = godot.parse(SOURCE / f"scenes/Objects/{scene}.tscn")
+        images = (atlas.frames[i] for i in indices)
+        lit = bake_box_frames(images, SOURCE, nodes, sprite, ambient_energy=ambient_energy,
+                              ambient_level=ambient_level)
+        lit_art.update((i, bake_luminance_curve(frame)) for i, frame in zip(indices, lit))
+
+    textures, _, nodes = godot.parse(SOURCE / "scenes/FX/broken_part.tscn")
+    light = scene_light(SOURCE, textures, nodes, "SelfLight", energy_offset=ambient_level)
+    pieces = (*debris["BOX_DEBRIS"], *debris["LARGE_BOX_DEBRIS"], *debris["WALL_DEBRIS"])
+    lit = bake_sprite_frames((atlas.frames[i] for i in pieces), nodes, "Sprite", (light,),
+                             ambient_energy=ambient_energy)
+    lit_art.update((i, bake_luminance_curve(frame)) for i, frame in zip(pieces, lit))
+
     image, rects = atlas.pack()
     placements = extract_placements()
     vents = extract_steam_vents()
@@ -301,12 +403,21 @@ def main():
         baked = bake_ambient(image)
         bridge_rects = {sprites[name] for name in ("PROP_BRIDGE_BROKEN", "PROP_BRIDGE_SIDE",
                                                   "PROP_BRIDGE_FULL", "PROP_BRIDGE_HALF")}
-        start, count = next((start, count) for name, start, count, _ in animations if name == "PROP_LONG_INTACT")
-        bridge_rects.update(step[0] for step in steps[start:start + count])
-        # Bridge lighting is applied at draw time. Box flashes already include ambient.
-        for index in bridge_rects | box_hit_rects:
+        for name, start, count, _ in animations:
+            if name in ("PROP_LONG_INTACT", "PROP_LONG_BROKEN"):
+                bridge_rects.update(step[0] for step in steps[start:start + count])
+        # The bridge gains its local lighting at draw time. Flashes and lit consoles already include ambient.
+        console_lights = {lit for _, lit, _, _ in decorations if lit >= 0}
+        wake_rects = {index for index, _, _ in (*wake_lights, *wake_lights_lifted)}
+        for index in bridge_rects | box_hit_rects | console_lights | lift_lights | wake_rects | {wall_lit}:
             x, y, w, h = rects[index]
-            baked.paste(image.crop((x, y, x + w, y + h)), (x, y))
+            art = image.crop((x, y, x + w, y + h))
+            if index in bridge_rects:
+                art = bake_luminance_curve(art, gamma=INTRO_BRIDGE_GAMMA)
+            baked.paste(art, (x, y))
+        for index, art in lit_art.items():
+            x, y, _, _ = rects[index]
+            baked.paste(art, (x, y))
         baked.save(png)
         subprocess.run([str(tex3ds), "-f", "rgba5551", "-o", str(output), str(png)], check=True)
 
@@ -325,10 +436,12 @@ def main():
 constexpr int PROP_ATLAS_WIDTH = {image.width};
 constexpr int PROP_ATLAS_HEIGHT = {image.height};
 constexpr int PROP_PLACEMENT_COUNT = {len(placements)};
+constexpr int PROP_WAKE_LIGHT_RAMP_TICKS = {wake_light_ramp};
 struct PropRect {{ int x, y, w, h; }};
 struct PropFrame {{ int rect, ticks, centerX2, centerY2; }};
 struct PropAnim {{ int start, count; bool loop; }};
-struct PropDecoration {{ int rect, x, y; }};
+struct PropDecoration {{ int rect, litRect, x, y; }};
+struct WakeLightPatch {{ int rect, x, y; }};
 struct SteamVent {{ int x, y, left, top, width, height; }};
 
 enum PropKind
@@ -344,7 +457,6 @@ enum PropAnimId
 
 struct SpinningLamp {{ float x, y, energy; }};
 struct SwingingLamp {{ float x, y, angle; }};
-struct RailGlow {{ float x, y, radiusX, radiusY; }};
 struct BackgroundBee
 {{
     float x, y;
@@ -377,6 +489,14 @@ constexpr PropDecoration propDecorations[] =
 {{
 {table_rows(decorations)}
 }};
+constexpr WakeLightPatch wakeLightPatches[] =
+{{
+{table_rows(wake_lights)}
+}};
+constexpr WakeLightPatch wakeLightPatchesLifted[] =
+{{
+{table_rows(wake_lights_lifted)}
+}};
 constexpr SteamVent steamVents[] =
 {{
 {table_rows(vents)}
@@ -388,10 +508,6 @@ constexpr SpinningLamp spinningLamps[] =
 constexpr SwingingLamp swingingLamps[] =
 {{
 {table_rows(swinging)}
-}};
-constexpr RailGlow railGlows[] =
-{{
-{table_rows(rail_glows)}
 }};
 constexpr BackgroundBee backgroundBees[] =
 {{

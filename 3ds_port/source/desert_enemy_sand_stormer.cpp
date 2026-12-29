@@ -15,6 +15,7 @@ constexpr int SAND_STORMER_DAMAGE = 6;
 constexpr int SHOT_DELAY_TICKS = 72;
 constexpr int DOWN_MISSILE_DELAY = 24;
 constexpr int DYING_TICKS = 180;
+constexpr int DEATH_EXPLOSION_INTERVAL = 18; // dyingFXTimer is 0.3 s.
 constexpr float SPAWN_HEIGHT = 384.0f;
 constexpr float SELF_LIGHT_REDUCTION = 0.3f; // sand_stormer.gd
 
@@ -63,16 +64,16 @@ DefeatResult onDefeat(Enemy& e)
 {
 	desert::onSandStormerDied();
 	e.deathTimer = DYING_TICKS;
-	vfxSpawnExplosion(e.x, e.y);
+	enemySpawnExplosion(e.x, e.y);
 	return DEFEAT_DEFERRED;
 }
 
 void updateDying(Enemy& e, float dt)
 {
 	e.y += 20.0f * dt;
-	if (e.deathTimer % 12 == 0)
-		vfxSpawnExplosion(e.x + 18.0f * ((e.deathTimer % 24 == 0) ? 1 : -1),
-		                  e.y - 25.0f + (e.deathTimer % 84));
+	if (e.deathTimer < DYING_TICKS && e.deathTimer % DEATH_EXPLOSION_INTERVAL == 0)
+		enemySpawnExplosion(e.x + 18.0f * ((e.deathTimer / DEATH_EXPLOSION_INTERVAL) % 2 == 0 ? 1 : -1),
+		                    e.y - 25.0f + (e.deathTimer % 84));
 }
 
 void update(Enemy& e, const Player&, float dt)
@@ -259,6 +260,7 @@ const EnemyDef SAND_STORMER_DEF = {
 	.draw = draw, .spawnInRange = spawnInRange, .stayInRange = stayInRange,
 	.drawMargin = 64.0f, .fixedFacing = true, .blinkWhenDying = true,
 	.clearsSpawn = true, .persistWhileDying = true,
+	.armorIgnoresSaber = true,
 };
 
 } }

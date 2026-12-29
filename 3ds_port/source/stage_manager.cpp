@@ -31,6 +31,9 @@
 #include "player_hadouken.h"
 #include "player_kick.h"
 #include "player_punch.h"
+#include "player_zero_sprites.h"
+#include "zero_fx.h"
+#include "weapons_zero.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
 #include "enemy_catalog.h"
@@ -137,6 +140,7 @@ collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
 } // namespace
 
 static StageId s_current = STAGE_NONE;
+static bool s_zeroAssetsLoaded;
 static C3D_Tex s_bgTexture;
 static C3D_Tex s_bgAnimTexture;
 static C3D_Tex s_trainMountainTexture;
@@ -176,6 +180,8 @@ static bool loadIntro()
 		return false;
 	if (!loadExtraEnemies(TextureMemory::Vram))
 		return false;
+	if (gameState.lightsEnabled)
+		gameview::prepareIntroPlayerPalette();
 	return propsLoad() && beeBladerLoad() && vileLoad() && introBossLoad();
 }
 
@@ -307,7 +313,7 @@ static bool loadSigma1()
 	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
 	       swamp::enemies::load() && snow::enemies::load() && desert::enemies::load() &&
 	       train::enemies::load() && air::enemies::load() && water::enemies::load() &&
-	       sigma1::enemies::load() && sigma1::bosses::load();
+	       train::enemies::loadFortressHeadBangerArt() && sigma1::enemies::load() && sigma1::bosses::load();
 }
 
 static bool loadSigma2()
@@ -339,7 +345,7 @@ static bool loadSigma3()
 	return sigma3::load(s_sigma3Textures) && sigma3::gimmicks::load() &&
 	       loadExtraEnemies(TextureMemory::Ram) && feLoadAtlas(TextureMemory::Ram) &&
 	       swamp::enemies::load() && train::enemies::load() && water::enemies::load() &&
-	       sigma3::enemies::load() && sigma3::bosses::load();
+	       train::enemies::loadFortressHeadBangerArt() && sigma3::enemies::load() && sigma3::bosses::load();
 }
 
 static bool loadSigma4()
@@ -355,9 +361,29 @@ static bool loadSigma4()
 	return sigma4::load(s_sigma4Textures) && sigma4::bosses::load();
 }
 
+bool stageManagerLoadZeroAssets()
+{
+	if (s_zeroAssetsLoaded)
+		return true;
+	if (s_current == STAGE_NONE)
+		return false;
+	s_zeroAssetsLoaded = zeroSprites::load(s_current == STAGE_INTRO) && zeroFx::load();
+	if (!s_zeroAssetsLoaded)
+	{
+		zeroSprites::unload();
+		zeroFx::unload();
+	}
+	return s_zeroAssetsLoaded;
+}
+
+bool stageManagerZeroAssetsLoaded() { return s_zeroAssetsLoaded; }
+
 bool stageManagerLoad(StageId id)
 {
 	stageManagerUnload();
+	// A temporary unlock can be turned off while Zero is still in the previous stage.
+	if (gameStateIsZeroActive() && !gameStateZeroAvailable())
+		gameStateSelectCharacter(false);
 	bool ok = false;
 	switch (id)
 	{
@@ -382,7 +408,7 @@ bool stageManagerLoad(StageId id)
 		return false;
 	}
 	s_current = id;
-	if (!lightingLoad(id))
+	if (!lightingLoad(id) || (gameStateZeroAvailable() && !stageManagerLoadZeroAssets()))
 	{
 		stageManagerUnload();
 		return false;
@@ -395,6 +421,10 @@ bool stageManagerLoad(StageId id)
 
 void stageManagerUnload()
 {
+	weaponsZero::reset();
+	zeroSprites::unload();
+	zeroFx::unload();
+	s_zeroAssetsLoaded = false;
 	gameEnding::unload();
 	water::clear();
 	lightingExit();
@@ -456,6 +486,7 @@ void stageManagerUnload()
 	desert::enemies::exit();
 	desert::gimmicks::exit();
 	desert::exit();
+	train::enemies::unloadFortressHeadBangerArt();
 	train::enemies::exit();
 	train::gimmicks::exit();
 	train::exit();

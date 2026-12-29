@@ -1,7 +1,5 @@
 """Export Rail Raccoon's encounter art and check its Godot animation and collision data."""
 
-import csv
-import json
 import math
 import re
 import struct
@@ -223,14 +221,12 @@ def floor_row(x0, x1, start_y):
 def dialogue_rows():
     path = SOURCE / "scripts/Cutscenes/Dialogs/Train_Level/boss.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        translations = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     rows = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         body = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         line = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        rows.append(({"railraccoon": "DLG_RAIL_RACCOON", "x": "DLG_X"}[speaker], json.dumps(translations[line])))
+        rows.append(({"railraccoon": "DLG_RAIL_RACCOON", "x": "DLG_X"}[speaker], f"LocKey::{line}"))
     return table_rows(rows)
 
 

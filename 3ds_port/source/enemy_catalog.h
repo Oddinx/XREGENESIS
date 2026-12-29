@@ -36,6 +36,7 @@ struct HoganFlameProfile
 };
 
 void hoganFlamesReset();
+void hoganFlamesSubmitLights(const float (&rgb)[3], unsigned mask);
 void hoganFlamesReset(const HoganFlameProfile& profile);
 void hoganFlamesUpdate(float dt);
 void hoganFlamesDraw(float ox, float oy);

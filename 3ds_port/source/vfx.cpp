@@ -10,6 +10,7 @@
 #include "fx_anims.h"
 #include "game_state.h"
 #include "gameplay_anims.h"
+#include "zero_fx.h"
 
 struct Explosion
 {
@@ -185,6 +186,21 @@ void vfxDrawExplosions(const C2D_Image* images, float offsetX, float offsetY, C2
 		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
+static int findDebrisSlot()
+{
+	int oldest = s_nextDebris;
+	int slot = s_nextDebris;
+	do
+	{
+		if (s_debris[slot].life <= 0.0f)
+			return slot;
+		if (s_debris[slot].life < s_debris[oldest].life)
+			oldest = slot;
+		slot = (slot + 1) % MAX_DEBRIS;
+	} while (slot != s_nextDebris);
+	return oldest;
+}
+
 void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet)
 {
 	/* BrokenPart rises at constant speed to a random peak, then falls. */
@@ -192,11 +208,12 @@ void vfxSpawnDebris(int rect, float x, float y, int direction, DebrisSheet sheet
 	float height = 50.0f + (float)((s_debrisRandom >> 16) % 61);
 	s_debrisRandom = s_debrisRandom * 1664525u + 1013904223u;
 	float speed = 50.0f + (float)((s_debrisRandom >> 16) % 51);
-	s_debris[s_nextDebris] = {
+	const int slot = findDebrisSlot();
+	s_debris[slot] = {
 		x, y - 15.0f, speed * direction, DEBRIS_RISE_SPEED,
-		2.0f, y - height, rect, true, sheet
+		DEBRIS_LIFETIME, y - height, rect, true, sheet
 	};
-	s_nextDebris = (s_nextDebris + 1) % MAX_DEBRIS;
+	s_nextDebris = (slot + 1) % MAX_DEBRIS;
 }
 
 const Debris* vfxDebrisAt(int index)
@@ -237,6 +254,11 @@ int vfxFindAnim(const char* name)
 
 int vfxAdvance(int anim, int* frame, float* timer, float dt)
 {
+	if (zeroFx::owns(anim))
+	{
+		zeroFx::advance(anim, *frame, *timer, dt);
+		return *frame;
+	}
 	const FxAnim* a;
 	float duration;
 
@@ -305,7 +327,7 @@ static Vfx* freeVfx()
 void vfxSpawn(int anim, float x, float y, float vx, float vy, int flip,
               float life, bool fade, float gravity)
 {
-	if (anim < 0 && anim != VFX_SWAMP_BUBBLE)
+	if (anim < 0 && anim != VFX_SWAMP_BUBBLE && !zeroFx::owns(anim))
 		return;
 	Vfx* v = freeVfx();
 	if (!v)
@@ -389,7 +411,7 @@ void vfxUpdate(float dt)
 		v->y += v->vy * dt;
 		v->life -= dt;
 		v->vy += v->gravity * dt;
-		if (v->anim >= 0)
+		if (v->anim >= 0 || zeroFx::owns(v->anim))
 			vfxAdvance(v->anim, &v->frame, &v->frameTimer, dt);
 
 		if (v->life <= 0.0f)

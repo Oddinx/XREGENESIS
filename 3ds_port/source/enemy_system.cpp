@@ -6,6 +6,7 @@
 #include "enemy_common.h"
 #include "enemy_system.h"
 #include "game_state.h"
+#include "gameplay_anims.h"
 #include "weapons.h"
 
 Enemy enemyPool[MAX_ENEMIES];
@@ -32,12 +33,29 @@ struct FlameProbe
 const StageEnemySet* s_set;
 SpentSpawn s_spent[MAX_ENEMY_SPAWNS];
 bool s_openingPending;
+float s_playerX, s_playerY;
+bool s_hasPlayerPosition;
 
 void hitFeedback(Enemy& e)
 {
 	audioPlaySfx(SFX_ENEMY_HIT);
 	if (s_set->flashRefresh || e.flash == 0)
 		e.flash = 6;
+}
+
+void spawnStandardDebris(const Enemy& e, const EnemyDef& def)
+{
+	if (def.customDeathDebris)
+		return;
+	constexpr float rangeSquared = 300.0f * 300.0f; // EnemyBase._create_broken_part
+	for (const auto& part : standardEnemyDebris)
+	{
+		const float x = e.x + part.offsetX;
+		const float y = e.y + def.standardDebrisDy + part.offsetY;
+		const float dx = x - s_playerX, dy = y - s_playerY;
+		if (!s_hasPlayerPosition || dx * dx + dy * dy <= rangeSquared)
+			vfxSpawnDebris(part.rect, x, y, part.direction);
+	}
 }
 
 void retireFar(const Player& player)
@@ -178,6 +196,7 @@ void enemySystemBind(const StageEnemySet& set, bool opening)
 	memset(enemyPool, 0, sizeof(enemyPool));
 	memset(s_spent, 0, sizeof(s_spent));
 	s_openingPending = opening;
+	s_hasPlayerPosition = false;
 	enemyShotsReset();
 }
 
@@ -221,6 +240,9 @@ float enemySystemUpdate(const Player& player, float dt)
 {
 	if (!s_set)
 		return 0.0f;
+	s_playerX = player.x - PLAYER_GODOT_X_OFFSET;
+	s_playerY = player.y;
+	s_hasPlayerPosition = true;
 	retireFar(player);
 	if (player.hp > 0 && (!s_set->spawnsEnabled || s_set->spawnsEnabled()))
 		activate(player);
@@ -277,11 +299,12 @@ void enemyRetire(Enemy& e)
 	e.active = false;
 }
 
-void enemyKill(Enemy& e)
+void enemyKill(Enemy& e, bool showFinalExplosion)
 {
 	gameStateRecordEnemyKill();
 	const EnemyDef& def = enemyDef(e);
 	def.debris(e);
+	spawnStandardDebris(e, def);
 	if (def.clearsSpawn && e.spawnIndex >= 0)
 		s_spent[e.spawnIndex].cleared = true;
 	float dropX = e.x, dropY = e.y + def.dropDy;
@@ -290,7 +313,8 @@ void enemyKill(Enemy& e)
 		dropX = s_set->spawns[e.spawnIndex].x;
 		dropY = s_set->spawns[e.spawnIndex].y;
 	}
-	enemyFinishExplosion(e.x, e.y + def.explosionDy, dropX, dropY, s_set->dropAsProp, !def.noDrop);
+	enemyFinishExplosion(e.x, e.y + def.explosionDy, dropX, dropY, s_set->dropAsProp, !def.noDrop,
+	                     def.sceneDeathExplosion, showFinalExplosion);
 	enemyRetire(e);
 }
 
@@ -386,7 +410,7 @@ void enemiesTraceBuster(BusterSweep& sweep)
 			           box.y + box.halfH, BUSTER_ENEMY, i, armored);
 		};
 		EnemyHurtBox armor;
-		bool hasArmor = def.armorBox && def.armorBox(e, armor);
+		const bool hasArmor = def.armorBox && !(sweep.saber && def.armorIgnoresSaber) && def.armorBox(e, armor);
 		if (s_set->armorFirst && hasArmor)
 			test(armor, true);
 		const bool bypassArmor = def.weakToSpace && sweep.weapon == WEAPON_SPACE;
@@ -418,7 +442,10 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 		case WEAPON_BUSTER:
 		case WEAPON_SWAMP:
 		case WEAPON_SNOW:
+			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_WATER:
+			if (enemyDef(enemyPool[index]).weakToWater)
+				damage *= 2;
 			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_DESERT:
 			if (enemyDef(enemyPool[index]).weakToDesert)
@@ -432,7 +459,7 @@ bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon)
 		case WEAPON_TRAIN:
 			if (enemyDef(enemyPool[index]).weakToTrain)
 				damage *= 2;
-			return s_set->trainWeaponHits && enemyHit(enemyPool[index], damage, sweep.part);
+			return enemyHit(enemyPool[index], damage, sweep.part);
 		case WEAPON_SPACE:
 		{
 			Enemy& enemy = enemyPool[index];
@@ -454,6 +481,15 @@ void enemiesArmorHit(int index, BusterCharge charge)
 	const EnemyDef& def = enemyDef(enemyPool[index]);
 	if (def.onArmorHit)
 		def.onArmorHit(enemyPool[index], charge);
+}
+
+void enemiesSaberGuard(int index)
+{
+	if (index < 0 || index >= MAX_ENEMIES || !enemyCanBeHit(enemyPool[index]))
+		return;
+	Enemy& enemy = enemyPool[index];
+	if (const auto react = enemyDef(enemy).onSaberGuard)
+		react(enemy);
 }
 
 int enemySystemActiveCount()

@@ -23,5 +23,8 @@ void pickupsTryDrop(float x, float y, bool fromProp = false);
 void pickupsTryDropPropHealth(float x, float y);
 void pickupsTryDropExtraLife(float x, float y);
 void pickupsUpdate(Player* player, float dt);
+void pickupsGiveHealth(Player& player, int amount);
+void pickupsDrawSprite(const C2D_Image* images, PickupKind kind, float x, float feet,
+                       bool flashing, unsigned age);
 void pickupsDraw(const C2D_Image* images, float offsetX, float offsetY);
 void pickupsDrawPlaced(const C2D_Image* images, C2D_Image extraLife, float offsetX, float offsetY);

@@ -43,7 +43,6 @@ constexpr int BRIDGE_BREAK_TICKS = 24;
 constexpr float LONG_BRIDGE_GRAVITY = 180.0f;
 constexpr int LONG_BRIDGE_SMOKE_TICKS = 6;
 constexpr int DOOR_TRIGGER_X = 17;
-constexpr int INTRO_BREAK_TICKS = 51; // Godot's 0.85-second intro timer at 60 Hz.
 constexpr float INTRO_BREAK_RADIUS = 300.0f;
 constexpr int INTRO_GATE_X = 280;
 // Start at the outer end of the lower Godot ray and cover both panels.
@@ -58,7 +57,6 @@ extern int s_tallFrame, s_tallTicks;
 extern Prop s_props[MAX_PROPS];
 extern PlacementState s_state[PROP_PLACEMENT_COUNT];
 extern uint32_t s_buckets[BUCKET_COUNT];
-extern int s_introBreakTicks;
 extern bool s_beeBridgeFalling;
 extern uint32_t s_bridgeRandom;
 extern bool s_motorLooping;
@@ -112,7 +110,7 @@ void updateDoor(Prop& prop, const Player& player);
 void updateDestructible(Prop& prop, float dt);
 void updateLeftIntroWall(Prop& prop, const Player& player);
 void breakIntroWall(Prop& prop);
-void breakStartingProps();
+void breakStartingProps(const Player& player);
 
 // Ambient effects (props_ambient.cpp)
 void resetAmbient();

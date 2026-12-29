@@ -45,11 +45,10 @@ void stopShot(PlayerShot* s, float x, float life);
 
 /* Deal the damage of the shot to every target it meets between two places.  Returns true when
  * the shot has to stop moving. */
-bool hitTargets(PlayerShot& shot, float fromX, float toX);
+bool hitTargets(PlayerShot& shot, float fromX, float toX, float verticalTravel = 0.0f);
 
 void traceWeaponTargets(BusterSweep& sweep);
-bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage,
-                     bool useTargetBossDamage = true); // True for an unarmored boss hit.
+bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int meleeBossDamage = 0);
 
 /* Forget the charge and stop its sound. */
 void cancelCharge();
@@ -76,6 +75,7 @@ struct ShieldContacts
 	BusterTarget targets[MAX_SHOT_HITS];
 	int indices[MAX_SHOT_HITS];
 	int count;
+	unsigned damaged;
 };
 
 void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts);

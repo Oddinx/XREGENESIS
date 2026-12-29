@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "achievements.h"
 #include "audio.h"
 #include "collision_rect.h"
 #include "enemy_common.h"
@@ -204,6 +205,8 @@ const RewardAtlas SWAMP_ATLAS = {
 	"romfs:/weapon_obtain_swamp.t3x", TextureMemory::Vram, swampobtain::WO_ATLAS_WIDTH, swampobtain::WO_ATLAS_HEIGHT,
 	swampobtain::woXFrames, swampobtain::woXAnims, swampobtain::woStarRect, swampobtain::woStripRect,
 	swampobtain::woShadowRect, swampobtain::woBatRects, &swampobtain::woPlatformRect,
+	&swampobtain::woObtainedRect, &swampobtain::woTitleRect,
+	swampobtain::WO_OBTAINED_X, swampobtain::WO_OBTAINED_Y, swampobtain::WO_TITLE_X, swampobtain::WO_TITLE_Y,
 };
 
 const RewardAtlas SNOW_ATLAS = {
@@ -274,8 +277,6 @@ const WeaponObtainXAnim* s_animData;
 int s_atlasWidth, s_atlasHeight;
 WeaponId s_weapon = WEAPON_FIRE;
 bool hasDemo() { return s_assets && s_assets->bats; }
-C2D_TextBuf s_textBuf;
-C2D_Text s_obtainedText, s_weaponText;
 bool s_loaded;
 bool s_active;
 bool s_finished;
@@ -484,18 +485,6 @@ void drawLetterbox()
 	         COLOUR_BLACK);
 }
 
-void drawLabel(const C2D_Text& text, float y, float scale, u32 colour, u32 shadow, float alpha)
-{
-	if (alpha <= 0.0f)
-		return;
-	const u32 flags = C2D_WithColor | C2D_AtBaseline | C2D_AlignCenter;
-	const u32 a = (u32)(alpha * 255.0f);
-	C2D_DrawText(&text, flags, VIEW_CENTER_X + 1.0f, VIEW_Y + y + 1.0f, 0.2f, scale, scale,
-	             (shadow & 0x00FFFFFF) | (a << 24));
-	C2D_DrawText(&text, flags, VIEW_CENTER_X, VIEW_Y + y, 0.2f, scale, scale,
-	             (colour & 0x00FFFFFF) | (a << 24));
-}
-
 } // namespace
 
 bool load(WeaponId weapon)
@@ -528,22 +517,9 @@ bool load(WeaponId weapon)
 		for (int i = 0; i < BAT_FRAME_COUNT; ++i)
 			s_batFrames[i] = makeImage(s_batSubs[i], assets.bats[i]);
 	}
+	s_obtainedBanner = makeImage(s_obtainedSub, *assets.obtained);
+	s_titleBanner = makeImage(s_titleSub, *assets.title);
 	s_loaded = true;
-	if (assets.title)
-	{
-		s_obtainedBanner = makeImage(s_obtainedSub, *assets.obtained);
-		s_titleBanner = makeImage(s_titleSub, *assets.title);
-		return true;
-	}
-	s_textBuf = C2D_TextBufNew(256);
-	if (!s_textBuf)
-	{
-		unload();
-		return false;
-	}
-	C2D_TextParse(&s_obtainedText, s_textBuf, "NEW SPECIAL WEAPON OBTAINED");
-	C2D_TextParse(&s_weaponText, s_textBuf, "BOULDER BOUNCER");
-
 	return true;
 }
 
@@ -551,9 +527,6 @@ void unload()
 {
 	if (!s_loaded)
 		return;
-	if (s_textBuf)
-		C2D_TextBufDelete(s_textBuf);
-	s_textBuf = nullptr;
 	Tex3DS_TextureFree(s_atlas);
 	C3D_TexDelete(&s_texture);
 	s_atlas = nullptr;
@@ -728,45 +701,32 @@ void draw(C3D_RenderTarget* top)
 		const bool air = s_weapon == WEAPON_AIR;
 		const bool water = s_weapon == WEAPON_WATER;
 		const bool space = s_weapon == WEAPON_SPACE;
+		const bool swamp = s_weapon == WEAPON_SWAMP;
 		const int labelTick = s_ticks + (space ? 0 : s_weapon == WEAPON_TRAIN ? -2 : demo ? 2 : 0);
 		const float obtained = water ? fade(s_ticks, 356, 490, 726, 766) : air ? fade(s_ticks, 366, 500, 736, 776) :
 		                       fade(labelTick, OBTAINED_IN_START, OBTAINED_IN_END,
 		                            OBTAINED_OUT_START, OBTAINED_OUT_END);
+		const int titleRampStart = water ? 608 : space ? 612 : swamp ? 610 : 618;
 		const float titleAlpha = 0.78431374f + (1.0f - 0.78431374f) *
-		                         fminf(1.0f, fmaxf(0.0f, (s_ticks - (water ? 608 : space ? 612 : 618)) / 140.0f));
+		                         fminf(1.0f, fmaxf(0.0f, (s_ticks - titleRampStart) / 140.0f));
 		const float weapon = water ? fade(s_ticks, 498, 608, 748, WATER_TITLE_OUT_END) * titleAlpha :
 		                     air ? fade(s_ticks, 508, 618, 758, 800) * titleAlpha :
 		                     space ? fade(s_ticks, WEAPON_IN_START, WEAPON_IN_END, WEAPON_OUT_START, WEAPON_OUT_END) * titleAlpha :
-		                     fade(labelTick, WEAPON_IN_START, WEAPON_IN_END, WEAPON_OUT_START, WEAPON_OUT_END);
-		if (s_assets->title)
+		                     fade(labelTick, WEAPON_IN_START, WEAPON_IN_END, WEAPON_OUT_START, WEAPON_OUT_END) *
+		                     (swamp ? titleAlpha : 1.0f);
+		if (obtained > 0.0f)
 		{
-			if (obtained > 0.0f)
-			{
-				C2D_ImageTint tint;
-				C2D_AlphaImageTint(&tint, obtained);
-				C2D_DrawImageAt(s_obtainedBanner, VIEW_X + s_assets->obtainedX,
-				                VIEW_Y + s_assets->obtainedY, 0.2f, &tint);
-			}
-			if (weapon > 0.0f)
-			{
-				C2D_ImageTint titleTint;
-				C2D_AlphaImageTint(&titleTint, weapon);
-				C2D_DrawImageAt(s_titleBanner, VIEW_X + s_assets->titleX,
-				                VIEW_Y + s_assets->titleY, 0.2f, &titleTint);
-			}
+			C2D_ImageTint tint;
+			C2D_AlphaImageTint(&tint, obtained);
+			C2D_DrawImageAt(s_obtainedBanner, VIEW_X + s_assets->obtainedX,
+			                VIEW_Y + s_assets->obtainedY, 0.2f, &tint);
 		}
-		else
+		if (weapon > 0.0f)
 		{
-			drawLabel(s_obtainedText, 36.0f, 0.5f, C2D_Color32(205, 215, 217, 255),
-			          C2D_Color32(79, 127, 139, 255), obtained);
-			drawLabel(s_weaponText, 62.0f, 0.8f, C2D_Color32(230, 235, 236, 255),
-			          C2D_Color32(169, 83, 142, 255), weapon);
-			if (weapon > 0.0f)
-			{
-				const u32 a = (u32)(weapon * 255.0f);
-				drawRect(VIEW_X + 70.0f, VIEW_Y + 50.0f, 240.0f, 5.0f, C2D_Color32(133, 203, 211, a), 0.2f);
-				drawRect(VIEW_X + 71.0f, VIEW_Y + 60.0f, 240.0f, 5.0f, C2D_Color32(68, 119, 110, a), 0.2f);
-			}
+			C2D_ImageTint tint;
+			C2D_AlphaImageTint(&tint, weapon);
+			C2D_DrawImageAt(s_titleBanner, VIEW_X + s_assets->titleX,
+			                VIEW_Y + s_assets->titleY, 0.2f, &tint);
 		}
 
 		/* BlackCover: the screen stays black for the first moments and then lifts. */
@@ -781,6 +741,7 @@ void draw(C3D_RenderTarget* top)
 	}
 
 	drawLetterbox();
+	achievementsDrawPopup();
 	C2D_Flush();
 	C3D_FrameEnd(0);
 }

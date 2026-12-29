@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export Desert's tiles, navigation, parallax, intro and gimmicks."""
 
-import csv
 import json
 import math
 import re
@@ -14,6 +13,7 @@ from PIL import Image
 
 import audit_godot_stage as godot
 import make_stage_assets as stage
+from air_enemy_lighting import PHUNTER, REUSED_CLIPS, bake_enemy_frame, read_enemy_lights
 from make_fire_boss_assets import BossAtlas
 from make_fire_entities_assets import FitAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
@@ -524,6 +524,25 @@ def export_tile_lights(exts, nodes, cells):
                             for rgb in corners)
                 tile_rows.append(row([str(x), str(y), tints]))
         data.append(f"constexpr DesertTileLight desert{layer}Lights[] = {{\n{rows(tile_rows)}\n}};")
+    suns = [nodes[f"FX/{name}"] for name in ("Sun", "Sun2")]
+    texture = suns[0].props["texture"]
+    assert all(sun.props["texture"] == texture for sun in suns)
+    with Image.open(RES / godot.res_path(texture, exts)) as image:
+        width, height = image.size
+        gradient = list(image.convert("L").resize((1, 64), Image.Resampling.BILINEAR).getdata())
+    sun_rows = []
+    for sun in suns:
+        x, y = godot.world_pos(sun, nodes)
+        sx, sy = godot.vec(sun, "scale")
+        geometry = (x, y, width * sx / 2, height * sy / 2, float(sun.props["energy"]))
+        sun_rows.append(row([*map(cpp_float, geometry), sun.props["range_item_cull_mask"]]))
+    masks = [nodes[f"TileMap/{layer}"].props.get("light_mask", "1") for layer in LAYERS]
+    data.extend([
+        "constexpr unsigned desertTerrainLightMasks[] = " + row(masks) + ";",
+        "constexpr unsigned char desertSunGradient[] = " + row(map(str, gradient)) + ";",
+        "struct DesertSun { float x, y, rx, ry, energy; unsigned mask; };",
+        "constexpr DesertSun desertSuns[] = {\n" + rows(sun_rows) + "\n};",
+    ])
     write_header("lights", "\n\n".join(data) + "\n")
     print(f"Desert lights: {len(lamps)} wall lamps and {len(monitors)} monitor halos")
 
@@ -986,14 +1005,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Desert_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine desertIntroLines[] = {{
@@ -1146,6 +1163,23 @@ def pack_aspis_lighting(atlas, steps, clips, ambient):
     return first_rect, [lit_rects[rect] for rect in sorted(lit_rects)]
 
 
+def pack_phunter_appearance(atlas, steps, clips, ambient):
+    select = (RES / "scripts/Menu/stage_select.gd").read_text(encoding="utf-8")
+    level_energy = float(re.search(r"ambient_level = ([\d.]+)\s+if GameManager\.desert_level_complete:", select)[1])
+    scene = read_enemy_lights(RES, PHUNTER, level_energy)
+    names = REUSED_CLIPS[PHUNTER]
+    for suffix in ("LEFT", "RIGHT", "RAW"):
+        def bake(path, clip, frame_index, frame):
+            return bake_enemy_frame(path, clip, frame_index, frame, suffix == "RIGHT", *scene, ambient)
+
+        frames, animations = pack_animations(
+            atlas, {PHUNTER: {clip: f"DESERT_{name}_{suffix}" for clip, name in names.items()}},
+            trim=True, transform=None if suffix == "RAW" else bake)
+        clips.extend((name, start + len(steps), count, loop)
+                     for name, start, count, loop in animations)
+        steps.extend(frames)
+
+
 def export_enemy_atlas(tex3ds, nodes):
     atlas = FitAtlas(511, 1023)
     scenes = {f"scenes/Enemies/{enemy}.tscn": clips for enemy, clips in DESERT_ENEMY_CLIPS.items()}
@@ -1165,22 +1199,23 @@ def export_enemy_atlas(tex3ds, nodes):
     stormer_missile = sprite("assets/sprites/Enemies/ganseki_carrier/missle.png")
     aspis_sand_front = sprite("assets/sprites/Enemies/aspis/frontSand.png")
     aspis_sand_back = sprite("assets/sprites/Enemies/aspis/backSand.png")
+    aspis_head_debris = sprite("assets/sprites/Enemies/aspis/aspisHeadBrokenPart1.png")
+    aspis_body_debris = sprite("assets/sprites/Enemies/aspis/aspisBrokenPart1.png")
+    aspis_small_debris = sprite("assets/sprites/Enemies/aspis/aspisBrokenPart2.png")
 
     data = []
     for enemy in DESERT_ENEMY_CLIPS:
+        if enemy == "aspis":
+            # Aspis overrides EnemyBase's death and spawns these pieces per segment.
+            continue
         script = (RES / f"scripts/Enemies/{enemy}.gd").read_text(encoding="utf-8")
         parts = re.findall(r'broken_part\d+ = "res://([^"]+)"', script)
-        if not parts and enemy == "aspis":
-            parts = [
-                "assets/sprites/Enemies/aspis/aspisHeadBrokenPart1.png",
-                "assets/sprites/Enemies/aspis/aspisBrokenPart1.png",
-                "assets/sprites/Enemies/aspis/aspisBrokenPart2.png",
-            ]
         data.append((enemy, [(sprite(path), 0, -10, 1 if i % 2 == 0 else -1)
                              for i, path in enumerate(parts)]))
 
-    first_aspis_rect, aspis_lit_rects = pack_aspis_lighting(
-        atlas, steps, clips, float(nodes["AmbientLight"].props["energy"]))
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    first_aspis_rect, aspis_lit_rects = pack_aspis_lighting(atlas, steps, clips, ambient)
+    pack_phunter_appearance(atlas, steps, clips, ambient)
     atlas.layout()
     width = max(64, 1 << max(x + w for x, _, w, _ in atlas.rects).bit_length())
     height = max(64, 1 << max(y + h for _, y, _, h in atlas.rects).bit_length())
@@ -1213,6 +1248,9 @@ constexpr int TURN_CANNON_SHOT_RECT = {turn_cannon_shot};
 constexpr int STORMER_MISSILE_RECT = {stormer_missile};
 constexpr int ASPIS_SAND_FRONT_RECT = {aspis_sand_front};
 constexpr int ASPIS_SAND_BACK_RECT = {aspis_sand_back};
+constexpr int ASPIS_HEAD_DEBRIS_RECT = {aspis_head_debris};
+constexpr int ASPIS_BODY_DEBRIS_RECT = {aspis_body_debris};
+constexpr int ASPIS_SMALL_DEBRIS_RECT = {aspis_small_debris};
 constexpr int ASPIS_FIRST_BODY_RECT = {first_aspis_rect};
 constexpr int aspisLitRects[] = {row(map(str, aspis_lit_rects))};
 {debris}

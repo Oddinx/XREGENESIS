@@ -2,6 +2,8 @@
 
 #include <citro2d.h>
 
+#include "sigma_lighting.h"
+
 struct SpriteAnim;
 
 namespace sigma4 {

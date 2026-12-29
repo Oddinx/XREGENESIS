@@ -83,8 +83,8 @@ void drawCaveImage(C2D_Image image, float screenX, float screenY)
 		return;
 	const float worldX = camPixelX + screenX, worldY = camPixelY + screenY;
 	const auto& bounds = darknessBounds();
-	const float cuts[] = { left, std::max(left, std::min(bounds.left - worldX, right)),
-	                       std::max(left, std::min(bounds.right - worldX, right)), right };
+	const auto cut = [&](float x) { return std::max(left, std::min(x - worldX, right)); };
+	const float cuts[] = { left, cut(bounds.left), cut(bounds.right), right };
 	const float texelX = (original.right - original.left) / original.width;
 	const float texelY = (original.top - original.bottom) / original.height;
 	for (int column = 0; column < 3; ++column)
@@ -96,8 +96,9 @@ void drawCaveImage(C2D_Image image, float screenX, float screenY)
 		for (float y = top; y < bottom;)
 		{
 			const float end = column == 1 ? std::min(y + 16.0f, bottom) : bottom;
+			const float bottomY = std::nextafter(worldY + end, worldY + y);
 			const u8 a = caveBackgroundShade(sampleX, worldY + y);
-			const u8 b = caveBackgroundShade(sampleX, std::nextafter(worldY + end, worldY + y));
+			const u8 b = caveBackgroundShade(sampleX, bottomY);
 			const Tex3DS_SubTexture slice = { static_cast<u16>(width), static_cast<u16>(end - y),
 				original.left + x * texelX, original.top - y * texelY,
 				original.left + (x + width) * texelX, original.top - end * texelY };

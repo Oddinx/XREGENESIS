@@ -87,7 +87,7 @@ void collect(const Collectible& item, Player* player)
 	}
 	else if (item.kind == COLLECTIBLE_ETANK)
 	{
-		// item_pickup.gd _etank: stored as GameManager.etank_<level>; the reserve tank is not ported yet.
+		// item_pickup.gd _etank: unlock a reserve tank without adding charge.
 		gameStateCollectEtank(item.id);
 		audioPlaySfx(SFX_POWER_UP);
 	}

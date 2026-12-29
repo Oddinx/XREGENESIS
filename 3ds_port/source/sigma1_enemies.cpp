@@ -5,6 +5,7 @@
 #include "audio.h"
 #include "enemy_catalog.h"
 #include "enemy_system.h"
+#include "game_state.h"
 #include "gameplay_anims.h"
 #include "lighting.h"
 #include "ride_armor.h"
@@ -125,7 +126,7 @@ void punchStage(float left, float top, float right, float bottom, uint32_t* hits
 	}
 }
 
-const rideArmor::StageHooks RIDE_HOOKS = { sigma1::doorActive, damageStage, punchStage, nullptr };
+const rideArmor::StageHooks RIDE_HOOKS = { sigma1::doorActive, damageStage, punchStage, nullptr, nullptr };
 
 const StageEnemySet SET = {
 	.spawns = sigma1EnemySpawns,
@@ -138,7 +139,6 @@ const StageEnemySet SET = {
 	.armorFirst = true,
 	.spawnAllowed = spawnAllowed,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 };
 
 void bindDefs()

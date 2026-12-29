@@ -137,7 +137,9 @@ void drawForestLayer(float posX, float posY, float scrollX, float scrollY, const
 	const float origin = roundf(posX - FOREST_WIDTH * 0.5f - (1.0f - scrollX) * gameview::camPixelX);
 	const float first = origin - floorf((origin + FOREST_WIDTH) / FOREST_WIDTH) * FOREST_WIDTH;
 	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(rgb[0], rgb[1], rgb[2], 255), 1.0f);
+	const unsigned ambient = gameState.lightsEnabled ? TRAIN_TERRAIN_BRIGHTNESS : 255;
+	C2D_PlainImageTint(&tint, C2D_Color32(rgb[0] * ambient / 255, rgb[1] * ambient / 255,
+	                                    rgb[2] * ambient / 255, 255), 1.0f);
 	C2D_SetTintMode(C2D_TintMult);
 	for (float x = first; x < VIEW_WIDTH; x += FOREST_WIDTH)
 	{
@@ -303,14 +305,9 @@ void drawParallax(bool foreground)
 		C2D_SetTintMode(C2D_TintSolid);
 
 		// Background3, Background2, Background1: Scrolling forest layers (follow_viewport = false)
-		const unsigned char trees1NightRgb[3] = {
-			(unsigned char)(TRAIN_TREES1_RGB[0] * 0.7f),
-			(unsigned char)(TRAIN_TREES1_RGB[1] * 0.7f),
-			(unsigned char)(TRAIN_TREES1_RGB[2] * 0.7f),
-		};
 		drawForestLayer(s_trees3X, -87.0f, 0.09f, 0.01f, TRAIN_TREES3_RGB);
 		drawForestLayer(s_trees2X, -50.0f, 0.12f, 0.03f, TRAIN_TREES2_RGB);
-		drawForestLayer(s_trees1X, -13.0f, 0.15f, 0.05f, trees1NightRgb);
+		drawForestLayer(s_trees1X, -13.0f, 0.15f, 0.05f, TRAIN_TREES1_RGB);
 
 		// Background7: PassingTowerBack (follow_viewport = false, scroll_scale = 0 -> world space)
 		const C2D_Image towerBack = artImage(TRAIN_TOWER_BACK_RECT);

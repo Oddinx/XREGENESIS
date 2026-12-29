@@ -53,8 +53,15 @@ void BossAtlas::draw(const SpriteAnim& anim, float x, float y, bool flip, float 
 	const float w = sprite.subtex->width * pose.scale, h = sprite.subtex->height * pose.scale;
 	// Citro2D mirrors the UVs for a negative width, but the pivot is measured
 	// against the positive quad width. A signed pivot shifts a mirrored cel by w.
+	float centerX = std::round(x) + dx * cs - dy * sn;
+	float centerY = std::round(y) + dx * sn + dy * cs;
+	if (snapToPixel && angle == 0.0f)
+	{
+		centerX = std::floor(centerX - w * 0.5f + 0.5f) + w * 0.5f;
+		centerY = std::floor(centerY - h * 0.5f + 0.5f) + h * 0.5f;
+	}
 	const C2D_DrawParams params = {
-		{ std::round(x) + dx * cs - dy * sn, std::round(y) + dx * sn + dy * cs, sign * w, h },
+		{ centerX, centerY, sign * w, h },
 		{ w * 0.5f, h * 0.5f },
 		depth, angle,
 	};
@@ -182,35 +189,6 @@ bool bossHurtPlayer(Player& player, float x, float y, float halfW, float halfH, 
 		return false;
 	playerDamage(&player, damage, x);
 	return true;
-}
-
-int bossShotDamage(const PlayerShot& shot, WeaponId weakness)
-{
-	if (shot.kind == SHOT_NONE)
-		return shot.damage;
-	if (shot.kind == SHOT_HADOUKEN)
-		return 64;
-	if (shot.weapon == WEAPON_BUSTER)
-	{
-		switch (shot.kind)
-		{
-			case SHOT_CHARGE1: return 3;
-			case SHOT_CHARGE2: return gameState.upgradesUnlocked & UPGRADE_BUSTER ? 5 : 4;
-			case SHOT_CHARGE_BEAM: return 5;
-			default: return shot.damage > 2 ? 3 : 2;
-		}
-	}
-	bool charged = shot.pierces;
-	switch (shot.kind)
-	{
-		case SHOT_FIRE_CHARGED: case SHOT_SNOW_CHARGED: case SHOT_AIR_CHARGED:
-		case SHOT_SWAMP_SHIELD: case SHOT_TRAIN_CHARGED: case SHOT_DESERT_CHARGED:
-		case SHOT_WATER_CHARGED: case SHOT_SPACE_SHIELD:
-			charged = true;
-			break;
-		default: break;
-	}
-	return shot.weapon == weakness ? (charged ? 8 : 6) : (charged ? 3 : 2);
 }
 
 void drawBossBody(const BossAtlas& atlas, const SpriteAnim& anim, const BossBody& body, float ox, float oy,

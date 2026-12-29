@@ -159,6 +159,7 @@ void overrideInput(PlayerInput& input, const Player& player)
 	if (s_state.runningIn)
 	{
 		input = {};
+		input.scripted = true;
 		if (s_state.runningInDir > 0)
 			input.right = 1;
 		return;

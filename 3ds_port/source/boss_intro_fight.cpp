@@ -3,11 +3,13 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "achievements.h"
 #include "audio.h"
 #include "boss_intro.h"
 #include "boss_intro_data.h"
 #include "boss_intro_internal.h"
 #include "camera.h"
+#include "collision_rect.h"
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
@@ -136,6 +138,18 @@ void syncTruckSolids()
 	}
 }
 
+void syncBodySolids(bool active)
+{
+	static bool bound;
+	if (!active && !bound)
+		return;
+	bound = active;
+	int slot = MAX_TRUCKS;
+	for (const WorldRect& box : IB_BODY_SOLIDS)
+		propsSetExtraSolid(slot++, active, s_b.x + box.left, s_b.y + box.top,
+		                   s_b.x + box.right, s_b.y + box.bottom, false);
+}
+
 void blowTruck(Truck& truck)
 {
 	truck.life = 0;
@@ -234,7 +248,7 @@ void updateShots(float dt)
 			shot.onGround = true;
 			if (shot.freeTicks == 0)
 			{
-				shot.vx *= 0.2f;
+				shot.vx *= 0.8f; // Godot lerps 20% of the way toward zero on landing.
 				shot.freeTicks = 1;
 			}
 		}
@@ -319,6 +333,7 @@ void updateDying()
 	if (s_b.dyingTicks > finalStart + DYING_TICKS)
 	{
 		s_b.phase = Phase::Done;
+		achievementsUnlock(AchievementId::IntroBoss);
 		audioSetBgm(-1);
 		return;
 	}
@@ -482,11 +497,41 @@ static void tickGuns()
 	}
 }
 
-void fightTick(const Player& player, float dt)
+static void resolveMovingBody(Player& player, float previousX, float previousY)
+{
+	if (player.hp <= 0)
+		return;
+	const auto body = collision::playerRect(player);
+	constexpr float halfWidth = PLAYER_HITBOX_WIDTH * 0.5f;
+	float leftEdge = INFINITY, rightEdge = -INFINITY;
+	for (const WorldRect& solid : IB_BODY_SOLIDS)
+	{
+		if (body.bottom <= s_b.y + solid.top || body.top >= s_b.y + solid.bottom)
+			continue;
+		leftEdge = fminf(leftEdge, s_b.x + solid.left);
+		rightEdge = fmaxf(rightEdge, s_b.x + solid.right);
+	}
+	if (body.right <= leftEdge || body.left >= rightEdge)
+		return;
+	const float previousMid = (leftEdge + rightEdge) * 0.5f + previousX - s_b.x;
+	const float x = player.x <= previousMid ? floorf(leftEdge) - halfWidth : ceilf(rightEdge) + halfWidth;
+	if (worldBoxSolid(x - halfWidth, body.top, x + halfWidth, body.bottom))
+	{
+		s_b.x = previousX;
+		s_b.y = previousY;
+		s_b.vx = s_b.vy = 0.0f;
+	}
+	else
+		player.x = x;
+}
+
+void fightTick(Player& player, float dt)
 {
 	tickAnimations();
 	chooseDirection(player);
+	const float previousX = s_b.x, previousY = s_b.y;
 	moveBody(dt);
+	resolveMovingBody(player, previousX, previousY);
 	animateWheels();
 	tickGuns();
 }

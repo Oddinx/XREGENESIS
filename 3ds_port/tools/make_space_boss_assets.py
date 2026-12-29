@@ -1,7 +1,5 @@
 """Export Stellar Prime's encounter art and verify all animations and arena anchors."""
 
-import csv
-import json
 import math
 import re
 import struct
@@ -234,14 +232,12 @@ def geometry(atlas, frames, clips):
 
 def dialogue():
     blocks = dict(sections((SOURCE / "scripts/Cutscenes/Dialogs/Space_Level/boss.tres").read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     lines = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         block = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', block, re.M)[1]
         line = re.search(r'^text = "([^"]+)"', block, re.M)[1]
-        lines.append(({"stellar": "DLG_STELLAR", "x": "DLG_X"}[speaker], json.dumps(english[line])))
+        lines.append(({"stellar": "DLG_STELLAR", "x": "DLG_X"}[speaker], f"LocKey::{line}"))
     return table_rows(lines)
 
 

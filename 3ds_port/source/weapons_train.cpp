@@ -122,7 +122,7 @@ bool touchTargets(PlayerShot& shot, float fromX, float fromY)
 			touching |= shot.contacts[i] == id;
 		if (!touching || pulse)
 		{
-			const bool boss = hitWeaponTarget(shot, sweep, charged ? 3 : 2, true);
+			const bool boss = hitWeaponTarget(shot, sweep);
 			if (!hit && !sweep.armored)
 				audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 			if (!charged)

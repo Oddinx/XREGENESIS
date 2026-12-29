@@ -61,7 +61,7 @@ struct Boss
 	int idleT, hoverT, blastT, blastActT, shotT, baby1T, baby2T, baby3T;
 	int lavaCdT, lavaT, partT, resumeT;
 	int shotCount, blastDir, dashDir, attackDir, moveTicks, barShown;
-	bool rematch;
+	bool rematch, defeatedBySaber;
 	float spawnX, spawnY, minPlayerX;
 	int bgmTrack;
 };

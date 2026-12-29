@@ -399,14 +399,8 @@ void updateDialogue()
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		clearShots();
-		clearWalls();
-		boss.flashOn = false;
-		enter(Phase::Dormant);
+	if (player.hp <= 0 && boss.phase != Phase::Fight)
 		return;
-	}
 	++boss.ticks;
 	const float x = player.x - TRAIN_PLAYER_ORIGIN_X;
 	switch (boss.phase)
@@ -481,8 +475,8 @@ void trace(BusterSweep& sweep)
 		if (halfW > 0.0f)
 		{
 			const float cy = boss.y + HURT_Y, halfH = HURT_STEM + HURT_RADIUS;
-			sweep.test(boss.x - halfW, cy - halfH, boss.x + halfW, cy + halfH,
-			           BUSTER_TRAIN_BOSS, BOSS_INDEX, boss.invuln > 0);
+			sweep.testBoss(boss.x - halfW, cy - halfH, boss.x + halfW, cy + halfH,
+			               BUSTER_TRAIN_BOSS, BOSS_INDEX, false, boss.invuln > 0);
 		}
 	}
 	if (boss.phase >= Phase::Fight)
@@ -499,27 +493,24 @@ int hp(int index)
 
 int shotDamage(int index, const PlayerShot& shot)
 {
-	if (index != BOSS_INDEX)
+	if (index == BOSS_INDEX)
+		return weaponsBossShotDamage(shot, WEAPON_SWAMP);
+	if (index < SHOT_INDEX_BASE)
 	{
-		// The scrap wall recognizes standard specials, including the 12 HP Desert shot.
+		// TrainBossWall accepts the Buster and standard specials.
 		switch (shot.kind)
 		{
-			case SHOT_FIRE_MAIN: case SHOT_SNOW: return 4;
-			case SHOT_SWAMP: return 6;
-			case SHOT_DESERT: return 12;
-			case SHOT_LEMON: return 2;
-			default: return shot.damage;
+			case SHOT_LEMON:
+				return weaponsBusterBaseDamage(shot.kind);
+			case SHOT_NONE: case SHOT_CHARGE1: case SHOT_CHARGE2: case SHOT_CHARGE_BEAM:
+			case SHOT_FIRE_MAIN: case SHOT_FIRE: case SHOT_SWAMP: case SHOT_SNOW: case SHOT_DESERT:
+			case SHOT_AIR: case SHOT_TRAIN: case SHOT_WATER: case SHOT_SPACE: case SHOT_SPACE_SHARD:
+				return shot.damage;
+			default:
+				return 0;
 		}
 	}
-	const bool charged = shot.kind == SHOT_FIRE_CHARGED || shot.kind == SHOT_SWAMP_SHIELD ||
-	                     shot.kind == SHOT_SNOW_CHARGED || shot.kind == SHOT_DESERT_CHARGED;
-	if (shot.weapon == WEAPON_SWAMP)
-		return charged ? 8 : 6;
-	if (shot.weapon != WEAPON_BUSTER)
-		return charged ? 3 : 2;
-	if (shot.kind == SHOT_CHARGE2)
-		return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-	return shot.kind == SHOT_CHARGE1 || shot.damage > 2 ? 3 : 2;
+	return shot.damage;
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -527,12 +518,15 @@ void hit(int index, int damage, WeaponId weapon)
 	if (index != BOSS_INDEX)
 	{
 		if (index < SHOT_INDEX_BASE)
-			hitWall(index - 1, damage);
+		{
+			if (damage > 0)
+				hitWall(index - 1, damage);
+		}
 		else
 			hitScrap(index - SHOT_INDEX_BASE);
 		return;
 	}
-	if (boss.phase != Phase::Fight || boss.invuln > 0)
+	if (boss.phase != Phase::Fight || (boss.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 	audioPlaySfx(SFX_ENEMY_HIT);
 	cameraShake(2.0f);
@@ -540,7 +534,7 @@ void hit(int index, int damage, WeaponId weapon)
 	if (!boss.hp)
 	{
 		enter(Phase::Dying);
-		animPlay(boss.body, TRB_DYING);
+		animPlay(boss.body, weaponsApplyingSaberHit() ? TRB_DYING_SABER : TRB_DYING);
 		boss.vx = boss.vy = 0.0f;
 		audioStopLoops();
 		return;

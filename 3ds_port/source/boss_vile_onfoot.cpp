@@ -462,12 +462,8 @@ bool startedDying()
 
 void update(Player& player, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		if (g_vile.phase != Phase::Dormant)
-			clearShots();
+	if (player.hp <= 0 && g_vile.phase != Phase::Fight)
 		return;
-	}
 	if (g_vile.phase == Phase::Fight && worldFrozen)
 		return;
 
@@ -589,8 +585,8 @@ void trace(BusterSweep& sweep)
 		return;
 	const float cx = VOF_SPAWN_X + g_vile.damageX;
 	const float cy = VOF_SPAWN_Y + g_vile.damageY;
-	sweep.test(cx - halfW, cy - HURT_HALF_H, cx + halfW, cy + HURT_HALF_H,
-	           BUSTER_VILE_ONFOOT_BOSS, 0, false);
+	sweep.testBoss(cx - halfW, cy - HURT_HALF_H, cx + halfW, cy + HURT_HALF_H,
+	               BUSTER_VILE_ONFOOT_BOSS, 0, false, sweep.saber && g_vile.invuln > 0);
 }
 
 int hp(int)
@@ -600,48 +596,12 @@ int hp(int)
 
 int shotDamage(int, const PlayerShot& shot)
 {
-	// vile_boss.gd: weakness_to_snow = true; enemy_health -= max(ceil(damage_amount - 2), 1).
-	int raw = 2;
-	if (shot.kind == SHOT_NONE)
-		raw = shot.damage;
-	else if (shot.kind == SHOT_HADOUKEN)
-		raw = 64;
-	else if (shot.weapon == WEAPON_SNOW)
-		raw = (shot.kind == SHOT_SNOW_CHARGED || shot.pierces) ? 8 : 6;
-	else if (shot.weapon != WEAPON_BUSTER)
-	{
-		switch (shot.kind)
-		{
-			case SHOT_FIRE_CHARGED:
-			case SHOT_AIR_CHARGED:
-			case SHOT_SWAMP_SHIELD:
-			case SHOT_DESERT_CHARGED:
-			case SHOT_TRAIN_CHARGED:
-			case SHOT_WATER_CHARGED:
-			case SHOT_SPACE_SHIELD:
-				raw = 3;
-				break;
-			default:
-				raw = shot.pierces ? 3 : 2;
-				break;
-		}
-	}
-	else
-	{
-		switch (shot.kind)
-		{
-			case SHOT_CHARGE1: raw = 3; break;
-			case SHOT_CHARGE2: raw = (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4; break;
-			case SHOT_CHARGE_BEAM: raw = 5; break;
-			default: raw = shot.damage > 2 ? 3 : 2; break;
-		}
-	}
-	return std::max(raw - 2, 1);
+	return std::max(weaponsBossShotDamage(shot, WEAPON_SNOW) - 2, 1);
 }
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (g_vile.phase != Phase::Fight || g_vile.invuln > 0)
+	if (g_vile.phase != Phase::Fight || (g_vile.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 
 	g_vile.hp = g_vile.hp > damage ? g_vile.hp - damage : 0;
@@ -665,7 +625,7 @@ void hit(int, int damage, WeaponId weapon)
 	{
 		disableShotsDamage();
 		g_vile.animPlaying = false;
-		playBody(VOF_DYING);
+		playBody(weaponsApplyingSaberHit() ? VOF_DYING_SABER : VOF_DYING);
 		audioStopLoops();
 		setPhase(Phase::Dying);
 	}

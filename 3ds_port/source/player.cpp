@@ -23,9 +23,11 @@
 #include "boss_beeblader.h"
 #include "game_state.h"
 #include "player.h"
+#include "player_afterimage.h"
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "weapons_zero.h"
 
 #include "player_internal.h"
 #include "player_hadouken.h"
@@ -40,8 +42,17 @@ void playerReset(Player* p)
 	              stage ? (float)stage->spawnY : 0.0f);
 }
 
+static void initPlayerMovement(Player& player)
+{
+	player.dashArmed = player.jumpPossible = 1;
+	player.canAirJump = gameStateIsZeroActive() || (gameState.upgradesUnlocked & UPGRADE_LEG2) != 0;
+	player.wallDir = 1;
+	player.state = player.onGround ? PLAYER_IDLE : PLAYER_FALL;
+}
+
 void playerResetAt(Player* p, float x, float y)
 {
+	playerAfterimagesReset();
 	memset(p, 0, sizeof(*p));
 	p->x = x;
 	p->y = y;
@@ -58,13 +69,36 @@ void playerResetAt(Player* p, float x, float y)
 			p->y -= 1.0f;
 		p->onGround = standsOnGround(p);
 	}
-	p->dashArmed = 1;
-	p->jumpPossible = 1;
-	p->canAirJump = (gameState.upgradesUnlocked & UPGRADE_LEG2) != 0;
-	p->wallDir = 1;
-	p->state = p->onGround ? PLAYER_IDLE : PLAYER_FALL;
+	initPlayerMovement(*p);
 	playerHadoukenReset();
 	playerEffectsInit();
+}
+
+bool playerCanSwapCharacter(const Player& player)
+{
+	return player.hp > 0 && player.state == PLAYER_IDLE && player.onGround &&
+	       !player.hurtTimer && !player.ladder && !player.jumping && !player.wallSliding &&
+	       !player.pushingOff && !player.wallJumpWait && !player.dashing && !player.dashEndTimer &&
+	       !player.zeroLowProfile && !player.punchTicks && !player.punchRecovery &&
+	       !player.kickActive && !player.kickRecovery && !player.hadoukenTicks &&
+	       (!gameStateIsZeroActive() || !weaponsZero::saberPose());
+}
+
+void playerResetForSwap(Player& player, int hp)
+{
+	playerAfterimagesReset();
+	Player incoming = {};
+	incoming.x = player.x;
+	incoming.y = player.y;
+	incoming.facing = player.facing;
+	incoming.onGround = player.onGround;
+	incoming.onLeftWall = player.onLeftWall;
+	incoming.onRightWall = player.onRightWall;
+	incoming.invulnTimer = player.invulnTimer;
+	incoming.maxHp = player.maxHp;
+	incoming.hp = hp;
+	initPlayerMovement(incoming);
+	player = incoming;
 }
 
 void playerHeal(Player* p, int amount)
@@ -78,6 +112,9 @@ void playerHeal(Player* p, int amount)
 
 void playerStartDeath(Player* p)
 {
+	playerAfterimagesReset();
+	if (gameStateIsZeroActive())
+		weaponsZero::cancel();
 	audioSetChargeLoop(false);
 	p->hp = 0;
 	p->deathTimer = PLAYER_DEATH_TICKS;
@@ -96,7 +133,11 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 	    p->kickActive || p->kickRecovery || p->hp <= 0 || dmg <= 0)
 		return false;
 
-	if (gameState.upgradesUnlocked & UPGRADE_CHEST)
+	const bool zero = gameStateIsZeroActive();
+	if (zero && weaponsZero::diveProtected())
+		return false;
+	const bool chestArmor = !zero && (gameState.upgradesUnlocked & UPGRADE_CHEST) != 0;
+	if (chestArmor)
 	{
 		dmg = (int)lroundf(dmg * 0.5f);
 		if (dmg < 1)
@@ -105,6 +146,7 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 	audioSetChargeLoop(false);
 	audioPlaySfx(SFX_HURT);
 	p->hp -= dmg;
+	const bool wasClimbing = p->ladder != 0;
 	p->ladder = 0;
 	p->shooting = p->shootTimer = 0;
 	p->hadoukenTicks = 0;
@@ -115,11 +157,21 @@ bool playerDamage(Player* p, int dmg, float sourceX)
 		return true;
 	}
 
-	const bool chestArmor = (gameState.upgradesUnlocked & UPGRADE_CHEST) != 0;
 	p->state = PLAYER_HURT;
-	p->hurtTimer = chestArmor ? 12 : PLAYER_HURT_FRAMES;
-	p->invulnTimer = PLAYER_INVULN_FRAMES;
-	if (!chestArmor)
+	p->hurtTimer = chestArmor ? 12 : PLAYER_HURT_FRAMES; // Zero also uses 0.4 s.
+	p->invulnTimer = PLAYER_INVULN_FRAMES; // 0.4 s of hurt plus 1.5 s.
+	if (zero)
+	{
+		weaponsZero::cancel();
+		// player_zero.gd only applies horizontal recoil in PvP.
+		p->vx = 0.0f;
+		p->vy = wasClimbing ? 0.0f : PLAYER_KNOCKBACK_Y;
+		p->onGround = 0;
+		p->jumpPossible = 1;
+		p->zeroDashBuffer = p->zeroFallDelay = 0;
+		p->zeroAirJump = false;
+	}
+	else if (!chestArmor)
 	{
 		int hitDirection = sourceX == p->x ? p->facing : (sourceX > p->x ? 1 : -1);
 		p->vx = -hitDirection * PLAYER_KNOCKBACK_X;
@@ -142,6 +194,8 @@ void playerKill(Player* p, float sourceX)
 	p->punchTicks = p->punchRecovery = 0;
 	p->kickActive = false;
 	p->kickRecovery = p->kickLandTimer = 0;
+	if (gameStateIsZeroActive())
+		weaponsZero::cancel();
 	playerDamage(p, p->maxHp, sourceX);
 }
 
@@ -202,7 +256,7 @@ static void tickTimers(Player* p, const PlayerInput* input, int dir)
 		p->facing = dir;
 }
 
-static void applyGravity(Player* p, float dt)
+static void applyGravity(Player* p, float dt, bool zero)
 {
 	/* ---------------------------------------------------------------- */
 	/* 1. the gravity                                                    */
@@ -226,8 +280,15 @@ static void applyGravity(Player* p, float dt)
 	}
 	else if (p->wallSliding)
 	{
-		p->vy = PLAYER_WALLDRAG_SPEED;
+		// startWallDragTimer holds the player in place for 0.14 s.
+		constexpr int WALL_DRAG_PAUSE_TICKS = 9;
+		p->vy = p->wallSlideTimer < WALL_DRAG_PAUSE_TICKS ? 0.0f : PLAYER_WALLDRAG_SPEED;
 		p->falling = 0;
+	}
+	else if (zero && p->zeroFallDelay > 0)
+	{
+		--p->zeroFallDelay;
+		p->falling = 1;
 	}
 	else
 	{
@@ -238,36 +299,40 @@ static void applyGravity(Player* p, float dt)
 	}
 }
 
-static void updateJump(Player* p, const PlayerInput* input, int dir)
+static void updateJump(Player* p, const PlayerInput* input, int dir, bool zero)
 {
-	const bool legUpgraded = (gameState.upgradesUnlocked & UPGRADE_LEG2) != 0;
-	if (legUpgraded && (p->onGround || p->onLeftWall || p->onRightWall))
+	const bool canDoubleJump = zero || (gameState.upgradesUnlocked & UPGRADE_LEG2) != 0;
+	if (canDoubleJump && (p->onGround || p->onLeftWall || p->onRightWall))
 		p->canAirJump = true;
 	const bool jumpRequested = input->jumpPressed || p->jumpBuffer > 0;
 	// RayCastUp3/4 reach 36 px above the feet in player.tscn.
 	constexpr float AIR_JUMP_HEADROOM = 36.0f - PLAYER_HITBOX_HEIGHT;
-	const bool airJump = legUpgraded && p->canAirJump && !p->onGround &&
-	                     jumpRequested && p->jumpPossible && !p->wallJumpWait &&
-	                     !worldBoxSolid(p->x - PLAYER_HITBOX_WIDTH * 0.5f, p->y - PLAYER_HITBOX_HEIGHT - AIR_JUMP_HEADROOM,
-	                                    p->x + PLAYER_HITBOX_WIDTH * 0.5f, p->y - PLAYER_HITBOX_HEIGHT);
+	const bool airJumpReady = canDoubleJump && p->canAirJump && !p->onGround && !p->wallJumpWait;
+	const bool clearAbove = !jumpRequested || !p->jumpPossible || (!zero && !airJumpReady) ||
+	                        !worldBoxSolid(p->x - PLAYER_HITBOX_WIDTH * 0.5f,
+	                                       p->y - PLAYER_HITBOX_HEIGHT - AIR_JUMP_HEADROOM,
+	                                       p->x + PLAYER_HITBOX_WIDTH * 0.5f,
+	                                       p->y - playerBodyHeight(*p));
+	const bool airJump = airJumpReady && jumpRequested && p->jumpPossible && clearAbove;
+	int wallKickDirection = 0;
+	if (jumpRequested && !p->onGround && !p->dashing && p->wallJumpCool == 0 && !p->wallJumpWait)
+	{
+		if (!zero)
+			wallKickDirection = playerWallKickDirection(*p);
+		else if (p->onLeftWall || p->onRightWall || p->wallCoyote > 0)
+			wallKickDirection = p->wallDir;
+	}
 	/* ---------------------------------------------------------------- */
 	/* 2. the jump                                                       */
 	/* ---------------------------------------------------------------- */
-	if ((input->jumpPressed || p->jumpBuffer > 0) && !p->onGround &&
-	    !p->dashing &&
-	    p->wallJumpCool == 0 && !p->wallJumpWait &&
-	    (p->onLeftWall || p->onRightWall || p->wallCoyote > 0))
+	if (wallKickDirection != 0)
 	{
-		/* The jump off a wall.  X comes to a standstill and hangs in
-		 * the air for the frames of the kick, before he leaves the
-		 * wall.  The original game holds him there for six frames, but
-		 * three frames answer the button right away, which the climb
-		 * along a wall needs. */
+		/* The kick pose starts immediately. The launch follows six ticks later. */
 		p->vx = 0.0f;
 		p->vy = 0.0f;
 		p->wallJumpWait = 1;
 		p->wallJumpTimer = PLAYER_WALL_JUMP_KICK_FRAMES;
-		p->wallJumpDir = p->wallDir;
+		p->wallJumpDir = wallKickDirection;
 		p->wallCoyote = 0;
 		p->pushingOff = 0;
 		p->wallSliding = 0;
@@ -275,12 +340,14 @@ static void updateJump(Player* p, const PlayerInput* input, int dir)
 		p->falling = 0;
 		p->jumpPossible = 0;
 		p->jumpBuffer = 0;
+		p->zeroAirJump = false;
 		/* X turns to the wall he jumps off. */
 		p->facing = -p->wallJumpDir;
 		/* The sparks of the wall that X kicks off.  The kick of the wall
 		 * jump has no smoke: the smoke of the wall only runs down the
 		 * wall while X slides down it. */
-		spawnWallSpark(p, p->y - 16.0f);
+		if (zero || playerWallKickTouchesAtSpark(*p, wallKickDirection))
+			spawnWallSpark(p, p->y - 16.0f);
 	}
 	else if (p->wallJumpWait)
 	{
@@ -345,7 +412,7 @@ static void updateJump(Player* p, const PlayerInput* input, int dir)
 				p->vx = 0.0f;
 		}
 	}
-	else if ((input->jumpPressed || p->jumpBuffer > 0) && p->jumpPossible &&
+	else if (jumpRequested && p->jumpPossible && (!zero || clearAbove) &&
 	         (p->onGround || airJump || (gameState.debugInfJump && input->jumpPressed)))
 	{
 		if (airJump)
@@ -353,6 +420,7 @@ static void updateJump(Player* p, const PlayerInput* input, int dir)
 			p->canAirJump = false;
 			spawnAirJumpSpark(p);
 		}
+		p->zeroAirJump = zero && airJump;
 		p->pushingOff = 0;
 		p->jumping = 1;
 		p->falling = 0;
@@ -375,18 +443,11 @@ static void updateJump(Player* p, const PlayerInput* input, int dir)
 		}
 	}
 
-	/* The jump is cut short when the button is let go.  A jump off a
-	 * wall is not cut short while X is still pushed off the wall, and it
-	 * is cut short much later than the jump from the floor: the cut of
-	 * the original game would kill the wall jump right after the push off
-	 * the wall, and a short touch of the button would not lift X at all.
-	 */
+	/* Both jumps share the release cap once the forced push ends. */
 	if (p->jumping && !input->jumpHeld && !p->pushingOff && !p->wallJumpWait &&
-	    p->vy < (p->fromWall ? PLAYER_WALL_JUMP_EARLY_CAP
-	                          : PLAYER_EARLY_CAP_RELEASE))
+	    p->vy < PLAYER_EARLY_CAP_RELEASE)
 	{
-		p->vy = (p->fromWall ? PLAYER_WALL_JUMP_EARLY_CAP
-		                      : PLAYER_EARLY_CAP_RELEASE);
+		p->vy = PLAYER_EARLY_CAP_RELEASE;
 	}
 }
 
@@ -418,7 +479,7 @@ static void updateSideways(Player* p, int dir)
 	}
 }
 
-static void updateWallSlide(Player* p, const PlayerInput* input)
+static void updateWallSlide(Player* p, const PlayerInput* input, bool zero)
 {
 	/* ---------------------------------------------------------------- */
 	/* 4. the slide down a wall                                          */
@@ -439,8 +500,8 @@ static void updateWallSlide(Player* p, const PlayerInput* input)
 				/* the slide starts from a standstill */
 				p->vy = 0.0f;
 				p->jumping = 0;
-				/* the sparks of the wall that X grabs */
-				spawnWallSpark(p, p->y - 18.0f);
+				if (zero)
+					spawnWallSpark(p, p->y - 18.0f);
 				p->wallStartY = 9999.0f;
 				p->wallSmokeCool = 0;
 			}
@@ -464,6 +525,10 @@ static void updateWallSlide(Player* p, const PlayerInput* input)
 		}
 		else if (p->wallSliding && !p->onGround)
 		{
+			// Godot turns X away if the initial contact pose has already played.
+			constexpr int WALL_DRAG_CONTACT_TICKS = 3; // wallDrag frame 0 is 50 ms.
+			if (!zero && !input->left && !input->right && p->wallSlideTimer >= WALL_DRAG_CONTACT_TICKS)
+				p->facing = -p->facing;
 			p->wallSliding = 0;
 			p->wallDragCool = PLAYER_WALL_DRAG_COOLDOWN_FRAMES;
 			p->pushingOff = 0;
@@ -471,10 +536,9 @@ static void updateWallSlide(Player* p, const PlayerInput* input)
 	}
 }
 
-static bool canStartAirDash(const Player& player)
+bool playerCanStartAirDash(const Player& player)
 {
-	if (player.onGround || player.dashJump || player.wallJumpWait ||
-	    !(gameState.upgradesUnlocked & UPGRADE_LEG))
+	if (player.onGround || player.dashJump || player.wallJumpWait)
 		return false;
 	// The two far wall rays in player.tscn check near the feet and the head.
 	constexpr float PROBE = 20.0f;
@@ -492,7 +556,7 @@ static void updateDash(Player* p, const PlayerInput* input, int dir)
 	constexpr int AIR_DASH_FRAMES = 22; // player.gd uses 0.36 s in the air.
 	if (input->dashPressed && p->dashArmed && !p->dashing && p->dashEndTimer == 0 && !p->pushingOff)
 	{
-		const bool air = canStartAirDash(*p);
+		const bool air = (gameState.upgradesUnlocked & UPGRADE_LEG) && playerCanStartAirDash(*p);
 		if (air || (p->onGround && !p->jumping && !p->falling))
 		{
 			p->dashing = 1;
@@ -509,7 +573,10 @@ static void updateDash(Player* p, const PlayerInput* input, int dir)
 				spawnAirDashSpark(p);
 			}
 			else
+			{
+				spawnDashSpark(p);
 				spawnDashSmoke(p);
+			}
 		}
 	}
 
@@ -659,6 +726,7 @@ static void updateState(Player* p)
 
 void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLocked)
 {
+	const bool zero = gameStateIsZeroActive();
 	// Save last frame's feet for the sweep before applying this frame's lift carry.
 	float prevFeetY = p->y;
 	if (p->onGround && p->hp > 0)
@@ -688,6 +756,13 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 		p->dashing = p->dashOffEdge = p->wallSliding = p->pushingOff = p->wallJumpWait = 0;
 		p->dashTimer = p->dashAnimTimer = p->dashEndTimer = p->landTimer = 0;
 		p->jumpBuffer = p->wallCoyote = p->shooting = p->shootTimer = 0;
+		if (zero)
+		{
+			weaponsZero::cancelSaber();
+			p->zeroDashBuffer = p->zeroFallDelay = 0;
+			p->zeroAirJump = false;
+			playerZeroUpdateProfile(*p);
+		}
 		if (p->hurtTimer > 0)
 			--p->hurtTimer;
 		moveAndCollide(p, dt, wasOnGround, prevFeetY);
@@ -698,6 +773,8 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 	if (p->hurtTimer > 0)
 	{
 		p->hurtTimer--;
+		if (zero)
+			playerZeroUpdateProfile(*p);
 		p->vy = fminf(p->vy + PLAYER_GRAVITY * dt, PLAYER_MAX_FALL_SPEED);
 		moveAndCollide(p, dt, wasOnGround, prevFeetY);
 		p->state = PLAYER_HURT;
@@ -710,24 +787,44 @@ void playerUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLo
 		dir = -1;
 
 	tickTimers(p, input, dir);
-	if (playerUpdatePunch(*p, *input, dt, wasOnGround, prevFeetY))
-		return;
-	if (playerUpdateKick(*p, *input, dt, wasOnGround, prevFeetY))
-		return;
-	if (playerUpdateHadouken(*p, *input, dt, wasOnGround, prevFeetY))
+	PlayerInput zeroMovement;
+	if (zero)
+	{
+		zeroMovement = *input;
+		weaponsZero::prepare(*p, zeroMovement, dir);
+		input = &zeroMovement;
+		dir = input->right ? 1 : input->left ? -1 : 0;
+	}
+	if (!zero && (playerUpdatePunch(*p, *input, dt, wasOnGround, prevFeetY) ||
+	              playerUpdateKick(*p, *input, dt, wasOnGround, prevFeetY) ||
+	              playerUpdateHadouken(*p, *input, dt, wasOnGround, prevFeetY)))
 		return;
 	if (ladderUpdate(*p, *input, dt))
 	{
+		p->zeroAirJump = false;
+		p->zeroDashBuffer = p->zeroFallDelay = 0;
 		if (!p->ladder)
 			updateState(p);
 		return;
 	}
-	applyGravity(p, dt);
-	updateJump(p, input, dir);
+	applyGravity(p, dt, zero);
+	updateJump(p, input, dir, zero);
 	updateSideways(p, dir);
-	updateWallSlide(p, input);
-	updateDash(p, input, dir);
+	updateWallSlide(p, input, zero);
+	if (zero)
+	{
+		playerZeroDash(*p, *input, dir);
+		playerZeroUpdateProfile(*p);
+		weaponsZero::applySaberMotion(*p);
+	}
+	else
+		updateDash(p, input, dir);
 
 	moveAndCollide(p, dt, wasOnGround, prevFeetY);
+	if (zero)
+		weaponsZero::afterMove(*p);
+	// Godot starts FALL_DELAY (0.03 s) whenever Zero leaves the floor, including jumps.
+	if (zero && wasOnGround && !p->onGround)
+		p->zeroFallDelay = 2;
 	updateState(p);
 }

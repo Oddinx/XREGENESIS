@@ -2,8 +2,11 @@
 
 #include "audio.h"
 #include "camera.h"
+#include "game_state.h"
+#include "stage_manager.h"
 #include "props.h"
 #include "snow_enemy_internal.h"
+#include "weapons.h"
 
 namespace snow { namespace enemies {
 namespace {
@@ -86,10 +89,10 @@ bool onHit(Enemy& e)
 {
 	if (e.hp > 0)
 		return false;
-	animPlay(e.anim, WOLF_DYING);
+	animPlay(e.anim, weaponsApplyingSaberHit() ? WOLF_DYING_SABER : WOLF_DYING);
 	e.deathTimer = DYING_TICKS;
 	e.state = 2;
-	vfxSpawnExplosion(e.x, e.y - 25.0f);
+	enemySpawnDeathBursts(e.x, e.y);
 	return true;
 }
 
@@ -97,6 +100,8 @@ void updateDying(Enemy& e, float dt)
 {
 	enemyMoveWalker(e.x, e.y, e.vy, e.grounded, e.dir, 0.0f, dt, BODY, false);
 	advance(e.anim);
+	if ((DYING_TICKS - e.deathTimer) % ENEMY_DEATH_BURST_TICKS == 0)
+		enemySpawnDeathBursts(e.x, e.y);
 }
 
 void initBlock(Enemy& e, const Player&)
@@ -169,8 +174,20 @@ const EnemyDef WOLF_DEF = {
 	.hurtBox = [](const Enemy& e) { return EnemyHurtBox{ e.x, e.y - 29.5f, 21.0f, 27.5f }; },
 	.onHit = onHit,
 	.debris = [](const Enemy& e) { debris(e, wolfDebris); },
-	.draw = [](const Enemy& e, const EnemyDrawCtx& c) { drawClip(e.anim, c.x, c.y - 36.0f, e.dir > 0, c.tint); },
-	.drawMargin = 64.0f, .blinkWhenDying = true, .weakToFire = true,
+	.draw = [](const Enemy& e, const EnemyDrawCtx& c) {
+		const bool fortress = stageManagerCurrent() == STAGE_SIGMA2;
+		const bool snowStage = stageManagerCurrent() == STAGE_SNOW;
+		C2D_Image litFrame = {};
+		if ((fortress || snowStage) && gameState.lightsEnabled)
+		{
+			const int step = clips[e.anim.id].start + e.anim.frame - wolfStepStart;
+			const int rect = fortress ? sigma2WolfRects[step] : snowWolfRects[step];
+			if (rect >= 0)
+				litFrame = image(rect);
+		}
+		drawClip(e.anim, c.x, c.y - 36.0f, e.dir > 0, c.tint, litFrame, fortress);
+	},
+	.drawMargin = 64.0f, .blinkWhenDying = true, .weakToFire = true, .sceneDeathExplosion = true,
 };
 
 const EnemyDef WOLF_BLOCK_DEF = {
@@ -182,6 +199,7 @@ const EnemyDef WOLF_BLOCK_DEF = {
 	},
 	.draw = drawBlock,
 	.drawMargin = 48.0f, .explodeOnContact = true, .noDrop = true,
+	.customDeathDebris = true,
 };
 
 } }

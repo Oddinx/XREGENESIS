@@ -8,6 +8,7 @@ import audit_godot_stage as godot
 from godot_timeline import numbers, property_value
 from make_fire_boss_assets import BossAtlas
 from make_game_ending_assets import credit_font, label_line, table, wrap_lines
+from make_loc_assets import PORT_LABELS
 from make_sigma_boss_assets import resource, scene_resources
 from make_swamp_stage_assets import cpp_float
 from make_train_boss_assets import add_image, sprite_animation_specs
@@ -132,14 +133,14 @@ def label_art(atlas, nodes, exts, resources, slot_count):
         english = {row['key']: row['en'] for row in csv.DictReader(source)}
     data = []
 
-    def add(name, path, key, *, literal=False, warning=False, y_override=None):
+    def add(name, path, key, *, warning=False, y_override=None):
         node = nodes[path]
         x, y = position(nodes, path)
         width, height = size(node)
         font, top, bottom, color, shadow = label_style(node, resources, exts)
         if warning:
             color, shadow = (255, 76, 56, 255), (130, 0, 19, 255)
-        text = key if literal else english[key].strip()
+        text = english[key].strip() if key in english else PORT_LABELS[key][0]
         lines = wrap_lines(text, font, width)
         line_height = sum(font.getmetrics()) + top + bottom
         stride = line_height + int(node.props.get('theme_override_constants/line_spacing', 0))
@@ -157,7 +158,10 @@ def label_art(atlas, nodes, exts, resources, slot_count):
             left = x + width - font.getlength(line) if alignment == '2' else x
             data.append(label_line(atlas, font, line, color, shadow, left, y + i * stride,
                                    width if alignment == '1' else 0))
-        return f'constexpr SlotLabel {name} = {{ {first}, {len(data) - first} }};\n'
+        align = {'1': 'Center', '2': 'Right'}.get(alignment, 'Left')
+        rgba = int.from_bytes(bytes(color), 'little')
+        return (f'constexpr SlotLabel {name} = {{ {first}, {len(data) - first}, LocKey::{key}, '
+                f'{x}, {y}, {width}, LabelAlign::{align}, 0x{rgba:08X}u }};\n')
 
     for name, path, key in (
         ('TitleSlots', 'SlotSelection/Title', 'selectSaveSlot'), ('TitleDifficulty', 'SlotSelection/Title', 'selectDifficulty'),
@@ -169,13 +173,13 @@ def label_art(atlas, nodes, exts, resources, slot_count):
         yield add(f'slot{name}', path, key)
     yield add('slotResetConfirm', 'SlotSelection/Slot', 'optionsResetConfirm', warning=True)
     for name, message, y in (
-        ('Locked', 'MODE UNAVAILABLE ON 3DS', 192),
-        ('DifficultyNotice', 'DIFFICULTY RULES PENDING ON 3DS', 186),
-        ('ReadError', 'SAVE FILE COULD NOT BE READ', 188),
-        ('WriteError', 'SAVE FILE COULD NOT BE WRITTEN', 199),
-        ('ResetError', 'SAVE FILE COULD NOT BE RESET', 199),
+        ('Locked', 'modeUnavailable', 192),
+        ('DifficultyNotice', 'difficultyPending', 186),
+        ('ReadError', 'saveReadError', 188),
+        ('WriteError', 'saveWriteError', 199),
+        ('ResetError', 'saveResetError', 199),
     ):
-        yield add(f'slot{name}', 'SaveInfo/ModeInfo', message, literal=True, warning=True, y_override=y)
+        yield add(f'slot{name}', 'SaveInfo/ModeInfo', message, warning=True, y_override=y)
 
     groups = (
         ('slotNames', 'SlotSelection/Slot', [f'saveSlot{i}' for i in range(1, slot_count + 1)]),

@@ -36,7 +36,6 @@ const StageEnemySet SET = {
 	.shots = s_shots,
 	.armorFirst = true,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 	.drawOverride = drawReusedEnemy,
 };
 

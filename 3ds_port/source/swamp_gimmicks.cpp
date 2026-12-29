@@ -5,10 +5,12 @@
 #include "audio.h"
 #include "box_hit.h"
 #include "enemy_system.h"
+#include "game_state.h"
 #include "pickups.h"
 #include "props.h"
 #include "stage.h"
 #include "swamp_gimmicks_data.h"
+#include "swamp_stage.h"
 #include "tex_loader.h"
 #include "weapons.h"
 
@@ -342,11 +344,19 @@ void drawBack(float ox, float oy)
 {
 	C2D_ImageTint flash;
 	C2D_PlainImageTint(&flash, C2D_Color32(120, 140, 255, 255), 0.6f);
+	const bool lights = gameState.lightsEnabled;
+	const u8 brightness = ambientBrightness();
+	C2D_ImageTint ambient;
+	C2D_PlainImageTint(&ambient, C2D_Color32(brightness, brightness, brightness, 255), 1.0f);
 	for (int i = 0; i < JETS; ++i)
 	{
 		const auto& jet = s_jets[i];
 		const float y = jets[i].y + jet.offset;
-		drawFrame(PLATFORM_RECT, jets[i].x, y, ox, oy);
+		if (lights)
+			C2D_SetTintMode(C2D_TintMult);
+		drawFrame(PLATFORM_RECT, jets[i].x, y, ox, oy, lights ? &ambient : nullptr);
+		if (lights)
+			C2D_SetTintMode(C2D_TintSolid);
 		drawAnim(jet.lights, jets[i].x + JET_LIGHT_SPRITE.x, y + JET_LIGHT_SPRITE.y, ox, oy);
 		drawAnim(jet.flame, jets[i].x + JET_SPRITE.x, y + JET_SPRITE.y, ox, oy);
 	}
@@ -355,8 +365,18 @@ void drawBack(float ox, float oy)
 		const auto& pump = s_pumps[i];
 		if (pump.health.hp <= 0 && (!pump.health.dying || (pump.health.dying / PUMP_FLASH_TICKS) % 2))
 			continue;
-		drawAnim(pump.animation, pumps[i].x + PUMP_SPRITE.x, pumps[i].y + PUMP_SPRITE.y, ox, oy,
-		         pump.health.flash && !pump.health.dying ? &flash : nullptr);
+		auto animation = pump.animation;
+		const C2D_ImageTint* tint = pump.health.flash && !pump.health.dying ? &flash : nullptr;
+		if (lights && !pump.health.dying)
+			animation.id = PUMP_LIT;
+		if (lights && pump.health.dying)
+		{
+			C2D_SetTintMode(C2D_TintMult);
+			tint = &ambient;
+		}
+		drawAnim(animation, pumps[i].x + PUMP_SPRITE.x, pumps[i].y + PUMP_SPRITE.y, ox, oy, tint);
+		if (tint == &ambient)
+			C2D_SetTintMode(C2D_TintSolid);
 	}
 }
 

@@ -23,7 +23,6 @@ ANIMATIONS = {
     "scenes/FX/bee_blader_big_shot.tscn": {
         "straight": "BEE_SHOT_STRAIGHT", "angled": "BEE_SHOT_ANGLED",
     },
-    "scenes/Objects/bridge_part_long.tscn": {"broken": "BEE_BRIDGE_BROKEN"},
 }
 
 

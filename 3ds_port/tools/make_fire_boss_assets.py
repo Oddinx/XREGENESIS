@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+import audit_godot_stage as godot
 from make_beeblader_assets import numbers
-from make_fire_entities_assets import FitAtlas
+from make_fire_entities_assets import FitAtlas, LEVEL, light_enemy_fragments
 from make_gameplay_assets import ATLAS_SIZE, ROOT, SOURCE, pack_animations, sections, table_rows
 from make_stage_assets import find_devkitpro, find_tex3ds
 
@@ -27,7 +28,7 @@ ANIMATIONS = {
         "teleportIn": "FB_TELEPORT_IN", "teleportInHover": "FB_TELEPORT_IN_HOVER",
         "teleportOut": "FB_TELEPORT_OUT", "teleportOutHover": "FB_TELEPORT_OUT_HOVER",
         "teleportOutWall": "FB_TELEPORT_OUT_WALL", "teleportWallIn": "FB_TELEPORT_WALL_IN",
-        "dying": "FB_DYING",
+        "dying": "FB_DYING", "dyingSaber": "FB_DYING_SABER",
     },
     "scenes/Enemies/Fire_Boss/fire_baby.tscn": {"spawn": "FB_BABY_SPAWN", "walking": "FB_BABY_WALK"},
     "scenes/FX/fire_level/fire_blast.tscn": {"default": "FB_BLAST"},
@@ -50,8 +51,6 @@ LAVA_SOURCE_COORDS = ((0, 17), (1, 17), (2, 17), (0, 18), (1, 18), (2, 18),
 # and ~1.55x across the upper dark crust where the gradient tapers off.
 LAVA_CREST_BOOST = (1.55, 1.40, 1.25)
 LAVA_BODY_BOOST = (2.00, 1.92, 1.95)
-# BrokenPart uses light_mask = 2 under the Fire Stage AmbientLight, like the fire entity debris.
-DEBRIS_SCALE = 0.55
 # The 11 FX/lava.tscn gimmicks sit 32 px apart from x = -160 to 160, 27 px below the lava origin.
 LAVA_FX_COUNT = 11
 LAVA_FX_STEP = 32
@@ -60,13 +59,16 @@ LAVA_FX_Y = 27
 class BossAtlas(FitAtlas):
     """MaxRects (Best-Short-Side-Fit) packer for boss atlases."""
 
-    def layout(self, *, bounds=None):
+    def layout(self, *, bounds=None, padding=0):
+        if padding:
+            self.image.paste((0, 0, 0, 0), (0, 0, *self.image.size))
         order = sorted(range(len(self.images)),
                        key=lambda i: (-max(self.images[i].size), -self.images[i].width * self.images[i].height))
         width, height = bounds or (ATLAS_SIZE, ATLAS_SIZE)
         free = [(0, 0, width, height)]
         for i in order:
-            w, h = self.images[i].size
+            iw, ih = self.images[i].size
+            w, h = iw + padding * 2, ih + padding * 2
             best = None
             for fx, fy, fw, fh in free:
                 if fw >= w and fh >= h:
@@ -77,8 +79,8 @@ class BossAtlas(FitAtlas):
                 raise ValueError(f"Sprites exceed the {width}x{height} atlas")
             _, x, y = best
             assert x >= 0 and y >= 0 and x + w <= width and y + h <= height
-            self.rects[i] = (x, y, w, h)
-            self.image.paste(self.images[i], (x, y))
+            self.rects[i] = (x + padding, y + padding, iw, ih)
+            self.image.paste(self.images[i], (x + padding, y + padding))
             next_free = []
             for fx, fy, fw, fh in free:
                 if x >= fx + fw or x + w <= fx or y >= fy + fh or y + h <= fy:
@@ -293,7 +295,6 @@ def pack_mouth(atlas, frames, animations):
 
 def main():
     atlas = BossAtlas()
-    dark = set()
     frames, animations = pack_animations(atlas, ANIMATIONS, trim=True)
     pack_mouth(atlas, frames, animations)
 
@@ -304,8 +305,6 @@ def main():
     for name in BROKEN_PARTS:
         with Image.open(fb / f"{name}.png") as src:
             part_rects.append(atlas.add(src.convert("RGBA")))
-    dark.add(tank_rect)
-    dark.update(part_rects)
     with Image.open(SPRITES / "Enemies/vile/fireTrail.png") as src:
         trail_rect = atlas.add(scale(src.convert("RGBA"), PARTICLE_GLOW))
     particle_rects = []
@@ -386,12 +385,15 @@ static constexpr FireBossLavaCell fireBossLavaCells[] = {{
 """, encoding="utf-8")
 
     tex3ds = find_tex3ds(find_devkitpro())
+    _, _, level_nodes = godot.parse(LEVEL)
+    ambient_energy = float(level_nodes["AmbientLight"].props["energy"])
     with TemporaryDirectory() as temp:
         image = Path(temp) / "boss_fire.png"
         baked = atlas.image.copy()
-        for index in dark:
-            x, y, w, h = atlas.rects[index]
-            baked.paste(scale(atlas.images[index], DEBRIS_SCALE), (x, y))
+        fragment_rects = [tank_rect, *part_rects]
+        fragments = light_enemy_fragments((atlas.images[i] for i in fragment_rects), ambient_energy)
+        for index, fragment in zip(fragment_rects, fragments, strict=True):
+            baked.paste(fragment, atlas.rects[index][:2])
         baked.save(image)
         subprocess.run([str(tex3ds), "-f", "rgba5551", "-o", str(output), str(image)], check=True)
 

@@ -136,9 +136,10 @@ void updateShield(PlayerShot& shot, const Player& player, float dt)
 	shot.y = player.y - 17.0f;
 	shot.angle += SHIELD_SPIN * dt;
 	shot.landTimer += dt;
-	if (shot.landTimer >= SHIELD_AMMO_INTERVAL)
+	const float ammoInterval = gameStateDifficulty() == GameDifficulty::Easy ? 2.5f : SHIELD_AMMO_INTERVAL;
+	if (shot.landTimer >= ammoInterval)
 	{
-		shot.landTimer -= SHIELD_AMMO_INTERVAL;
+		shot.landTimer -= ammoInterval;
 		gameStateSpendWeaponAmmo(WEAPON_SWAMP, AMMO_COST);
 	}
 	if (!gameStateWeaponAvailable(WEAPON_SWAMP) || gameStateWeaponAmmo(WEAPON_SWAMP) <= 0 || player.hp <= 0)
@@ -211,7 +212,7 @@ void swampShoot(Player* p, const PlayerInput* input, int charge)
 
 bool swampCanCharge()
 {
-	return (gameState.upgradesUnlocked & UPGRADE_BUSTER) || gameState.debugSwampWeapon;
+	return (gameState.upgradesUnlocked & UPGRADE_BUSTER) != 0;
 }
 
 bool swampUpdateShot(PlayerShot& shot, const Player* player, float dt)

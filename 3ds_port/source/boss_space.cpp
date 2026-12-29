@@ -634,15 +634,8 @@ bool newWeaponObtain()
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		if (boss.phase != Phase::Dormant)
-		{
-			clearShots();
-			setPhase(Phase::Dormant);
-		}
+	if (player.hp <= 0 && boss.phase != Phase::Fight)
 		return;
-	}
 	if (boss.phase == Phase::Fight && worldFrozen)
 		return;
 
@@ -704,7 +697,7 @@ void trace(BusterSweep& sweep)
 	if (!(sweep.spaceBossHits & 1u))
 	{
 		const auto r = bounds(SB_HURT_BOX, boss.x, boss.y);
-		sweep.test(r.left, r.top, r.right, r.bottom, BUSTER_SPACE_BOSS, 0, boss.protectedBody);
+		sweep.testBoss(r.left, r.top, r.right, r.bottom, BUSTER_SPACE_BOSS, 0, boss.protectedBody, sweep.saber && boss.invuln > 0);
 	}
 	traceElectDrones(sweep);
 }
@@ -722,24 +715,7 @@ int shotDamage(int index, const PlayerShot& shot)
 {
 	if (index > 0)
 		return shot.damage;
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-		case SHOT_CHARGE_BEAM: return 5;
-		case SHOT_FIRE_CHARGED:
-		case SHOT_SWAMP_SHIELD:
-		case SHOT_SNOW_CHARGED:
-		case SHOT_DESERT_CHARGED:
-		case SHOT_TRAIN_CHARGED:
-		case SHOT_AIR_CHARGED:
-		case SHOT_WATER_CHARGED:
-			return shot.weapon == WEAPON_SNOW ? 8 : 3;
-		default:
-			if (shot.weapon == WEAPON_BUSTER)
-				return shot.damage > 2 ? 3 : 2;
-			return shot.weapon == WEAPON_SNOW ? 6 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_SNOW);
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -751,7 +727,7 @@ void hit(int index, int damage, WeaponId weapon)
 		hitElectDrone(index - 1, damage);
 		return;
 	}
-	if (boss.protectedBody || boss.invuln)
+	if ((boss.protectedBody && !weaponsSaberThroughGuard()) || (boss.invuln && !weaponsSaberFollowup()))
 		return;
 
 	boss.hp = boss.hp > damage ? boss.hp - damage : 0;
@@ -766,7 +742,10 @@ void hit(int index, int damage, WeaponId weapon)
 		boss.vx = boss.vy = 0.0f;
 		setProtected(false);
 		setAction(Action::None);
-		animPlay(boss.body, boss.onGround ? SB_DYING : SB_DYING_IN_AIR);
+		const bool saber = weaponsApplyingSaberHit();
+		const int death = boss.onGround ? (saber ? SB_DYING_SABER : SB_DYING)
+		                                : (saber ? SB_DYING_IN_AIR_SABER : SB_DYING_IN_AIR);
+		animPlay(boss.body, death);
 		audioStopLoops();
 		setPhase(Phase::Dying);
 		return;

@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "audio.h"
+#include "dialog.h"
 #include "game_state.h"
 #include "game_view.h"
 #include "sigma4_boss_sprite.h"
@@ -17,7 +18,8 @@ using namespace sigma4;
 struct SlotPoint { int x, y; };
 struct SlotImage { int rect, x, y; };
 struct SlotGlyph { int rect, x, y, advance; };
-struct SlotLabel { int first, count; };
+enum class LabelAlign { Left, Center, Right };
+struct SlotLabel { int first, count; LocKey key; int x, y, width; LabelAlign align; u32 color; };
 struct SlotEmitter { int x, y; float extent, gravity, lifetime; };
 struct SlotMask { int x, y, w, h; };
 
@@ -107,7 +109,7 @@ void confirmSlot()
 		s_screen = Screen::Difficulty;
 		s_difficulty = GameDifficulty::Normal;
 	}
-	else if (selected.status == GameSlotStatus::Saved && selected.summary.gameMode != GameMode::Standard)
+	else if (selected.status == GameSlotStatus::Saved && !gameModePlayable(selected.summary.gameMode))
 	{
 		audioPlaySfx(SFX_MENU_DENY);
 		return;
@@ -142,7 +144,7 @@ void confirm()
 			audioPlaySfx(SFX_EXTRA_LIFE);
 			break;
 		case Screen::Mode:
-			if (s_mode != GameMode::Standard)
+			if (!gameModePlayable(s_mode))
 				audioPlaySfx(SFX_MENU_DENY);
 			else if (gameStateCreateSlot(s_slot, s_difficulty, s_mode))
 			{
@@ -197,8 +199,19 @@ void drawImage(const SlotImage& item, float depth)
 	C2D_DrawImageAt(s_atlas.image(item.rect), VIEW_X + item.x, VIEW_Y + item.y, depth);
 }
 
-void drawLabel(const SlotLabel& label)
+void drawLabel(const SlotLabel& label, int stride = 11, int lift = 0)
 {
+	if (locGetLanguage() != LanguageId::EN)
+	{
+		const char* text = locGet(label.key);
+		const int x = VIEW_X + label.x;
+		const int y = VIEW_Y + label.y - lift;
+		if (label.align == LabelAlign::Right)
+			dialogDrawLabel(text, x + label.width - dialogLabelWidth(text), y, 0.5f, label.color);
+		else
+			dialogDrawParagraph(text, x, y, label.width, stride, 0.5f, label.color, label.align == LabelAlign::Center);
+		return;
+	}
 	for (int i = 0; i < label.count; ++i)
 		drawImage(slotTextLines[label.first + i], 0.5f);
 }
@@ -278,7 +291,7 @@ void drawSlot()
 		drawLabel(slotDifficultyValues[int(save.difficulty)]);
 		drawLabel(slotType);
 		drawLabel(slotModeValues[int(save.gameMode)]);
-		if (save.gameMode != GameMode::Standard)
+		if (!gameModePlayable(save.gameMode))
 			drawLabel(slotLocked);
 	}
 	else if (entry.status == GameSlotStatus::Empty)
@@ -309,7 +322,8 @@ void drawMode()
 		drawImage(slotOneUp, 0.4f);
 		drawImage(slotTwoUp, 0.4f);
 	}
-	drawLabel(slotLocked);
+	if (!gameModePlayable(s_mode))
+		drawLabel(slotLocked);
 }
 
 void drawScreen()
@@ -337,7 +351,8 @@ void drawScreen()
 		drawLabel(slotTitleDifficulty);
 		drawLabel(slotDifficultyNames[int(s_difficulty)]);
 		drawLabel(slotDifficultyHeadings[int(s_difficulty)]);
-		drawLabel(slotDifficultyDescriptions[int(s_difficulty)]);
+		const bool extraFont = locUsesExtraFont();
+		drawLabel(slotDifficultyDescriptions[int(s_difficulty)], extraFont ? 10 : 8, extraFont ? 4 : 0);
 		if (s_difficulty != GameDifficulty::Normal)
 			drawLabel(slotDifficultyNotice);
 	}

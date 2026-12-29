@@ -175,6 +175,7 @@ const EnemyDef BREAKING_EARTH_DEF = {
 	.despawnDistance = REARM_DISTANCE,
 	.noDrop = true,
 	.isExposed = [](const Enemy&) { return false; },
+	.customDeathDebris = true,
 };
 
 } } // namespace sigma3::enemies

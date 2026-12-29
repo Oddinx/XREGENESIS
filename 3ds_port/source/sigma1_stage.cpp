@@ -19,6 +19,7 @@
 #include "sigma1_progression.h"
 #include "stage.h"
 #include "stage_flow.h"
+#include "stage_intro_dialog.h"
 #include "upgrade_pod.h"
 #include "vfx.h"
 
@@ -78,9 +79,7 @@ TallDoor s_tallDoors[TALL_DOOR_COUNT];
 BossDoorCrossing s_crossing;
 SpriteAnim s_life;
 WaterEffects s_water;
-int s_introDelay;
-bool s_introSeen;
-bool s_introPlaying;
+StageIntroDialog s_introDialog(sigma1IntroLines);
 bool s_shutDoorAfterVile;
 bool s_hadoukenAreaActive;
 collision::Rect s_podSolids[UPGRADE_POD_SOLID_COUNT];
@@ -116,6 +115,9 @@ void resetCameraZones()
 		(vile1.left + vile1.right - CAMERA_WIDTH) * 0.5f;
 }
 
+// Old 3DS display compensation, applied after Sigma 1's authored lighting.
+using sigmaLighting::TERRAIN_POINT_GAIN;
+
 u8 shadeByte(float value)
 {
 	return static_cast<u8>(std::min(1.0f, std::max(0.0f, value)) * 255.0f + 0.5f);
@@ -127,16 +129,16 @@ void playerLight(const Player& player, float (&rgb)[3])
 	const float base = ambientGain() + self.energy;
 	const auto beam = lighting::waterBeamColor(player.x, player.y + self.y, self.mask);
 	for (int i = 0; i < 3; ++i)
-		rgb[i] = base + beam.rgb[i];
+		rgb[i] = (base + beam.rgb[i]) * DISPLAY_GAIN;
 }
 
 u32 terrainVertex(int layer, int tileX, int tileY, float ambient, const StageLayer& map)
 {
 	const auto beam = lighting::waterBeamVertex(tileX, tileY, sigma1TerrainMasks[layer]);
 	constexpr float divisor = 255.0f * lighting::WATER_TERRAIN_TINT_SCALE;
-	const u32 r = shadeByte((ambient + beam.rgb[0]) * map.red / divisor);
-	const u32 g = shadeByte((ambient + beam.rgb[1]) * map.green / divisor);
-	const u32 b = shadeByte((ambient + beam.rgb[2]) * map.blue / divisor);
+	const u32 r = shadeByte((ambient + beam.rgb[0] * TERRAIN_POINT_GAIN) * DISPLAY_GAIN * map.red / divisor);
+	const u32 g = shadeByte((ambient + beam.rgb[1] * TERRAIN_POINT_GAIN) * DISPLAY_GAIN * map.green / divisor);
+	const u32 b = shadeByte((ambient + beam.rgb[2] * TERRAIN_POINT_GAIN) * DISPLAY_GAIN * map.blue / divisor);
 	return (r << 16) | (g << 8) | b;
 }
 
@@ -303,7 +305,7 @@ void start()
 	resetCameraZones();
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(s_cameraZones, SIGMA1_CAMERA_ZONE_COUNT);
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint, int warp)
@@ -374,8 +376,7 @@ void afterReset(int checkpoint, int warp)
 	collectiblesSetStage(nullptr);
 	for (const auto& pickup : sigma1Pickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
-	s_introPlaying = false;
-	s_introDelay = checkpoint == 0 && warp <= 0 && !s_introSeen && !gameStateSigma1Complete() ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && warp <= 0 && !gameStateSigma1Complete(), INTRO_DELAY_TICKS);
 	audioSetBgm(SIGMA1_BGM_TRACK);
 }
 
@@ -404,7 +405,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -414,11 +415,7 @@ bool doorActive(int* direction, bool* walking)
 
 void updateDoors(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-	{
-		dialogStart(sigma1IntroLines, sizeof(sigma1IntroLines) / sizeof(*sigma1IntroLines));
-		s_introPlaying = true;
-	}
+	s_introDialog.update();
 	for (int i = 0; i < TALL_DOOR_COUNT; ++i)
 	{
 		auto& door = s_tallDoors[i];
@@ -433,11 +430,6 @@ void updateDoors(Player& player, bool worldFrozen)
 	{
 		syncSolids();
 		return;
-	}
-	if (s_introPlaying && dialogFinished())
-	{
-		s_introPlaying = false;
-		s_introSeen = true;
 	}
 	if (s_hadoukenAreaActive && player.hp > 0 &&
 	    collision::overlap(collision::playerRect(player), SIGMA1_HADOUKEN_AREA))
@@ -543,6 +535,15 @@ void updateWaterEffects(const Player& player, const water::Contact& previous, co
 
 void drawDoors(float offsetX, float offsetY)
 {
+	const bool lit = gameState.lightsEnabled;
+	C2D_ImageTint tint;
+	if (lit)
+	{
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintMult);
+		const u8 shade = shadeByte(DISPLAY_GAIN);
+		C2D_PlainImageTint(&tint, C2D_Color32(shade, shade, shade, 255), 1.0f);
+	}
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		const auto& door = sigma1Doors[i];
@@ -550,7 +551,8 @@ void drawDoors(float offsetX, float offsetY)
 			continue;
 		const C2D_Image image = animImage(s_doors[i].anim);
 		if (image.subtex)
-			C2D_DrawImageAtRotated(image, std::round(door.x + offsetX), std::round(door.y + offsetY), 0.0f, door.angle);
+			C2D_DrawImageAtRotated(image, std::round(door.x + offsetX), std::round(door.y + offsetY),
+			                       0.0f, door.angle, lit ? &tint : nullptr);
 	}
 	for (int i = 0; i < TALL_DOOR_COUNT; ++i)
 	{
@@ -560,7 +562,12 @@ void drawDoors(float offsetX, float offsetY)
 		const C2D_Image image = animImage(s_tallDoors[i].anim);
 		if (image.subtex)
 			C2D_DrawImageAtRotated(image, std::round(door.centerX + offsetX), std::round(door.centerY + offsetY),
-			                       0.0f, door.angle);
+			                       0.0f, door.angle, lit ? &tint : nullptr);
+	}
+	if (lit)
+	{
+		C2D_Flush();
+		C2D_SetTintMode(C2D_TintSolid);
 	}
 }
 

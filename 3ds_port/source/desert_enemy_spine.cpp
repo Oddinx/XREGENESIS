@@ -50,17 +50,12 @@ bool move(Enemy& e, float speed, float dt)
 
 void update(Enemy& e, const Player&, float dt)
 {
+	if (!e.flag && --e.timer1 == 0)
+		e.flag = true;
 	if (!e.flag)
 	{
-		if (--e.timer1 == 0)
-		{
-			e.flag = true;
-			animPlay(e.anim, SPINE_EXTEND);
-		}
 		if (e.anim.id == SPINE_SPINNING)
 			animPlay(e.anim, SPINE_SLOWING);
-		else if (e.anim.id == SPINE_EXTEND)
-			animPlay(e.anim, SPINE_RETRACT);
 		else if (e.anim.id == SPINE_SLOWING && advance(e.anim))
 			animPlay(e.anim, SPINE_RETRACT);
 		else if (e.anim.id == SPINE_RETRACT)
@@ -75,7 +70,11 @@ void update(Enemy& e, const Player&, float dt)
 	if (e.anim.id == SPINE_RETRACT || e.anim.id == SPINE_EXTEND)
 	{
 		if (e.anim.id == SPINE_RETRACT)
+		{
+			const int extendFrame = clips[SPINE_EXTEND].count - 1 - e.anim.frame;
 			animPlay(e.anim, SPINE_EXTEND);
+			e.anim.frame = extendFrame;
+		}
 		if (advance(e.anim))
 			animPlay(e.anim, SPINE_SLOWING);
 		move(e, 0.0f, dt);
@@ -96,10 +95,8 @@ void update(Enemy& e, const Player&, float dt)
 		reverse(e);
 }
 
-void onArmorHit(Enemy& e, BusterCharge)
+void stopMoving(Enemy& e)
 {
-	if (!e.flag)
-		return;
 	e.flag = false;
 	e.timer1 = STUN_TICKS;
 	e.flash = 6;
@@ -107,7 +104,7 @@ void onArmorHit(Enemy& e, BusterCharge)
 
 EnemyHurtBox hurtBox(const Enemy& e)
 {
-	return { e.x, e.y - 6.0f, 8.0f, 6.0f };
+	return { e.x, e.y - 6.25f, 6.0f, 5.0f };
 }
 
 } // namespace
@@ -116,15 +113,17 @@ const EnemyDef SPINE_DEF = {
 	.hp = SPINE_HP, .contactDamage = SPINE_DAMAGE,
 	.init = init, .update = update, .hurtBox = hurtBox,
 	.bodyArmored = [](const Enemy&) { return true; },
-	.extraContact = [](const Enemy& e, const Player&, int dmg) {
-		return e.flag && e.anim.id != SPINE_RETRACT && e.anim.id != SPINE_EXTEND ? dmg : 0;
+	.onArmorHit = [](Enemy& e, BusterCharge charge) {
+		if (e.flag && charge != BusterCharge::None)
+			stopMoving(e);
 	},
-	.onArmorHit = onArmorHit,
 	.debris = [](const Enemy& e) { debris(e, spineDebris); },
 	.draw = [](const Enemy& e, const EnemyDrawCtx& c) {
 		drawClip(e.anim, c.x, c.y - 7.0f, false, c.tint);
 	},
 	.drawMargin = 24.0f, .fixedFacing = true,
+	.isExposed = [](const Enemy& e) { return e.anim.id != SPINE_RETRACT && e.anim.id != SPINE_EXTEND; },
+	.onSaberGuard = stopMoving,
 };
 
 } }

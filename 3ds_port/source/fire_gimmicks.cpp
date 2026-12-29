@@ -8,10 +8,12 @@
 #include "fire_entity_internal.h"
 #include "game_state.h"
 #include "game_view.h"
-#include "gameplay_anims.h"
+#include "lighting.h"
+#include "lighting_data.h"
 #include "pickups.h"
 #include "stage.h"
 #include "vfx.h"
+#include "zero_fx.h"
 
 namespace fireEntity {
 
@@ -264,11 +266,13 @@ void updatePickups(Player* player)
 		if (s_pickupTaken[i])
 			continue;
 		const FePlacement& p = fePickups[i];
-		if (!overlap(pr, { p.x - PICKUP_HALF, p.y - PICKUP_HALF, p.x + PICKUP_HALF, p.y + PICKUP_HALF }))
+		const float centerY = s_pickupY[i] - (p.a == 1 ? 0.0f : 7.0f);
+		if (!overlap(pr, { p.x - PICKUP_HALF, centerY - PICKUP_HALF,
+		                   p.x + PICKUP_HALF, centerY + PICKUP_HALF }))
 			continue;
 		if (p.a == 1)
 		{
-			playerHeal(player, LARGE_ENERGY_HEAL);
+			pickupsGiveHealth(*player, LARGE_ENERGY_HEAL);
 			audioPlaySfx(SFX_MENU_CURSOR);
 		}
 		else if (gameStateAddLife()) // Extra Life: +1 life, nothing happens at 9 lives (Godot)
@@ -282,12 +286,27 @@ void updatePickups(Player* player)
 // z_index 0 to 2: behind the Chips and the Heart Tank (z_index 3).
 void drawGimmicksBack(float ox, float oy)
 {
+	const bool lit = gameState.lightsEnabled;
+	C2D_ImageTint fixtureTint;
+	if (lit)
+	{
+		const float gain = 1.0f - lightdata::FIRE_AMBIENT.energy + feWallLightEnergy();
+		const u8 shade = (u8)roundf(255.0f * gain / lighting::WATER_TERRAIN_TINT_SCALE);
+		C2D_PlainImageTint(&fixtureTint, C2D_Color32(shade, shade, shade, 255), 1.0f);
+		lighting::beginWaterScaledTint();
+		C2D_SetTintMode(C2D_TintMult);
+	}
 	for (int i = 0; i < WALL_LIGHT_COUNT; ++i)
 	{
 		float x = feWallLights[i].x, y = feWallLights[i].y;
 		if (!inView(x - 28.0f, y - 20.0f, x + 28.0f, y + 20.0f, 0.0f))
 			continue;
-		drawLoop(FE_WALL_LIGHT, gameview::fireBgTicks, x, y, ox, oy);
+		drawLoop(FE_WALL_LIGHT, gameview::fireBgTicks, x, y, ox, oy, false, lit ? &fixtureTint : nullptr);
+	}
+	if (lit)
+	{
+		lighting::endWaterScaledTint();
+		C2D_SetTintMode(C2D_TintSolid);
 	}
 	for (int i = 0; i < BLOCK_COUNT; ++i)
 	{
@@ -328,17 +347,15 @@ void drawGimmicksFront(const C2D_Image* images, float ox, float oy)
 	{
 		if (s_pickupTaken[i])
 			continue;
-		float x = fePickups[i].x, y = fePickups[i].y;
+		const float x = fePickups[i].x, y = s_pickupY[i];
 		if (!inView(x - 16.0f, y - 16.0f, x + 16.0f, y + 16.0f, 0.0f))
 			continue;
 		if (fePickups[i].a == 1)
-		{
-			C2D_Image img = images[gameplayPickupFrames[1][(s_tick / 12) % 2]];
-			C2D_DrawImageAt(img, roundf(x + ox - img.subtex->width * 0.5f),
-			                roundf(y + oy - img.subtex->height * 0.5f), 0.0f);
-		}
+			pickupsDrawSprite(images, PICKUP_HEALTH_LARGE, x + ox, y + oy, true, s_tick);
+		else if (gameStateIsZeroActive())
+			zeroFx::drawLifePickup(x + ox, y + oy, s_tick);
 		else
-			drawLoop(FE_EXTRA_LIFE, s_tick, x, y, ox, oy);
+			drawLoop(FE_EXTRA_LIFE, s_tick, x, y - 7.0f, ox, oy);
 	}
 }
 

@@ -47,8 +47,11 @@ struct BeamColor
 constexpr int WATER_TERRAIN_TINT_SCALE = 4;
 void beginWaterLights();
 bool waterLightsActive();
+bool hasWaterLight(unsigned mask);
 void addWaterLight(float x, float y, float rx, float ry, float angle, const float (&rgb)[3],
                   unsigned mask, const unsigned char* gradient, int width, int height);
+// Submit a fixed set of lights. The callback must depend only on the grid bounds.
+void addCachedWaterLights(void (*submit)());
 BeamColor waterBeamVertex(int tileX, int tileY, unsigned mask);
 BeamColor waterBeamColor(float x, float y, unsigned mask);
 void beginWaterScaledTint();

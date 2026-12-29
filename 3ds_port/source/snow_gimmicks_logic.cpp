@@ -8,6 +8,7 @@
 #include "snow_gimmicks_data.h"
 #include "snow_gimmicks.h"
 #include "stage.h"
+#include "weapons.h"
 
 namespace snow { namespace gimmicks {
 namespace {
@@ -205,14 +206,18 @@ void stepPillar(Pillar& pillar, const Player& player)
 	}
 	if (pillar.dying > 0)
 	{
+		if (pillar.cut.id == PILLAR_DAMAGED_SABER)
+			animAdvance(pillar.cut, clips, steps);
 		if (--pillar.dying == 0)
 		{
-			vfxSpawnExplosion(pillar.x, pillar.y - 23.0f);
+			enemySpawnSceneExplosion(pillar.x, pillar.y);
 			spawnPieces(PILLAR_PIECES, pillarDebris, pillar.x, pillar.y);
 			pickupsTryDrop(pillar.x, pillar.y - 20.0f);
 			release(pillar.spawn);
 			pillar.active = false;
 		}
+		else if ((PILLAR_DYING_TICKS - pillar.dying) % ENEMY_DEATH_BURST_TICKS == 0)
+			enemySpawnDeathBursts(pillar.x, pillar.y);
 		return;
 	}
 	if (!pillar.damaged)
@@ -233,20 +238,21 @@ void damagePillar(Pillar& pillar, int damage)
 {
 	pillar.hp -= damage;
 	pillar.flash = FLASH_TICKS;
+	if (pillar.hp <= PILLAR_DAMAGED_HP && !pillar.damaged)
+	{
+		pillar.damaged = true;
+		enemySpawnSceneExplosion(pillar.x, pillar.y - 23.0f);
+	}
 	if (pillar.hp > 0)
 	{
 		audioPlaySfx(SFX_ENEMY_HIT);
-		if (pillar.hp <= PILLAR_DAMAGED_HP && !pillar.damaged)
-		{
-			pillar.damaged = true;
-			vfxSpawnExplosion(pillar.x, pillar.y - 23.0f);
-		}
 		return;
 	}
+	if (weaponsApplyingSaberHit())
+		animPlay(pillar.cut, PILLAR_DAMAGED_SABER);
 	pillar.dying = PILLAR_DYING_TICKS;
 	state.solids[PILLAR_SOLID + (int)(&pillar - state.pillars)] = {};
-	audioPlaySfx(SFX_ENEMY_EXPLOSION);
-	vfxSpawnExplosion(pillar.x, pillar.y - 23.0f);
+	enemySpawnDeathBursts(pillar.x, pillar.y);
 }
 
 void stepPlatform(Platform& platform, const Player& player)

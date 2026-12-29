@@ -103,6 +103,7 @@ void spawnSmallShot(int index);
 void spawnBigShot();
 void spawnTruck(float x, float y);
 void syncTruckSolids();
+void syncBodySolids(bool active);
 void blowTruck(Truck& truck);
 void updateTrucks(float dt);
 void explodeBig(BigShot& shot);
@@ -111,7 +112,7 @@ void startDying();
 void dyingStep(int step);
 void updateDying();
 void spawnBoss();
-void fightTick(const Player& player, float dt);
+void fightTick(Player& player, float dt);
 
 // Drawing (boss_intro_draw.cpp)
 bool drawLoad();

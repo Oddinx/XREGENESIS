@@ -60,10 +60,10 @@ def health_art(atlas):
     )]
 
 
-def atlas_output(atlas, name):
+def atlas_output(atlas, name, *, padding=0):
     for width, height in ((256, 128), (256, 256), (512, 256), (256, 512), (512, 512), (1024, 512)):
         try:
-            atlas.layout(bounds=(width - 1, height - 1))
+            atlas.layout(bounds=(width - 1, height - 1), padding=padding)
             break
         except ValueError:
             continue
@@ -79,7 +79,7 @@ def atlas_output(atlas, name):
     print(f"{name}: {width}x{height}, {2 * width * height // 1024} KiB RAM, {output.stat().st_size} bytes")
 
 
-def export(name, scenes, prefix, extra, alternate=None, transform=None):
+def export(name, scenes, prefix, extra, alternate=None, transform=None, *, padding=0):
     atlas = BossAtlas(1024, 512)
     wanted, poses, specs = sprite_set(scenes, prefix)
     steps, clips = frames_for(atlas, wanted, specs, transform)
@@ -89,7 +89,7 @@ def export(name, scenes, prefix, extra, alternate=None, transform=None):
         assert [s[1:] for s in alternate_steps] == [s[1:] for s in steps]
     bar, pip, pip2 = health_art(atlas)
     values = extra(atlas)
-    atlas_output(atlas, f"boss_{name}")
+    atlas_output(atlas, f"boss_{name}", padding=padding)
     ids = "\n".join(f"    {n}," for n, *_ in clips)
     pose_rows = ",\n".join("    { " + ", ".join(poses[n]) + " }" for n, *_ in clips)
     alt = ", ".join(str(s[0]) for s in alternate_steps)

@@ -24,7 +24,7 @@ inline void animPlay(SpriteAnim& anim, int id)
 
 // Returns true when a non-looping animation finishes.
 template <typename AnimT, typename StepT>
-inline bool animAdvance(SpriteAnim& anim, const AnimT* anims, const StepT* steps, int ticks = 1)
+inline bool animAdvance(SpriteAnim& anim, const AnimT* anims, const StepT* steps, int ticks = 1, int loopStart = 0)
 {
 	anim.ticks += ticks;
 	const AnimT& clip = anims[anim.id];
@@ -43,7 +43,7 @@ inline bool animAdvance(SpriteAnim& anim, const AnimT* anims, const StepT* steps
 		else if (anim.frame + 1 < clip.count)
 			anim.frame++;
 		else if (loop)
-			anim.frame = 0;
+			anim.frame = loopStart;
 		else
 			return true;
 	}
@@ -85,4 +85,9 @@ inline void enemySpawnDebrisParts(float x, float y, const PartT (&parts)[N],
 		               part.direction, sheet);
 }
 
-void enemyFinishExplosion(float x, float y, float dropX, float dropY, bool dropAsProp, bool drop);
+void enemySpawnExplosion(float x, float y);
+void enemySpawnSceneExplosion(float x, float y, bool flip = false);
+constexpr int ENEMY_DEATH_BURST_TICKS = 18; // EnemyBase's dyingFXTimer, 0.3 s.
+void enemySpawnDeathBursts(float x, float y, int maxXOffset = 28, int maxYOffset = 25);
+void enemyFinishExplosion(float x, float y, float dropX, float dropY, bool dropAsProp, bool drop,
+                          bool sceneExplosion = false, bool showExplosion = true);

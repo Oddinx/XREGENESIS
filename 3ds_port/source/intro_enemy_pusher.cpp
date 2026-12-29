@@ -59,7 +59,7 @@ void updatePusher(Enemy& enemy, const Player&, float dt)
 const EnemyDef PUSHER_DEF = {
 	.hp = PUSHER_HP, .contactDamage = 6,
 	.init = initPusher, .update = updatePusher, .hurtBox = pusherHurtBox,
-	.debris = pusherDebrisFn, .adjustDraw = pusherOffset, .drawMargin = 76.0f
+	.debris = pusherDebrisFn, .adjustDraw = pusherOffset, .drawMargin = 76.0f, .weakToDesert = true
 };
 
 } // namespace introEnemy

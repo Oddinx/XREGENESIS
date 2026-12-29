@@ -14,6 +14,7 @@
 #include "player_internal.h"
 #include "props.h"
 #include "stage_flow.h"
+#include "stage_intro_dialog.h"
 
 namespace air {
 namespace {
@@ -34,8 +35,7 @@ struct Door
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
 SpriteAnim s_lifeAnim;
-bool s_introSeen;
-int s_introDelay;
+StageIntroDialog s_introDialog(airIntroLines);
 
 bool doorSolid(const Door& door)
 {
@@ -64,7 +64,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(airCameraZones, AIR_ARENA_ZONE);
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint, int warp)
@@ -101,7 +101,7 @@ void afterReset(int checkpoint)
 		collectiblesSpawn(COLLECTIBLE_CHIP, chip.id, chip.x, chip.y);
 	for (const AirPickup& pickup : airPickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_AIR) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_AIR), INTRO_DELAY_TICKS);
 	audioSetBgm(AIR_BGM_TRACK);
 }
 
@@ -115,7 +115,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -125,12 +125,9 @@ bool doorActive(int* direction, bool* walking)
 
 void updatePrePlayer(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(airIntroLines, sizeof(airIntroLines) / sizeof(*airIntroLines));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (dialogFinished())
-		s_introSeen = true;
 
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{

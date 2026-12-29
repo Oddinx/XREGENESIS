@@ -1,7 +1,5 @@
 """Export Skyblade's encounter sprites and audit their Godot data."""
 
-import csv
-import json
 import math
 import re
 import struct
@@ -171,14 +169,12 @@ def beam_tracks():
 def dialogue():
     path = SOURCE / "scripts/Cutscenes/Dialogs/Air_Level/boss.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     rows = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         body = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         line = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        rows.append(({"skyblade": "DLG_SKYBLADE", "x": "DLG_X"}[speaker], json.dumps(english[line])))
+        rows.append(({"skyblade": "DLG_SKYBLADE", "x": "DLG_X"}[speaker], f"LocKey::{line}"))
     return table_rows(rows)
 
 

@@ -311,7 +311,7 @@ void drawJellyFish(const Enemy& e, const EnemyDrawCtx& c)
 	using namespace water::enemies;
 	lighting::beginWaterScaledTint();
 	C2D_SetTintMode(C2D_TintMult);
-	waterstage::drawLitSprite<4>(sprite, params, [&](float sx, float sy) {
+	waterstage::drawLitSprite<3>(sprite, params, [&](float sx, float sy) {
 		const float wx = sx - c.ox, wy = sy - c.oy;
 		const float dx = wx - e.x, dy = wy - e.y;
 		auto tint = lighting::waterBeamColor(wx, wy, jellySpriteMask);
@@ -398,7 +398,6 @@ const StageEnemySet SET = {
 	.shots = s_shots,
 	.armorFirst = true,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 	.drawOverride = drawDarkLitEnemy,
 };
 

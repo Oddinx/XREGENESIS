@@ -3,6 +3,7 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <citro2d.h>
+#include <algorithm>
 #include <array>
 #include <math.h>
 #include <stdio.h>
@@ -38,6 +39,7 @@
 #include "pause_menu.h"
 #include "pickups.h"
 #include "player.h"
+#include "player_afterimage.h"
 #include "props.h"
 #include "stage.h"
 #include "stage_flow.h"
@@ -69,6 +71,8 @@
 #include "weapons.h"
 #include "fx_anims.h"
 #include "x_anims.h"
+#include "zero_fx.h"
+#include "player_zero_sprites.h"
 #include "x_armor_data.h"
 #include "x_weapon_palette.h"
 
@@ -82,6 +86,7 @@ static C3D_Tex s_armorTexture;
 static C3D_Tex s_weaponBody, s_weaponArmor;
 static WeaponId s_paletteWeapon = WEAPON_BUSTER;
 static bool s_paletteWater;
+static bool s_paletteIntro;
 static Tex3DS_Texture s_sheet;
 /* The rectangle of every frame inside the texture. */
 static Tex3DS_SubTexture s_subTexture[X_FRAME_COUNT];
@@ -195,6 +200,8 @@ static int spriteCeilingClip(const Player* player, int height, int offsetY)
 
 static_assert(sizeof(xWeaponColors) / sizeof(*xWeaponColors) == WEAPON_COUNT - 1,
               "Weapon palettes follow WeaponId after Buster");
+static_assert(sizeof(xShadowTints) / sizeof(*xShadowTints) == WEAPON_COUNT,
+              "Shadow tints follow WeaponId");
 
 template<unsigned N>
 static void applyPalette(C3D_Tex& texture, const XPaletteRun (&runs)[N], const u16* colors)
@@ -206,24 +213,78 @@ static void applyPalette(C3D_Tex& texture, const XPaletteRun (&runs)[N], const u
 	C3D_TexFlush(&texture);
 }
 
-// Called after FrameBegin synchronizes the previous frame.
-static C3D_Tex* selectWeaponPalette(C2D_Image& body, bool waterPalette)
+static u16 introDisplayTexel(u16 texel)
 {
-	const WeaponId weapon = gameState.currentWeapon;
-	if (!gameStateWeaponUsesAmmo(weapon))
-		return &s_armorTexture;
+	const unsigned r = texel >> 11, g = (texel >> 6) & 31, b = (texel >> 1) & 31;
+	const unsigned y = (54 * r + 183 * g + 19 * b + 128) >> 8;
+	const unsigned gain = introXDisplayGains[y];
+	return u16(((r * gain + 128) >> 8) << 11 | ((g * gain + 128) >> 8) << 6 |
+	           ((b * gain + 128) >> 8) << 1 | (texel & 1));
+}
 
-	const u16* colors = xWeaponColors[weapon - 1];
-	if (s_paletteWater != waterPalette)
-		memcpy(s_weaponBody.data, body.tex->data, body.tex->size);
-	if (s_paletteWeapon != weapon || s_paletteWater != waterPalette)
+void copyIntroPlayerPalette(C3D_Tex& target, const C3D_Tex& source)
+{
+	const auto* in = static_cast<const u16*>(source.data);
+	auto* out = static_cast<u16*>(target.data);
+	std::transform(in, in + source.size / sizeof(u16), out, introDisplayTexel);
+	C3D_TexFlush(&target);
+}
+
+static void copyPlayerPalette(C3D_Tex& target, const C3D_Tex& source, bool intro)
+{
+	if (intro)
+		copyIntroPlayerPalette(target, source);
+	else
+	{
+		memcpy(target.data, source.data, source.size);
+		C3D_TexFlush(&target);
+	}
+}
+
+// Called after FrameBegin synchronizes the previous frame.
+static C3D_Tex* selectWeaponPalette(C2D_Image& body, WeaponId weapon, bool waterPalette, bool introPalette)
+{
+	const bool ammo = gameStateWeaponUsesAmmo(weapon);
+	if (!ammo && !introPalette)
+		return &s_armorTexture;
+	if (!ammo)
+		weapon = WEAPON_BUSTER;
+
+	const bool weaponChanged = s_paletteWeapon != weapon;
+	const bool restore = weaponChanged && !ammo;
+	const bool armorChanged = s_paletteIntro != introPalette;
+	const bool bodyChanged = armorChanged || s_paletteWater != waterPalette;
+	if (bodyChanged || restore)
+		copyPlayerPalette(s_weaponBody, *body.tex, introPalette);
+	if (armorChanged || restore)
+		copyPlayerPalette(s_weaponArmor, s_armorTexture, introPalette);
+	if (ammo && (weaponChanged || bodyChanged))
+	{
+		const u16* colors = xWeaponColors[weapon - 1];
+		u16 introColors[sizeof(xWeaponColors[0]) / sizeof(xWeaponColors[0][0])];
+		if (introPalette)
+		{
+			std::transform(colors, colors + sizeof(introColors) / sizeof(introColors[0]), introColors,
+			               introDisplayTexel);
+			colors = introColors;
+		}
 		applyPalette(s_weaponBody, xBodyPaletteRuns, colors + (waterPalette ? 7 : 0));
-	if (s_paletteWeapon != weapon)
-		applyPalette(s_weaponArmor, xArmorPaletteRuns, colors);
+		if (weaponChanged || armorChanged)
+			applyPalette(s_weaponArmor, xArmorPaletteRuns, colors);
+	}
 	s_paletteWater = waterPalette;
+	s_paletteIntro = introPalette;
 	s_paletteWeapon = weapon;
 	body.tex = &s_weaponBody;
 	return &s_weaponArmor;
+}
+
+void prepareIntroPlayerPalette()
+{
+	// Fill the existing palette work textures before the first Intro frame.
+	C3D_FrameSync();
+	C2D_Image body = { &s_sheetTexture, nullptr };
+	selectWeaponPalette(body, WEAPON_BUSTER, false, true);
 }
 
 static void drawPlayerPart(C2D_Image image, const C2D_DrawParams& params, const C2D_ImageTint* tint,
@@ -261,6 +322,54 @@ static void drawArmorOverlay(const XArmorCel& cel, C3D_Tex* texture, bool waterP
 	drawPlayerPart({ texture, &sub }, params, tint, litPlayer, idle);
 }
 
+static void drawPlayerArmor(int index, uint32_t upgrades, C3D_Tex* texture, bool waterPalette, int clip,
+                            const C2D_DrawParams& params, const C2D_ImageTint* tint,
+                            const Player* litPlayer, bool idle)
+{
+	for (unsigned i = 0; i < sizeof(xArmorLayers) / sizeof(*xArmorLayers); ++i)
+	{
+		const auto& cel = xArmorCels[index][i];
+		if ((upgrades & xArmorLayers[i].upgrade) && cel.rect)
+			drawArmorOverlay(cel, texture, waterPalette, clip, params, tint, litPlayer, idle);
+	}
+}
+
+void drawXArmorAt(int animIndex, int frameIndex, float x, float y, float depth, const C2D_ImageTint* tint)
+{
+	const int index = x_anims[animIndex].frameStart + frameIndex;
+	const float w = x_frames[index].w, h = x_frames[index].h;
+	const C2D_DrawParams params = { { x, y, w, h }, { 0.0f, 0.0f }, depth, 0.0f };
+	drawPlayerArmor(index, gameState.upgradesUnlocked, &s_armorTexture, false, 0, params, tint, nullptr, false);
+}
+
+static C2D_DrawParams playerDrawParams(const XFrame& frame, float x, float y, int facing, int clip)
+{
+	const float w = frame.w, h = frame.h - clip;
+	// Match the centered Godot frame pivot for X and its armor layers.
+	return { { VIEW_X + roundf(x) - camPixelX,
+	           VIEW_Y + roundf(y) + frame.offsetY - camPixelY - h * 0.5f, w * facing, h },
+	         { w * 0.5f, h * 0.5f }, 0.0f, 0.0f };
+}
+
+void drawPlayerAfterimages()
+{
+	const auto& afterimages = playerAfterimages();
+	if (!afterimages[0].alpha)
+		return;
+	C2D_SetTintMode(C2D_TintSolid);
+	for (const auto& ghost : afterimages)
+	{
+		const int index = x_anims[ghost.animation].frameStart + ghost.frame;
+		const auto params = playerDrawParams(x_frames[index], ghost.x, ghost.y, ghost.facing, 0);
+		C2D_Image body = frameImage(index);
+		body.tex = &s_sheetTexture;
+		C2D_ImageTint tint;
+		C2D_PlainImageTint(&tint, xShadowTints[ghost.weapon] | (u32(ghost.alpha) << 24), 1.0f);
+		C2D_DrawImage(body, &params, &tint);
+		drawPlayerArmor(index, ghost.upgrades, &s_armorTexture, false, 0, params, &tint, nullptr, false);
+	}
+}
+
 /* Draw the current frame of the current animation.
  *
  * The bottom of each cropped frame rests at player->y + frame->offsetY,
@@ -274,11 +383,10 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 	const XFrame* frame = &x_frames[index];
 
 	int clip = spriteCeilingClip(player, frame->h, frame->offsetY);
-	float w = (float)frame->w;
-	float h = (float)(frame->h - clip);
 	C2D_Image image = frameImage(index);
 	const bool waterPalette = image.tex != &s_sheetTexture;
-	C3D_Tex* armorTexture = selectWeaponPalette(image, waterPalette);
+	const bool introPalette = lightTint && stageManagerCurrent() == STAGE_INTRO;
+	C3D_Tex* armorTexture = selectWeaponPalette(image, gameState.currentWeapon, waterPalette, introPalette);
 	Tex3DS_SubTexture clipped;
 	if (clip > 0)
 	{
@@ -288,17 +396,7 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 		image.subtex = &clipped;
 	}
 
-	C2D_DrawParams params;
-	/* The middle of the sprite sits over the middle of X. */
-	params.pos.x = (float)VIEW_X + player->x - (float)camPixelX;
-	/* Match Godot's per-frame vertical anchor relative to player->y. */
-	params.pos.y = (float)VIEW_Y + player->y + (float)frame->offsetY - (float)camPixelY - h * 0.5f;
-	params.pos.w = w * (float)player->facing;
-	params.pos.h = h;
-	params.center.x = w * 0.5f;
-	params.center.y = h * 0.5f;
-	params.depth = 0.0f;
-	params.angle = 0.0f;
+	const auto params = playerDrawParams(*frame, player->x, player->y, player->facing, clip);
 
 	C2D_ImageTint tint;
 	const C2D_ImageTint* tintPtr = NULL;
@@ -320,13 +418,7 @@ void drawSprite(int animIndex, int frameIndex, const Player* player, u32 lightTi
 		tintPtr = &tint;
 	}
 	drawPlayerPart(image, params, tintPtr, litPlayer, idle);
-	for (unsigned i = 0; i < sizeof(xArmorLayers) / sizeof(*xArmorLayers); ++i)
-	{
-		const auto& layer = xArmorLayers[i];
-		const auto& cel = xArmorCels[index][i];
-		if ((gameState.upgradesUnlocked & layer.upgrade) && cel.rect)
-			drawArmorOverlay(cel, armorTexture, waterPalette, clip, params, tintPtr, litPlayer, idle);
-	}
+	drawPlayerArmor(index, gameState.upgradesUnlocked, armorTexture, waterPalette, clip, params, tintPtr, litPlayer, idle);
 	if (waterLight || scaledLight)
 	{
 		lighting::endWaterScaledTint();
@@ -383,8 +475,14 @@ static C2D_Image fxFrameImage(int index)
  * belongs to, so the shot and the effect are seen where they are.  The flip
  * mirrors the picture and the alpha lets the effects fade out. */
 static void drawEffect(int animIndex, int frameIndex, int flip, float px,
-                       float py, float alpha, float angle = 0.0f, float width = 0.0f)
+                       float py, float alpha, float angle = 0.0f)
 {
+	if (zeroFx::owns(animIndex))
+	{
+		zeroFx::draw(animIndex, frameIndex, VIEW_X + px - camPixelX, VIEW_Y + py - camPixelY,
+		             flip != 0, alpha, angle);
+		return;
+	}
 	const FxAnim* anim = NULL;
 	const FxFrame* frame;
 	float w;
@@ -399,7 +497,7 @@ static void drawEffect(int animIndex, int frameIndex, int flip, float px,
 		return;
 
 	frame = &fx_frames[anim->frameStart + frameIndex];
-	w = width > 0.0f ? width : (float)frame->w;
+	w = (float)frame->w;
 	h = (float)frame->h;
 
 	params.pos.x = (float)VIEW_X + px - (float)camPixelX;
@@ -621,40 +719,79 @@ static void drawDesertCharged(const PlayerShot& shot, float angle, int& grainBud
 		drawDesertBurstGrains(shot, x, y - 5.0f, grainBudget);
 }
 
+static void drawClippedShotImage(C2D_Image image, float cx, float cy, bool flip, float width)
+{
+	const Tex3DS_SubTexture& source = *image.subtex;
+	const float height = source.height;
+	if (width <= 0.0f || height <= 0.0f)
+		return;
+	const float left = cx - width * 0.5f, top = cy - height * 0.5f;
+	const float x0 = fmaxf(left, VIEW_X), x1 = fminf(left + width, VIEW_RIGHT);
+	const float y0 = fmaxf(top, VIEW_Y), y1 = fminf(top + height, VIEW_BOTTOM);
+	if (x0 >= x1 || y0 >= y1)
+		return;
+
+	Tex3DS_SubTexture clipped = source;
+	if (source.width == 1)
+	{
+		// The long core is a single atlas column. Sample its center across the beam.
+		clipped.left = clipped.right = (source.left + source.right) * 0.5f;
+	}
+	else
+	{
+		const float firstU = flip ? source.right : source.left;
+		const float lastU = flip ? source.left : source.right;
+		clipped.left = firstU + (lastU - firstU) * ((x0 - left) / width);
+		clipped.right = firstU + (lastU - firstU) * ((x1 - left) / width);
+	}
+	clipped.top = source.top + (source.bottom - source.top) * ((y0 - top) / height);
+	clipped.bottom = source.top + (source.bottom - source.top) * ((y1 - top) / height);
+	const C2D_DrawParams params = { { x0, y0, x1 - x0, y1 - y0 }, { 0.0f, 0.0f }, 0.0f, 0.0f };
+	C2D_DrawImage({ image.tex, &clipped }, &params, nullptr);
+}
+
+static void drawBeamCel(int animation, int frame, float x, float y, bool flip, float width = 0.0f)
+{
+	if (animation < 0 || animation >= FX_ANIM_COUNT)
+		return;
+	const FxAnim& clip = fx_anims[animation];
+	if (frame < 0 || frame >= clip.frameCount)
+		return;
+	const C2D_Image image = fxFrameImage(clip.frameStart + frame);
+	drawClippedShotImage(image, x, y, flip, width > 0.0f ? width : image.subtex->width);
+}
+
 static void drawChargeBeam(const PlayerShot& shot)
 {
-	const float rootX = shot.x + 3.0f; // AnimatedSprite2D is at (-3, -20).
+	const float x = VIEW_X + shot.x - camPixelX;
+	const float y = VIEW_Y + shot.y - camPixelY;
+	const float rootX = x + 3.0f; // AnimatedSprite2D is at (-3, -20).
 	const bool left = shot.direction < 0;
 	if (shot.flying)
 	{
 		if (!shot.hit)
 		{
 			const float barX = rootX + (left ? -617.0f : -13.0f);
-			drawRect(VIEW_X + barX - camPixelX, VIEW_Y + shot.y - camPixelY - 10.0f,
-			         626.0f, 20.0f, C2D_Color32(255, 255, 255, 201));
+			const float x0 = fmaxf(barX, VIEW_X), x1 = fminf(barX + 626.0f, VIEW_RIGHT);
+			const float y0 = fmaxf(y - 10.0f, VIEW_Y), y1 = fminf(y + 10.0f, VIEW_BOTTOM);
+			if (x0 < x1 && y0 < y1)
+				drawRect(x0, y0, x1 - x0, y1 - y0, C2D_Color32(255, 255, 255, 201));
 			const C2D_Image tail = fxFrameImage(FX_CHARGE_BEAM_TAIL_FRAME);
-			const float width = tail.subtex->width, height = tail.subtex->height;
-			const C2D_DrawParams params = {
-				{ VIEW_X + rootX + (left ? -661.0f : 633.0f) - camPixelX,
-				  VIEW_Y + shot.y - camPixelY, left ? -width : width, height },
-				{ width * 0.5f, height * 0.5f }, 0.0f, 0.0f
-			};
-			C2D_DrawImage(tail, &params, nullptr);
+			drawClippedShotImage(tail, rootX + (left ? -661.0f : 633.0f), y, left, tail.subtex->width);
 		}
 		if (shot.flyAnim == shot.fallAnim)
 		{
-			drawEffect(shot.flyAnim, shot.iteration, left, rootX + shot.direction * 141.0f,
-			           shot.y + 1.0f, 1.0f);
+			drawBeamCel(shot.flyAnim, shot.iteration, rootX + shot.direction * 141.0f, y + 1.0f, left);
 		}
 		else if (!shot.spawnedNext)
 		{
 			// BlastBeam stretches a one-pixel source strip from its left edge.
 			constexpr float width = 633.0f;
 			const float beamX = rootX + (left ? -626.0f : -9.0f) + width * 0.5f;
-			drawEffect(shot.flyAnim, shot.iteration, left, beamX, shot.y, 1.0f, 0.0f, width);
+			drawBeamCel(shot.flyAnim, shot.iteration, beamX, y, left, width);
 		}
 	}
-	drawEffect(shot.anim, shot.frame, left, shot.x, shot.y, 1.0f);
+	drawBeamCel(shot.anim, shot.frame, x, y, left);
 }
 
 /* Draw the shots of the buster and of the special weapons. */
@@ -671,6 +808,22 @@ void drawShots(void)
 		if (shot->kind == SHOT_CHARGE_BEAM)
 		{
 			drawChargeBeam(*shot);
+			continue;
+		}
+		if (!shot->zeroBuster &&
+		    (shot->kind == SHOT_CHARGE1 || shot->kind == SHOT_CHARGE2))
+		{
+			const float x = VIEW_X + shot->x - camPixelX;
+			const float y = VIEW_Y + shot->y + shot->drawOffsetY - camPixelY;
+			if (shot->deflected && shot->flying && shot->anim == shot->flyAnim)
+			{
+				const int first = shot->kind == SHOT_CHARGE1 ? FX_CHARGE1_REBOUND_FIRST_FRAME
+				                                            : FX_CHARGE2_REBOUND_FIRST_FRAME;
+				const C2D_Image image = fxFrameImage(first + shot->frame);
+				drawClippedShotImage(image, x, y, shot->flip, image.subtex->width);
+			}
+			else
+				drawBeamCel(shot->anim, shot->frame, x, y, shot->flip);
 			continue;
 		}
 		float angle = shot->deflected ?
@@ -705,7 +858,11 @@ void drawShots(void)
 			drawEffect(shot->fallAnim, 0, true, shot->x, shot->y, 0.663f, -shot->angle * (9.0f / 5.0f));
 			continue;
 		}
-		drawEffect(shot->anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
+		int anim = shot->anim;
+		if (anim == zeroFx::animation(zeroFx::Fx::ChargeFly) && gameState.lightsEnabled &&
+		    (weaponsShotAgeTicks(*shot) & 1))
+			anim = zeroFx::animation(zeroFx::Fx::ChargeBright);
+		drawEffect(anim, shot->frame, shot->flip, shot->x, shot->y + shot->drawOffsetY,
 		           1.0f - shot->fade, angle);
 		if (shot->kind == SHOT_SWAMP_SHIELD && shot->flying && !shot->hit)
 			drawEffect(shot->fallAnim, shot->frame, shot->flip, shot->x, shot->y,
@@ -812,14 +969,11 @@ void drawEffects(void)
 		if (x + w <= 0.0f || x >= VIEW_WIDTH || y + h <= 0.0f || y >= VIEW_HEIGHT)
 			continue;
 
-		// Match Godot broken_part.gd: modTimer (0.05 s = 3 ticks) cycles 3 frames at 0.3 alpha, 1 frame at 0.9 alpha.
-		int ageTicks = (int)roundf((2.0f - chunk->life) * 60.0f);
-		float alpha = (ageTicks % 4 == 3) ? 0.9f : 0.3f;
+		// Keep the original opacity cycle, with staggered peaks so a burst never dims in unison.
+		const int ageTicks = (int)roundf((DEBRIS_LIFETIME - chunk->life) * 60.0f);
+		const float alpha = ageTicks >= 3 && (ageTicks + i) % 4 == 3 ? 0.9f : 0.3f;
 		C2D_ImageTint tint;
-		if (isFire() && chunk->sheet == DEBRIS_GAMEPLAY)
-			C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, (u8)roundf(alpha * 255.0f)), 0.45f);
-		else
-			C2D_AlphaImageTint(&tint, alpha);
+		C2D_AlphaImageTint(&tint, alpha);
 		const float depth = chunk->sheet == DEBRIS_VELGUARDER || chunk->sheet == DEBRIS_SIGMA4_SIGMA ? 0.105f : 0.0f;
 		C2D_DrawImageAt(image, VIEW_X + x, VIEW_Y + y, depth, &tint);
 	}
@@ -876,16 +1030,17 @@ void updateChargeAura(float dt)
 
 void drawChargeAura(const Player* player, const char* animName)
 {
-	float y;
-
 	if (s_chargeAuraAnim < 0)
 		return;
 
-	y = player->y - 16.0f;
+	const bool zero = gameStateIsZeroActive();
+	// Both characters use these exact SpriteFrames. Zero's node sits 7 px
+	// below PlayerSprite and moves 6 px up on the airborne clips.
+	float y = player->y + (zero ? zeroSprites::spriteY() + 7.0f : -16.0f);
 	if (showsAirPicture(animName))
-		y -= 2.0f;
+		y -= zero ? 6.0f : 2.0f;
 
-	drawEffect(s_chargeAuraAnim, s_chargeAuraFrame, 0, player->x - 1.0f, y,
+	drawEffect(s_chargeAuraAnim, s_chargeAuraFrame, 0, player->x - (zero ? 0.0f : 1.0f), y,
 	           1.0f);
 }
 
@@ -961,6 +1116,11 @@ static int sameAnimGroup(const char* from, const char* to)
 	return strcmp(groupFrom, groupTo) == 0;
 }
 
+int animationLastFrame(int animIndex)
+{
+	return x_anims[animIndex].frameCount - 1;
+}
+
 void advanceAnimation(int wanted, float elapsed, int& animIndex,
                              int& frameIndex, float& frameTimer)
 {
@@ -1022,6 +1182,7 @@ bool spritesLoad()
 	memcpy(s_weaponArmor.data, s_armorTexture.data, s_armorTexture.size);
 	s_paletteWeapon = WEAPON_BUSTER;
 	s_paletteWater = false;
+	s_paletteIntro = false;
 	if (!loadFxSheet())
 		return false;
 	s_swampFxLoaded = texLoad("romfs:/swamp_weapon_fx.t3x", s_swampFxTexture, TextureMemory::Ram);

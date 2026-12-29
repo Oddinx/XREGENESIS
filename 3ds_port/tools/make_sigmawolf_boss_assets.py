@@ -1,6 +1,4 @@
 """Export Sigma Wolf's scenes, collision and AnimationPlayer tracks."""
-import csv
-import json
 import math
 import re
 import struct
@@ -183,6 +181,13 @@ def ambient_level():
 
 
 def lit_sprites():
+    _, _, arena = godot.parse(SOURCE / LEVEL)
+    ambient = float(arena['AmbientLight'].props['energy'])
+    fill = arena['FX/BackgroundLight1']
+    _, _, wolf = godot.parse(SOURCE / BODY)
+    assert all(int(wolf[path].props['light_mask']) == int(fill.props['range_item_cull_mask']) for path in SPRITES)
+    # The arena's uniform fill reaches the Wolf sprite layer during combat.
+    body_ambient = ambient - float(fill.props['energy'])
     atlas_lights = {}
     definitions = [
         (BODY, SPRITES[0], ('AnimatedSprite2D/SelfLight',), 0),
@@ -192,23 +197,24 @@ def lit_sprites():
         (FOLDER + 'sigma_wolf_shot.tscn', 'Shot', ('Shot/SelfLight',), ambient_level()),
         *((FOLDER + name + '.tscn', '.', ('SelfLight',), 0) for name in ('paw_electricity', 'paw_attack', 'down_fire', 'ground_fire')),
     ]
-    for scene, sprite, paths, ambient in definitions:
+    for scene, sprite, paths, energy_offset in definitions:
         exts, _, nodes = godot.parse(SOURCE / scene)
         sprite_frames = re.fullmatch(r'SubResource\("([^\"]+)"\)', nodes[sprite].props['sprite_frames'])[1]
-        atlas_lights[scene, sprite_frames] = (exts, nodes, sprite, paths, ambient)
+        atlas_lights[scene, sprite_frames] = (exts, nodes, sprite, paths, energy_offset)
 
     def bake(scene, key, index, image):
         definition = atlas_lights.get((scene, key[0]))
         if definition is None:
             return image
-        exts, nodes, sprite, paths, ambient = definition
+        exts, nodes, sprite, paths, energy_offset = definition
         if scene.endswith('/paw_electricity.tscn'):
             energy = 1.2 if 8 <= index < 13 else 0.4 if index == 13 else 0.1 if index >= 14 else 1.0
-            ambient = energy - 1.0
+            energy_offset = energy - 1.0
         origin = (0, -13.415) if sprite == SPRITES[2] else None
-        lights = [scene_light(SOURCE, exts, nodes, path, energy_offset=ambient) for path in paths]
+        lights = [scene_light(SOURCE, exts, nodes, path, energy_offset=energy_offset) for path in paths]
         # The AnimationPlayers own the live modulation. Keep it out of the baked art.
-        return next(bake_sprite_frames((image,), nodes, sprite, lights, ambient_energy=0.0,
+        shade = body_ambient if scene == BODY else 0.0
+        return next(bake_sprite_frames((image,), nodes, sprite, lights, ambient_energy=shade,
                                        modulate=(1, 1, 1, 1), origin=origin))
 
     return bake
@@ -251,9 +257,7 @@ def extra(atlas):
     groups = re.findall(r'GameManager.player_position.x ([<>]) (\d+):\s*var enemy_spawn_pos = Vector2\((-?\d+), (-?\d+)\)', script)
     assert len(groups) == 6
     dialog = (SOURCE / 'scripts/Cutscenes/Dialogs/Sigma4_Level/sigma4_sigma_wolf.tres').read_text(encoding='utf-8')
-    with (SOURCE / 'translations/translations.csv').open(encoding='utf-8', newline='') as file:
-        translations = {row[0]: row[1] for row in csv.reader(file) if len(row) >= 2}
-    lines = [(('DLG_SIGMA_WOLF' if who == 'sigmawolf' else 'DLG_X'), json.dumps(translations[key], ensure_ascii=False))
+    lines = [(('DLG_SIGMA_WOLF' if who == 'sigmawolf' else 'DLG_X'), f"LocKey::{key}")
              for who, key in re.findall(r'speaker = "([^\"]+)"\s+text = "([^\"]+)"', dialog)]
     paw_boxes, watch, colliders = [], [], []
     for side in ('Left', 'Right'):
@@ -315,4 +319,4 @@ def extra(atlas):
 
 
 if __name__ == '__main__':
-    export('sigmawolf', SCENES, 'SW_', extra, alternate=lit_sprites())
+    export('sigmawolf', SCENES, 'SW_', extra, alternate=lit_sprites(), padding=1)

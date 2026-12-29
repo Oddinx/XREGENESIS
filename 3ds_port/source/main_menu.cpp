@@ -7,6 +7,7 @@
 #include "audio.h"
 #include "game_state.h"
 #include "game_view.h"
+#include "loc.h"
 #include "main_menu_art.h"
 
 namespace {
@@ -16,17 +17,18 @@ using mainMenu::Event;
 
 Tex3DS_SubTexture s_rects[countOf(mainMenuRects)];
 sigma4::BossAtlas s_atlas = { {}, s_rects, titleSteps, titleClips, titlePoses };
-SpriteAnim s_xLogo, s_regenesis, s_cursor;
+SpriteAnim s_xLogo, s_regenesis, s_cursor, s_shot;
 bool s_continuing;
-int s_tick, s_row, s_fade, s_noticeTicks;
+int s_tick, s_row, s_fade;
+int s_confirmAge, s_shotTravelTicks, s_armorShooting;
 Event s_pending;
 
 constexpr int FADE_IN_STEP = 9;
 constexpr int FADE_OUT_STEP = 15;
-constexpr int NOTICE_FRAMES = 120;
-constexpr Event ROW_EVENTS[] = { Event::Play, Event::Options, Event::None, Event::Quit };
+constexpr Event ROW_EVENTS[] = { Event::Play, Event::Options, Event::Achievements, Event::Quit };
 static_assert(countOf(ROW_EVENTS) == countOf(titleCursorOffsets), "Title rows match the cursor");
-static_assert(countOf(ROW_EVENTS) + 1 == countOf(titleChoices), "Start and Continue share a title row");
+static_assert(countOf(ROW_EVENTS) + 1 == countOf(titleChoices[0]), "Start and Continue share a title row");
+static_assert(countOf(titleChoices) == int(LanguageId::Count), "Each language has title labels");
 
 template<int N> float sample(const float (&values)[N], int first)
 {
@@ -117,14 +119,47 @@ void drawChoices()
 	const int cursorY = titleCursor.y + titleCursorOffsets[s_row];
 	C2D_ImageTint tint;
 	C2D_AlphaImageTint(&tint, float(alpha) / 255.0f);
-	s_atlas.draw(s_cursor, VIEW_X + titleCursor.x, VIEW_Y + cursorY, false, 0, &tint, nullptr, 0.4f);
+	SpriteAnim cursor = s_cursor;
+	const bool zero = gameStateIsZeroActive();
+	if (zero)
+		cursor.id = s_cursor.id == TITLE_CURSOR_SHOOT ? TITLE_ZERO_CURSOR_SHOOT : TITLE_ZERO_CURSOR_IDLE;
+	const auto& step = titleSteps[s_atlas.step(cursor)];
+	const auto& pose = titlePoses[cursor.id];
+	const C2D_Image sprite = s_atlas.image(step.rect);
+	const float x = VIEW_X + titleCursor.x + pose.x + (step.centerX2 - sprite.subtex->width) * 0.5f;
+	const float y = VIEW_Y + cursorY + pose.y + (step.centerY2 - sprite.subtex->height) * 0.5f;
+	C2D_DrawImageAt(sprite, std::round(x), std::round(y), 0.4f, &tint);
+	if (!zero && s_continuing && gameState.upgradesUnlocked)
+	{
+		const int anim = s_cursor.id == TITLE_CURSOR_SHOOT ? s_armorShooting : gameview::idleAnimation;
+		gameview::drawXArmorAt(anim, s_cursor.frame, std::round(x), std::round(y), 0.41f, &tint);
+	}
+	const auto& choices = titleChoices[unsigned(locGetLanguage())];
 	for (int row = 0; row < countOf(ROW_EVENTS); ++row)
 	{
-		const auto& art = titleChoices[row == 0 ? int(s_continuing) : row + 1];
-		mainMenuArt::draw(row == s_row ? art.active : art.normal, 0.4f, row == s_row ? alpha : alpha * 3 / 8);
+		if (row == s_row && s_confirmAge >= titleShotImpactTick)
+			continue;
+		const int choice = row == 0 ? int(s_continuing) : row + 1;
+		const auto& art = choices[choice];
+		const bool selected = row == s_row;
+		mainMenuArt::draw(selected ? art.active : art.normal, 0.4f, selected ? alpha : alpha * 3 / 8);
 	}
-	if (s_noticeTicks)
-		mainMenuArt::draw(titleUnavailable[0], 0.5f);
+	if (s_confirmAge >= 0)
+	{
+		const float shotX = VIEW_X + titleCursor.x + titleShotOffset.x + s_shotTravelTicks * titleShotSpeed * STEP_TIME;
+		const float shotY = VIEW_Y + cursorY + titleShotOffset.y;
+		s_atlas.draw(s_shot, shotX, shotY, false, 0.0f, nullptr, nullptr, 0.45f);
+	}
+}
+
+void advanceConfirmation()
+{
+	++s_confirmAge;
+	s_atlas.advance(s_shot);
+	if (s_shot.id == TITLE_SHOT_DEFAULT)
+		++s_shotTravelTicks;
+	else if (s_shot.frame == titleShotLaunchFrame)
+		animPlay(s_shot, TITLE_SHOT_DEFAULT);
 }
 
 } // namespace
@@ -189,10 +224,14 @@ bool load(bool continuing)
 {
 	if (!s_atlas.tex.data && !s_atlas.load("romfs:/main_menu.t3x", mainMenuRects, countOf(mainMenuRects)))
 		return false;
+	if (!gameStateZeroAvailable())
+		gameStateSelectCharacter(false);
 	s_continuing = continuing;
-	s_tick = s_row = s_noticeTicks = 0;
+	s_tick = s_row = 0;
 	s_fade = 255;
 	s_pending = Event::None;
+	s_confirmAge = -1;
+	s_armorShooting = gameview::animIndexOf("shooting");
 	s_xLogo = { TITLE_X_LOGO_DEFAULT, 0, 0, false };
 	s_regenesis = { TITLE_REGENESIS_INTRO, 0, 0, false };
 	s_cursor = { TITLE_CURSOR_IDLE, 0, 0, false };
@@ -203,6 +242,7 @@ bool load(bool continuing)
 void resume()
 {
 	s_pending = Event::None;
+	s_confirmAge = -1;
 	s_fade = 255;
 	s_tick = std::max(s_tick, titleSkipTick);
 	animPlay(s_cursor, TITLE_CURSOR_IDLE);
@@ -224,10 +264,14 @@ Event update(u32 down, int dy)
 	s_atlas.advance(s_cursor);
 	if (s_tick >= titleRegenesisTick && s_atlas.advance(s_regenesis))
 		animPlay(s_regenesis, TITLE_REGENESIS_DEFAULT);
-	if (s_noticeTicks > 0)
-		--s_noticeTicks;
 	if (s_pending != Event::None)
 	{
+		if (s_confirmAge >= 0)
+		{
+			advanceConfirmation();
+			if (s_confirmAge < titleConfirmDelay)
+				return Event::None;
+		}
 		s_fade = std::min(255, s_fade + FADE_OUT_STEP);
 		return s_fade == 255 ? s_pending : Event::None;
 	}
@@ -240,20 +284,22 @@ Event update(u32 down, int dy)
 		s_pending = Event::Slots;
 		audioPlaySfx(SFX_TEXT);
 	}
+	else if ((down & KEY_SELECT) && s_tick >= titleRegenesisTick && gameStateZeroAvailable())
+	{
+		gameStateSelectCharacter(!gameStateIsZeroActive());
+		audioPlaySfx(SFX_MENU_CURSOR);
+	}
 	else if (down & (KEY_A | KEY_START))
 	{
 		if (s_tick < titleSkipTick)
 			s_tick = titleSkipTick;
-		else if (ROW_EVENTS[s_row] == Event::None)
-		{
-			s_noticeTicks = NOTICE_FRAMES;
-			audioPlaySfx(SFX_MENU_DENY);
-		}
 		else
 		{
 			s_pending = ROW_EVENTS[s_row];
 			animPlay(s_cursor, TITLE_CURSOR_SHOOT);
-			audioPlaySfx(SFX_MENU_CONFIRM);
+			s_shot = { TITLE_SHOT_STARTING_SHOT, 0, 0, false };
+			s_confirmAge = s_shotTravelTicks = 0;
+			audioPlaySfx(SFX_CHARGE_FULL);
 		}
 	}
 	else if (s_tick >= titleRegenesisTick)
@@ -263,7 +309,6 @@ Event update(u32 down, int dy)
 		if (dy)
 		{
 			s_row = (s_row + dy + countOf(ROW_EVENTS)) % countOf(ROW_EVENTS);
-			s_noticeTicks = 0;
 			audioPlaySfx(SFX_MENU_CURSOR);
 		}
 	}

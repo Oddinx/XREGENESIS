@@ -99,8 +99,8 @@ def build_environment(devkitpro):
 
 
 def build_assets():
-    """Turn the extracted sheet into the texture and the animation table."""
-    for script in ("make_x_assets.py", "make_x_armor_assets.py"):
+    """Build the player atlases and animation tables."""
+    for script in ("make_x_assets.py", "make_x_armor_assets.py", "make_zero_assets.py", "make_zero_fx_assets.py"):
         command = [sys.executable, str(ROOT / "tools" / script)]
         print("+ " + " ".join(command))
         subprocess.run(command, cwd=str(ROOT), check=True)
@@ -390,6 +390,8 @@ def main():
     print(f"devkitPro: {devkitpro}")
     print(f"make:      {make}")
 
+    subprocess.run([sys.executable, str(ROOT / "tools/make_loc_assets.py")], cwd=ROOT,
+                   env={**os.environ, "DEVKITPRO": str(devkitpro)}, check=True)
     build_assets()
     build_fx_assets(devkitpro)
     build_lighting_assets(devkitpro)
@@ -413,7 +415,8 @@ def main():
         subprocess.run(command, cwd=ROOT, env={**os.environ, "DEVKITPRO": str(devkitpro)}, check=True)
     for script in ("make_game_intro_assets.py", "make_save_slots_assets.py",
                    "make_main_menu_assets.py", "make_game_ending_assets.py",
-                   "make_results_menu_assets.py", "make_boss_title_assets.py"):
+                   "make_results_menu_assets.py", "make_boss_title_assets.py", "make_achievements_assets.py",
+                   "make_bottom_hud_assets.py", "make_stage_select_assets.py"):
         subprocess.run([sys.executable, str(ROOT / "tools" / script)],
                        cwd=ROOT, env={**os.environ, "DEVKITPRO": str(devkitpro)}, check=True)
     build_gameplay_assets(devkitpro)

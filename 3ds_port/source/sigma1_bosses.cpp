@@ -165,6 +165,7 @@ void overrideInput(PlayerInput& input, const Player& player)
 	if (s_state.returningXToPos)
 	{
 		input = {};
+		input.scripted = true;
 		if (s_state.returnDir < 0)
 			input.left = 1;
 		else if (s_state.returnDir > 0)
@@ -179,6 +180,7 @@ void overrideInput(PlayerInput& input, const Player& player)
 	if (s_state.runningIn)
 	{
 		input = {};
+		input.scripted = true;
 		input.right = 1;
 		return;
 	}
@@ -240,7 +242,6 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 		s_state.runningIn = false;
 		s_state.returningXToPos = false;
 		s_state.spaceEntryPause = false;
-		return;
 	}
 
 	if (s_state.returningXToPos)
@@ -248,6 +249,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 
 	if (s_state.current == ActiveBoss::None)
 	{
+		if (player.hp <= 0)
+			return;
 		int doorDir = 0;
 		bool doorWalk = false;
 		if (!worldFrozen && !sigma1::doorActive(&doorDir, &doorWalk))
@@ -268,6 +271,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 	{
 		case ActiveBoss::Vile:
 			sigma1::vileBoss::update(player, dt, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			if (!s_state.midBossDyingHandled && sigma1::vileBoss::startedDying())
 			{
 				s_state.midBossDyingHandled = true;
@@ -309,6 +314,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 
 		case ActiveBoss::Space:
 			space::boss::update(player, checkpoint, dt, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			if (!s_state.midBossDyingHandled && space::boss::rematchStartedDying())
 			{
 				s_state.midBossDyingHandled = true;
@@ -332,6 +339,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 
 		case ActiveBoss::Desert:
 			desert::boss::update(player, checkpoint, dt, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			if (!s_state.midBossDyingHandled && desert::boss::rematchStartedDying())
 			{
 				s_state.midBossDyingHandled = true;

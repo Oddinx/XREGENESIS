@@ -5,6 +5,7 @@
 #include "camera.h"
 #include "collision_rect.h"
 #include "enemy_system.h"
+#include "game_state.h"
 #include "props.h"
 #include "sigma1_enemy_internal.h"
 #include "stage.h"
@@ -141,7 +142,7 @@ void update(Enemy& e, const Player& player, float dt)
 			e.flag2 = true;
 		}
 	}
-	else if (fabsf(e.vy) > 5.0f)
+	else if (e.vy > 0.5f)
 	{
 		animPlay(e.anim, CATER_MOVING);
 		animPlay(e.anim2, CATER_EYE_MOVING);
@@ -163,9 +164,22 @@ EnemyHurtBox hurtBox(const Enemy& e)
 
 void drawCaterkiller(const Enemy& e, const EnemyDrawCtx& ctx)
 {
-	const bool flip = e.dir > 0;
-	drawClip(e.anim, ctx.x + (flip ? 11.0f : -12.0f), ctx.y - 1.0f, flip, ctx.tint);
-	drawClip(e.anim2, ctx.x + (flip ? 6.0f : -7.0f), ctx.y - 1.0f, flip, ctx.tint);
+	const bool right = e.dir > 0;
+	const bool lit = gameState.lightsEnabled;
+	const bool flip = right && !lit;
+	const auto& origin = caterkillerOrigins[right];
+	const auto drawPart = [&](const SpriteAnim& anim, float ox, float oy)
+	{
+		const int raw = steps[clips[anim.id].start + anim.frame].rect;
+		const C2D_Image sprite = image(lit ? caterkillerLitRects[right][raw] : raw);
+		const float w = sprite.subtex->width;
+		const float h = sprite.subtex->height;
+		const float x = floorf(ctx.x + ox - w * 0.5f + 0.5f);
+		const float y = floorf(ctx.y + oy - h * 0.5f + 0.5f);
+		C2D_DrawImageAt(sprite, x + (flip ? w : 0.0f), y, 0.0f, ctx.tint, flip ? -1.0f : 1.0f);
+	};
+	drawPart(e.anim, origin[0], origin[1]);
+	drawPart(e.anim2, origin[2], origin[3]);
 }
 
 void startShotHit(Shot& s)
@@ -211,7 +225,13 @@ void touchShot(Shot& s, Player* player)
 
 void drawShot(const Shot& s, const C2D_Image*, float ox, float oy)
 {
-	drawClip(s.anim, s.x + ox, s.y + oy);
+	const auto& step = steps[clips[s.anim.id].start + s.anim.frame];
+	if (step.rect < 0)
+		return;
+	const C2D_Image sprite = image(step.rect);
+	const float x = floorf(s.x + ox + (step.centerX2 - sprite.subtex->width) * 0.5f + 0.5f);
+	const float y = floorf(s.y + oy + (step.centerY2 - sprite.subtex->height) * 0.5f + 0.5f);
+	C2D_DrawImageAt(sprite, x, y, 0.0f);
 }
 
 } // namespace

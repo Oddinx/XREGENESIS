@@ -17,14 +17,14 @@ inline bool overlap(const Rect& a, const Rect& b)
 inline Rect playerRect(const Player& player)
 {
 	const float half = PLAYER_HITBOX_WIDTH * 0.5f;
-	return { player.x - half, player.y - PLAYER_HITBOX_HEIGHT, player.x + half, player.y };
+	return { player.x - half, player.y - playerBodyHeight(player), player.x + half, player.y };
 }
 
 inline bool playerBodyOverlaps(const Player& player, const Rect& area)
 {
 	// Godot disables the upper rectangle during a dash and keeps the leg polygon.
 	constexpr float LEG_HEIGHT = 16.0f;
-	const float bodyHeight = player.dashing && !player.dashJump ? LEG_HEIGHT : PLAYER_HITBOX_HEIGHT;
+	const float bodyHeight = player.dashing && !player.dashJump ? LEG_HEIGHT : playerBodyHeight(player);
 	if (area.top >= player.y || area.bottom <= player.y - bodyHeight)
 		return false;
 

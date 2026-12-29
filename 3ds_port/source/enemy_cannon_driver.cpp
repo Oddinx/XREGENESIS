@@ -8,8 +8,8 @@ namespace {
 constexpr int DAMAGED_HP = 6;
 constexpr int DAMAGED_SHOT_COOLDOWN = 30;
 constexpr int DYING_TICKS = 120;
-constexpr int DYING_FX_TICKS = 18;
 constexpr int SMOKE_TICKS = 90;
+constexpr float DEATH_BURST_CENTER_Y = 35.0f; // cannon_driver.gd samples Y from 10 to 60.
 
 // Capsule feet are narrower than the maximum width used for contact damage.
 constexpr WalkerBody BODY = { 12.0f, 70, 7.0f, 0.0f };
@@ -36,7 +36,7 @@ void disableLegs(Enemy& e)
 	animPlay(e.anim, DRIVER_DAMAGED);
 	for (const auto& part : cannon_driver_legsDebris)
 		vfxSpawnDebris(part.rect, e.x, e.y, part.direction * e.dir, DEBRIS_SWAMP_ENEMIES);
-	vfxSpawnExplosion(e.x, e.y + 20.0f, e.dir > 0);
+	enemySpawnSceneExplosion(e.x, e.y + 20.0f, e.dir > 0);
 }
 
 void update(Enemy& e, const Player& player, float dt)
@@ -78,9 +78,7 @@ void update(Enemy& e, const Player& player, float dt)
 
 void dyingExplosions(const Enemy& e)
 {
-	const int phase = e.deathTimer / DYING_FX_TICKS;
-	vfxSpawnExplosion(e.x + phase % 4 * 8.0f, e.y + 10.0f + phase % 5 * 10.0f, true);
-	vfxSpawnExplosion(e.x + 24.0f - phase % 4 * 8.0f, e.y + 55.0f - phase % 5 * 10.0f);
+	enemySpawnDeathBursts(e.x, e.y + DEATH_BURST_CENTER_Y);
 }
 
 DefeatResult defeat(Enemy& e)
@@ -93,7 +91,7 @@ DefeatResult defeat(Enemy& e)
 void updateDying(Enemy& e, float dt)
 {
 	stepBody(e, dt);
-	if (e.deathTimer % DYING_FX_TICKS == 0)
+	if ((DYING_TICKS - e.deathTimer) % ENEMY_DEATH_BURST_TICKS == 0)
 		dyingExplosions(e);
 }
 
@@ -113,6 +111,7 @@ const EnemyDef DRIVER_DEF = {
 	.hp = 18, .contactDamage = 8, .init = init, .update = update, .updateDying = updateDying,
 	.hurtBox = hurtBox, .onDefeat = defeat, .debris = [](const Enemy& e) { debris(e, cannon_driverDebris); },
 	.draw = draw, .drawMargin = 54.0f, .blinkWhenDying = true, .dropAtSpawn = true,
+	.sceneDeathExplosion = true,
 };
 
 } }

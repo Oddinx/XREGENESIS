@@ -53,7 +53,6 @@ int s_tallFrame, s_tallTicks;
 Prop s_props[MAX_PROPS];
 PlacementState s_state[PROP_PLACEMENT_COUNT];
 uint32_t s_buckets[BUCKET_COUNT];
-int s_introBreakTicks;
 bool s_beeBridgeFalling;
 uint32_t s_bridgeRandom;
 
@@ -286,7 +285,7 @@ C2D_Image propsImage(int index)
 	return { &s_texture, &s_subtextures[index] };
 }
 
-void propsReset(bool startInIntroRoom, bool pastBeeBlader)
+void propsReset(bool pastBeeBlader)
 {
 	memset(s_props, 0, sizeof(s_props));
 	memset(s_state, 0, sizeof(s_state));
@@ -297,7 +296,6 @@ void propsReset(bool startInIntroRoom, bool pastBeeBlader)
 	s_tallAnim = PROP_TALL_DOOR_CLOSE;
 	s_tallFrame = propAnims[PROP_TALL_DOOR_CLOSE].count - 1;
 	s_tallTicks = 0;
-	s_introBreakTicks = startInIntroRoom ? INTRO_BREAK_TICKS : 0;
 	s_beeBridgeFalling = false;
 	s_bridgeRandom = 0x821AA365u;
 	resetAmbient();
@@ -374,8 +372,12 @@ void propsUpdate(Player* player, bool upPressed, bool downPressed, float dt)
 		else if (SPECS[type].hp)
 			updateDestructible(prop, dt);
 	}
-	if (s_introBreakTicks > 0 && --s_introBreakTicks == 0)
-		breakStartingProps();
+	rebuildBuckets();
+}
+
+void propsBreakIntroOpening(const Player& player)
+{
+	breakStartingProps(player);
 	rebuildBuckets();
 }
 

@@ -19,6 +19,7 @@
 #include "space_sprite_lighting.h"
 #include "stage.h"
 #include "stage_flow.h"
+#include "stage_intro_dialog.h"
 #include "water_lit_sprite.h"
 
 namespace space {
@@ -50,9 +51,7 @@ struct Door
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
 SpriteAnim s_life;
-int s_introDelay;
-bool s_introSeen;
-bool s_introPlaying;
+StageIntroDialog s_introDialog(spaceIntroLines);
 bool s_finalCheckpoint;
 float s_dimTime, s_restTime, s_ambientEnergy;
 int s_lightTileX, s_lightTileY;
@@ -74,11 +73,11 @@ u8 shadeByte(float value)
 
 void playerLight(const Player& player, float (&rgb)[3])
 {
-	const auto& self = SPACE_PLAYER_SELF_LIGHT;
-	const float base = ambientGain() + self.energy;
+	const auto& self = gameStateIsZeroActive() ? SPACE_ZERO_SELF_LIGHT : SPACE_PLAYER_SELF_LIGHT;
+	const float ambient = terrainAmbientGain();
 	const auto beam = lighting::waterBeamColor(player.x, player.y + self.y, self.mask);
 	for (int i = 0; i < 3; ++i)
-		rgb[i] = base + beam.rgb[i];
+		rgb[i] = ambient + (self.energy + beam.rgb[i]) * TERRAIN_POINT_DISPLAY_GAIN;
 }
 
 u32 terrainVertex(int layer, int tileX, int tileY, float ambient, const StageLayer& map)
@@ -132,7 +131,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(spaceCameraZones, sizeof(spaceCameraZones) / sizeof(*spaceCameraZones));
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint, int warp)
@@ -167,10 +166,9 @@ void afterReset(int checkpoint, int)
 		collectiblesSpawn(COLLECTIBLE_CHIP, chip.id, chip.x, chip.y);
 	for (const auto& pickup : spacePickups)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
-	s_introPlaying = false;
 	// space_level.gd starts the dialogue after 2 s. introReadyTimer is the separate READY path.
 	constexpr int INTRO_DIALOG_DELAY_TICKS = 120;
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_SPACE) ? INTRO_DIALOG_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_SPACE), INTRO_DIALOG_DELAY_TICKS);
 	audioSetBgm(SPACE_BGM_TRACK);
 }
 
@@ -187,7 +185,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -197,18 +195,9 @@ bool doorActive(int* direction, bool* walking)
 
 void updateDoors(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-	{
-		dialogStart(spaceIntroLines, sizeof(spaceIntroLines) / sizeof(*spaceIntroLines));
-		s_introPlaying = true;
-	}
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (s_introPlaying && dialogFinished())
-	{
-		s_introPlaying = false;
-		s_introSeen = true;
-	}
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		auto& door = s_doors[i];

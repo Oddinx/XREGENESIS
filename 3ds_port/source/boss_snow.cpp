@@ -100,7 +100,11 @@ void updateIntro()
 void updateDeath()
 {
 	if (bossDeathActive())
+	{
+		if (tundrion.body.id == SNB_DYING_SABER)
+			advance(tundrion.body);
 		return;
+	}
 	advance(tundrion.body);
 	if (tundrion.body.frame >= 2)
 	{
@@ -233,11 +237,8 @@ void updateDialogue()
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
 	Encounter& t = tundrion;
-	if (player.hp <= 0)
-	{
-		clearShots(false);
+	if (player.hp <= 0 && t.phase != Phase::Fight)
 		return;
-	}
 	if (bossDeathFinished() && t.phase == Phase::Dying)
 	{
 		if (t.rematch)
@@ -332,9 +333,9 @@ void trace(BusterSweep& sweep)
 		if (reach > 0.0f)
 		{
 			const float cx = hurtX();
-			sweep.test(cx - reach, tundrion.y + HURT_Y - HURT_RADIUS * 1.0f - HURT_SEGMENT, cx + reach,
-			           tundrion.y + HURT_Y + HURT_RADIUS + HURT_SEGMENT, BUSTER_SNOW_BOSS, 0,
-			           tundrion.armored || tundrion.invuln > 0);
+			sweep.testBoss(cx - reach, tundrion.y + HURT_Y - HURT_RADIUS * 1.0f - HURT_SEGMENT, cx + reach,
+			               tundrion.y + HURT_Y + HURT_RADIUS + HURT_SEGMENT, BUSTER_SNOW_BOSS, 0,
+			               tundrion.armored, tundrion.invuln > 0);
 		}
 	}
 	traceShots(sweep);
@@ -349,16 +350,7 @@ int shotDamage(int index, const PlayerShot& shot)
 {
 	if (index != 0)
 		return shot.damage;
-	if (shot.weapon == WEAPON_DESERT)
-		return shot.pierces ? 8 : 6;
-	if (shot.weapon != WEAPON_BUSTER)
-		return shot.pierces ? 3 : 2;
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return gameState.upgradesUnlocked & UPGRADE_BUSTER ? 5 : 4;
-		default: return shot.damage > 2 ? 3 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_DESERT);
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -374,7 +366,7 @@ void hit(int index, int damage, WeaponId weapon)
 	if (!tundrion.hp)
 	{
 		enter(Phase::Dying);
-		animPlay(tundrion.body, SNB_DYING);
+		animPlay(tundrion.body, weaponsApplyingSaberHit() ? SNB_DYING_SABER : SNB_DYING);
 		tundrion.hidden = false;
 		tundrion.moveAmount = 0.0f;
 		audioStopLoops();

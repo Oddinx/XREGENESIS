@@ -373,17 +373,17 @@ void trace(BusterSweep& sweep)
 			continue;
 		const float x = g.body.x - 7.0f * std::sin(g.angle);
 		const float y = g.body.y + 7.0f * std::cos(g.angle);
-		sweep.test(x - 10.05f, y - 10.05f, x + 10.05f, y + 10.05f, BUSTER_VELGUARDER_BOSS, i, false);
+		sweep.testBoss(x - 10.05f, y - 10.05f, x + 10.05f, y + 10.05f, BUSTER_VELGUARDER_BOSS, i, false, sweep.saber && g.invuln > 0);
 	}
 }
 
 int hp(int slot) { return s_guards[slot].hp; }
-int shotDamage(int slot, const PlayerShot& shot) { return bossShotDamage(shot, weakness(s_guards[slot])); }
+int shotDamage(int slot, const PlayerShot& shot) { return weaponsBossShotDamage(shot, weakness(s_guards[slot])); }
 
 void hit(int slot, int damage, WeaponId weapon)
 {
 	Guard& g = s_guards[slot];
-	if (g.hp <= 0 || g.invuln > 0)
+	if (g.hp <= 0 || (g.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 	g.hp = std::max(0, g.hp - damage);
 	g.weak = weapon == weakness(g);

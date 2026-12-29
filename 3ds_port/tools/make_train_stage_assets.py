@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Export Train's tiles, navigation, parallax, collectibles, enemies and intro dialog."""
 
-from collections import Counter, defaultdict
-import csv
+from collections import Counter
 import json
 import math
 import re
@@ -20,7 +19,7 @@ from make_gameplay_assets import pack_animations, sections, table_rows
 from make_snow_stage_assets import pow2, rect_sizes
 from make_swamp_stage_assets import blocked_spawn, centered_rect, cpp_float, float_row, modulation, row, rows, sub_id
 from ride_armor_assets import pack_lit_ride_armor
-from sprite_lighting import bake_sprite_frames, light_profile, scene_light
+from sprite_lighting import bake_sprite_frames, scene_light, terrain_light_header
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/train_level.tscn"
@@ -161,12 +160,10 @@ def ambient_energy(nodes):
 def export_tile_lights(exts, nodes, cells, report):
     base = round(255 * (1 - ambient_energy(nodes)))
     masks = {name: int(nodes[f"Tileset/{name}"].props["light_mask"]) for name in LAYERS}
-    vertices = {name: defaultdict(int) for name in LAYERS}
+    lights = []
     small_light = "scenes/FX/small_light.tscn"
     template_exts, _, template = godot.parse(RES / small_light)
     default_gradient = godot.res_path(template["."].props["texture"], template_exts)
-    size = stage.TILE_SIZE
-
     for light in nodes.values():
         if not light.path.startswith("FX/Lights/"):
             continue
@@ -176,42 +173,11 @@ def export_tile_lights(exts, nodes, cells, report):
             gradient = default_gradient
         else:
             continue
-        assert light.props.get("color", "Color(1, 1, 1, 1)") == "Color(1, 1, 1, 1)"
-        assert not godot.is_transformed(light, nodes)
-        mask = int(light.props["range_item_cull_mask"])
-        affected = [vertices[name] for name in LAYERS if mask & masks[name]]
-        half_w, half_h, sample = light_profile(light, RES / gradient)
         x, y = godot.world_pos(light, nodes)
-        x += WORLD_DX
-        for ty in range(math.ceil((y - half_h) / size), math.floor((y + half_h) / size) + 1):
-            for tx in range(math.ceil((x - half_w) / size), math.floor((x + half_w) / size) + 1):
-                strength = sample(tx * size - x, ty * size - y)[0]
-                if strength:
-                    for layer in affected:
-                        layer[tx, ty] += strength
+        lights.append((light, RES / gradient, (x + WORLD_DX, y)))
 
-    data = ['#include "intro_bridge_lights.h"', f"constexpr unsigned char TRAIN_TERRAIN_BRIGHTNESS = {base};"]
-    layers = []
-    total = 0
-    for name in LAYERS:
-        samples = vertices[name]
-        entries = []
-        for x, y, *_ in sorted(cells[name], key=lambda cell: (cell[1], cell[0])):
-            corners = [min(255, base + samples.get((x + dx, y + dy), 0))
-                       for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))]
-            if any(c != base for c in corners):
-                index = (y - report["min_y"]) * report["width"] + x - report["min_x"]
-                entries.append(row([str(index), row(map(str, corners))]))
-        if entries:
-            table = f"train{name}TileLights"
-            data.append(f"constexpr IntroBridgeTileLight {table}[] = {{\n{rows(entries)}\n}};")
-            layers.append(row([table, str(len(entries))]))
-            total += len(entries)
-        else:
-            layers.append(row(["nullptr", "0"]))
-    data.append(f"constexpr IntroBridgeLightLayer trainTileLightLayers[] = {{\n{rows(layers)}\n}};")
-    write_header("tile_lights", "\n\n".join(data) + "\n")
-    print(f"Train lights: {total} lit tiles, ambient brightness {base}/255")
+    header = terrain_light_header("train", base, masks, lights, nodes, cells, report, stage.TILE_SIZE)
+    write_header("tile_lights", header)
 
 
 def doors(exts, nodes, sizes):
@@ -747,14 +713,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Train_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine trainIntroLines[] = {{

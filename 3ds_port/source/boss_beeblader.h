@@ -20,4 +20,3 @@ void beeBladerApplyBuster(int damage, WeaponId weapon);
 
 C2D_Image beeBladerImage(int rect);
 void beeBladerDraw(float offsetX, float offsetY);
-void beeBladerDrawBrokenBridge(float x, float y);

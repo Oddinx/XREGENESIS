@@ -38,7 +38,6 @@ const StageEnemySet SET = {
 	.spawnsEnabled = spawnsEnabled,
 	.shots = s_shots,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 	.hitTellyTarget = gimmicks::hitShipWithTelly,
 };
 

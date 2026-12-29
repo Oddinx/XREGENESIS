@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "game_state.h"
 #include "player_internal.h"
 #include "props.h"
 
@@ -12,6 +13,8 @@ constexpr float START_LIFT = 4.0f;
 constexpr float DISMOUNT_REACH = 33.0f; // player_sprite.gd's feet position on entering the climb.
 constexpr int START_TICKS = 6; // startClimbLadder reaches its second frame in 100 ms.
 constexpr int TOP_TICKS = 17; // The first two frames of the top transitions total 280 ms.
+constexpr int ZERO_START_TICKS = 3; // Zero's first cel lasts 55 ms.
+constexpr int ZERO_TOP_TICKS = 12; // Zero's first two cels total 200 ms.
 const Ladder* s_ladders;
 size_t s_count;
 bool s_grabWhileHeld;
@@ -26,14 +29,17 @@ bool canCenter(const Player& player, float x, float y)
 	Player centered = player;
 	centered.x = x;
 	centered.y = y;
+	centered.zeroLowProfile = false;
 	const auto rect = collision::playerRect(centered);
 	return !worldBoxSolid(rect.left, rect.top, rect.right, rect.bottom);
 }
 
 bool grab(Player& player, const PlayerInput& input)
 {
-	const bool up = input.upPressed || (s_grabWhileHeld && input.upHeld);
-	if (!up && !input.downPressed)
+	const bool zero = gameStateIsZeroActive();
+	const bool up = input.upPressed || ((s_grabWhileHeld || zero) && input.upHeld);
+	const bool down = input.downPressed || (zero && input.downHeld);
+	if (!up && !down)
 		return false;
 	const auto body = collision::playerRect(player);
 	for (size_t i = 0; i < s_count; ++i)
@@ -42,14 +48,16 @@ bool grab(Player& player, const PlayerInput& input)
 		const float top = topFeet(ladder);
 		const bool above = body.left < ladder.above.right && body.right > ladder.above.left &&
 		                   fabsf(player.y - top) <= PLAYER_STEP_DOWN;
-		const bool descend = input.downPressed && !input.upHeld && player.onGround && above;
+		const bool descend = down && !input.upHeld && player.onGround && above;
 		const bool ascend = up && !above && collision::overlap(body, ladder.climb);
 		if ((!descend && !ascend) || !canCenter(player, ladder.x, player.y))
 			continue;
 
 		player.ladder = i + 1;
 		player.ladderPose = descend ? LADDER_TOP_DOWN : LADDER_START;
-		player.ladderTicks = descend ? TOP_TICKS : START_TICKS;
+		player.ladderTicks = descend ? (zero ? ZERO_TOP_TICKS : TOP_TICKS)
+		                            : (zero ? ZERO_START_TICKS : START_TICKS);
+		player.zeroLowProfile = false;
 		player.ladderFromY = player.y;
 		player.x = ladder.x;
 		if (ascend && canCenter(player, ladder.x, player.y - START_LIFT))
@@ -70,7 +78,8 @@ void traverseTop(Player& player, const Ladder& ladder)
 	const bool up = player.ladderPose == LADDER_TOP_UP;
 	const float top = topFeet(ladder);
 	const float destination = up ? top : top + DISMOUNT_REACH;
-	const float fraction = 1.0f - (float)--player.ladderTicks / TOP_TICKS;
+	const int duration = gameStateIsZeroActive() ? ZERO_TOP_TICKS : TOP_TICKS;
+	const float fraction = 1.0f - (float)--player.ladderTicks / duration;
 	player.y = lerpf(player.ladderFromY, destination, fraction);
 	if (player.ladderTicks > 0)
 		return;
@@ -103,7 +112,8 @@ bool ladderUpdate(Player& player, const PlayerInput& input, float dt)
 		traverseTop(player, ladder);
 		return true;
 	}
-	if (input.jumpPressed && (!s_grabWhileHeld || !input.upHeld))
+	const bool zero = gameStateIsZeroActive();
+	if (input.jumpPressed && (!(s_grabWhileHeld || zero) || !input.upHeld))
 	{
 		// The jump button releases the grip in Godot, letting X fall.
 		player.ladder = player.jumpBuffer = 0;
@@ -121,7 +131,7 @@ bool ladderUpdate(Player& player, const PlayerInput& input, float dt)
 	{
 		player.ladderPose = LADDER_TOP_UP;
 		player.ladderFromY = player.y;
-		player.ladderTicks = TOP_TICKS;
+		player.ladderTicks = zero ? ZERO_TOP_TICKS : TOP_TICKS;
 		return true;
 	}
 	if (speed != 0.0f)

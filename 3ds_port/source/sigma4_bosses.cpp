@@ -104,6 +104,7 @@ void overrideInput(PlayerInput& input, const Player& player)
 	input = {};
 	if (s.phase == Phase::WalkIn || s.phase == Phase::Return)
 	{
+		input.scripted = true;
 		input.right = s.walkDir > 0;
 		input.left = s.walkDir < 0;
 	}
@@ -125,13 +126,17 @@ bool locksControls()
 
 void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-		return;
 	if (s.phase == Phase::SigmaFight)
 		sigma::update(player, dt, worldFrozen);
 	if (s.phase == Phase::Wolf)
 	{
 		wolf::update(player, dt, worldFrozen);
+		return;
+	}
+	if (player.hp <= 0)
+	{
+		if (s.phase == Phase::DogsFight)
+			velguarder::update(player, dt);
 		return;
 	}
 	if (worldFrozen)

@@ -11,9 +11,11 @@
 #include "game_view.h"
 #include "lighting.h"
 #include "player_internal.h"
+#include "player_zero_sprites.h"
 #include "props.h"
 #include "stage.h"
 #include "stage_flow.h"
+#include "stage_intro_dialog.h"
 #include "water_dialog.h"
 #include "water_gimmicks.h"
 #include "water_internal.h"
@@ -21,6 +23,7 @@
 #include "water_lit_sprite.h"
 #include "water_progression.h"
 #include "weapons.h"
+#include "weapons_zero.h"
 
 namespace waterstage {
 namespace {
@@ -48,8 +51,7 @@ struct Door
 
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
-int s_introDelay;
-bool s_introSeen;
+StageIntroDialog s_introDialog(waterIntroLines);
 bool s_finalCheckpoint;
 float s_chargePhase;
 bool s_chargeLightActive;
@@ -78,14 +80,20 @@ bool insideDarkLight(float x, float y)
 	return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom;
 }
 
+// Fade the display correction across the entrance to Godot's DarkLight gradient.
+constexpr float DARK_ENTRY_START_Y = WATER_DARK_LIGHT_BOUNDS.top - 144.0f;
+constexpr float DARK_ENTRY_END_Y = WATER_DARK_LIGHT_BOUNDS.top + 112.0f;
+
 float darkDisplayEntry(float y)
 {
-	return std::min(1.0f, (y - WATER_DARK_LIGHT_BOUNDS.top) / STAGE_TILE_SIZE);
+	const float amount = (y - DARK_ENTRY_START_Y) / (DARK_ENTRY_END_Y - DARK_ENTRY_START_Y);
+	return std::max(0.0f, std::min(1.0f, amount));
 }
 
 float darkDisplayAmount(float x, float y)
 {
-	return insideDarkLight(x, y) ? darkDisplayEntry(y) : 0.0f;
+	const WorldRect& bounds = WATER_DARK_LIGHT_BOUNDS;
+	return x >= bounds.left && x < bounds.right && y < bounds.bottom ? darkDisplayEntry(y) : 0.0f;
 }
 
 float darkenBaseLight(float base, float amount, float gain)
@@ -216,7 +224,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(waterCameraZones, sizeof(waterCameraZones) / sizeof(*waterCameraZones));
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint, int warp)
@@ -252,7 +260,7 @@ void afterReset(int checkpoint, int)
 	collectiblesSetStage(nullptr);
 	for (const WaterChip& chip : waterChips)
 		collectiblesSpawn(COLLECTIBLE_CHIP, chip.id, chip.x, chip.y);
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_WATER) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_WATER), INTRO_DELAY_TICKS);
 	audioSetBgm(WATER_BGM_TRACK);
 }
 
@@ -278,7 +286,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -288,12 +296,9 @@ bool doorActive(int* direction, bool* walking)
 
 void updateDoors(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(waterIntroLines, sizeof(waterIntroLines) / sizeof(*waterIntroLines));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (dialogFinished())
-		s_introSeen = true;
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		Door& door = s_doors[i];
@@ -394,15 +399,16 @@ void prepareMovingLights(const Player& player)
 	if (!gameState.lightsEnabled || level <= 0 || (player.invulnTimer / 4) % 2 != 0)
 		return;
 
-	const float pulse = (std::sin(s_chargePhase) + 1.0f) * 0.5f;
+	const bool zero = gameStateIsZeroActive();
+	const float pulse = zero ? weaponsZero::chargePulse() : (std::sin(s_chargePhase) + 1.0f) * 0.5f;
 	const float energy = WATER_CHARGE_LIGHT_MIN + pulse * (WATER_CHARGE_LIGHT_MAX - WATER_CHARGE_LIGHT_MIN);
 	const u32 rgb = waterChargeLightColors[level - 1];
 	s_chargeChannels[0] = (rgb >> 16) * energy / 255.0f;
 	s_chargeChannels[1] = ((rgb >> 8) & 255) * energy / 255.0f;
 	s_chargeChannels[2] = (rgb & 255) * energy / 255.0f;
 
-	s_chargeLightX = std::round(player.x + WATER_CHARGE_LIGHT_X);
-	s_chargeLightY = std::round(player.y + WATER_CHARGE_LIGHT_Y);
+	s_chargeLightX = std::round(player.x + (zero ? 0.0f : WATER_CHARGE_LIGHT_X));
+	s_chargeLightY = std::round(player.y + (zero ? zeroSprites::spriteY() + 13.0f : WATER_CHARGE_LIGHT_Y));
 	s_chargeLightActive = true;
 }
 
@@ -461,7 +467,10 @@ u32 playerLightTint(const Player& player)
 		return 0;
 	const float base = darkenBaseLight(ambientLight() - darknessAt(player.x, y) + WATER_PLAYER_LIGHT_ENERGY,
 	                                  darkDisplayAmount(player.x, y), DARK_PLAYER_GAIN);
-	const float charge = s_chargeLightActive ? roundLightSample(-WATER_CHARGE_LIGHT_X, WATER_PLAYER_LIGHT_Y - WATER_CHARGE_LIGHT_Y) : 0.0f;
+	const bool zero = gameStateIsZeroActive();
+	const float dx = zero ? player.x - s_chargeLightX : -WATER_CHARGE_LIGHT_X;
+	const float dy = zero ? y - s_chargeLightY : WATER_PLAYER_LIGHT_Y - WATER_CHARGE_LIGHT_Y;
+	const float charge = s_chargeLightActive ? roundLightSample(dx, dy) : 0.0f;
 	return C2D_Color32(colorByte(base + charge * s_chargeChannels[0] + shot.rgb[0] + beam.rgb[0]),
 	                   colorByte(base + charge * s_chargeChannels[1] + shot.rgb[1] + beam.rgb[1]),
 	                   colorByte(base + charge * s_chargeChannels[2] + shot.rgb[2] + beam.rgb[2]), 255);
@@ -552,10 +561,11 @@ void drawWaterTint()
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
 	const auto& bounds = darknessBounds();
 	const float darkLeft = std::max(left, bounds.left), darkRight = std::min(right, bounds.right);
-	const float darkTop = std::max(top, bounds.top), darkBottom = std::min(bottom, bounds.bottom);
+	const float darkTop = std::max(top, DARK_ENTRY_START_Y);
+	const float darkBottom = std::min(bottom, bounds.bottom);
 	if (gameState.lightsEnabled && darkLeft < darkRight && darkTop < darkBottom)
 	{
-		const float entryEnd = std::max(darkTop, std::min(darkBottom, bounds.top + STAGE_TILE_SIZE));
+		const float entryEnd = std::max(darkTop, std::min(darkBottom, DARK_ENTRY_END_Y));
 		const u32 dark = waterTintColor(blend, alpha, 1.0f);
 		drawWaterTintBand(left, top, darkLeft, bottom, clear, clear);
 		drawWaterTintBand(darkRight, top, right, bottom, clear, clear);

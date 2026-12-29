@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "achievements.h"
 #include "audio.h"
 #include "boss_beeblader.h"
 #include "boss_death.h"
@@ -27,6 +28,7 @@
 #include "sigma2_bosses.h"
 #include "sigma3_bosses.h"
 #include "camera.h"
+#include "character_swap.h"
 #include "collectibles.h"
 #include "desert_progression.h"
 #include "desert_stage.h"
@@ -35,6 +37,7 @@
 #include "train_enemies.h"
 #include "train_stage.h"
 #include "air_gimmicks.h"
+#include "air_ambient.h"
 #include "air_enemies.h"
 #include "air_pillar_flames.h"
 #include "air_stage.h"
@@ -46,14 +49,17 @@
 #include "fire_spike_glow.h"
 #include "game_state.h"
 #include "game_view.h"
+#include "bottom_hud.h"
 #include "results_menu.h"
 #include "gameplay_anims.h"
 #include "intro_bridge_lights.h"
 #include "intro_progression.h"
+#include "intro_room_lights.h"
 #include "menu.h"
 #include "pause_menu.h"
 #include "pickups.h"
 #include "player.h"
+#include "player_zero_sprites.h"
 #include "props.h"
 #include "stage.h"
 #include "stage_flow.h"
@@ -69,11 +75,13 @@
 #include "swamp_gimmicks.h"
 #include "swamp_stage.h"
 #include "snow_progression.h"
+#include "snow_tile_lights.h"
 #include "snow_stage.h"
 #include "vfx.h"
 #include "weapons.h"
 #include "upgrade_pod.h"
 #include "lighting.h"
+#include "lighting_data.h"
 #include "water_progression.h"
 #include "water_gimmicks.h"
 #include "water_enemies.h"
@@ -152,15 +160,15 @@ static void drawLetterbox(void)
 #define STAGE_BACK3_LAYER 0
 #define STAGE_BACK_LAYER 1
 
-static void setTileLightTint(C2D_ImageTint& tint, const IntroBridgeTileLight& light, const StageLayer& map,
-                             u8 brightness, u8 opacity)
+static void setTileLightTint(C2D_ImageTint& tint, const IntroBridgeTileLight& light,
+                             u8 red, u8 green, u8 blue, u8 brightness, u8 opacity)
 {
 	constexpr C2D_Corner corners[] = { C2D_TopLeft, C2D_TopRight, C2D_BotLeft, C2D_BotRight };
 	for (int i = 0; i < 4; ++i)
 	{
 		const u8 shade = light.corners[i] * brightness / 255;
-		C2D_SetImageTint(&tint, corners[i], C2D_Color32(map.red * shade / 255,
-		                 map.green * shade / 255, map.blue * shade / 255, opacity), 1.0f);
+		C2D_SetImageTint(&tint, corners[i], C2D_Color32(red * shade / 255, green * shade / 255,
+		                                            blue * shade / 255, opacity), 1.0f);
 	}
 }
 
@@ -171,6 +179,37 @@ static void setWaterTileLightTint(C2D_ImageTint& tint, const u32 (&light)[4], u8
 	{
 		const u32 rgb = light[i];
 		C2D_SetImageTint(&tint, corners[i], C2D_Color32(rgb >> 16, (rgb >> 8) & 255, rgb & 255, opacity), 1.0f);
+	}
+}
+
+static void setIntroProjectileTileTint(C2D_ImageTint& tint, int x, int y, unsigned mask,
+                                       const C2D_ImageTint* existing, u8 opacity)
+{
+	constexpr C2D_Corner corners[] = { C2D_TopLeft, C2D_TopRight, C2D_BotLeft, C2D_BotRight };
+	for (int i = 0; i < 4; ++i)
+	{
+		const u32 base = existing ? existing->corners[corners[i]].color : C2D_Color32(255, 255, 255, opacity);
+		const auto beam = lighting::waterBeamVertex(x + i % 2, y + i / 2, mask);
+		C2D_SetImageTint(&tint, corners[i], introProjectileTint(base, beam), 1.0f);
+	}
+}
+
+static void setFireTileLightTint(C2D_ImageTint& tint, int x, int y, unsigned mask,
+                                 u8 ambient, bool bakedSpike, u8 opacity)
+{
+	constexpr C2D_Corner corners[] = { C2D_TopLeft, C2D_TopRight, C2D_BotLeft, C2D_BotRight };
+	const float base = bakedSpike ? 1.0f : ambient / 255.0f;
+	const float gain = bakedSpike ? 1.0f / (1.0f - lightdata::FIRE_AMBIENT.energy) : 1.0f;
+	const auto channel = [base, gain](float light) {
+		return u8(std::min(255.0f, std::round((base + light * gain) * 255.0f /
+		                                     lighting::WATER_TERRAIN_TINT_SCALE)));
+	};
+	for (int i = 0; i < 4; ++i)
+	{
+		const auto light = lighting::waterBeamVertex(x + i % 2, y + i / 2, mask);
+		C2D_SetImageTint(&tint, corners[i],
+		                 C2D_Color32(channel(light.rgb[0]), channel(light.rgb[1]), channel(light.rgb[2]), opacity),
+		                 1.0f);
 	}
 }
 
@@ -228,8 +267,12 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 
 	const StageId stageId = stageManagerCurrent();
 	const bool intro = stageId == STAGE_INTRO;
+	const bool fire = stageId == STAGE_FIRE;
+	const bool desertLights = stageId == STAGE_DESERT && gameState.lightsEnabled;
 	const bool trainLights = stageId == STAGE_TRAIN && gameState.lightsEnabled;
+	const bool snowLights = stageId == STAGE_SNOW && gameState.lightsEnabled;
 	const bool airLights = stageId == STAGE_AIR && gameState.lightsEnabled;
+	const bool swampStage = stageId == STAGE_SWAMP;
 	const bool waterStage = stageId == STAGE_WATER;
 	const bool waterLights = waterStage && waterstage::terrainLightsVisible();
 	const bool spaceLights = stageId == STAGE_SPACE && gameState.lightsEnabled;
@@ -237,19 +280,35 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 	const bool sigma2Lights = stageId == STAGE_SIGMA2 && gameState.lightsEnabled;
 	const bool sigma3Lights = stageId == STAGE_SIGMA3 && gameState.lightsEnabled;
 	const bool sigma4Lights = stageId == STAGE_SIGMA4 && gameState.lightsEnabled;
-	const bool spikeLights = isFire() && gameState.lightsEnabled;
-	const IntroBridgeLightLayer* tileLights = trainLights ? trainTileLightLayers :
+	const bool spikeLights = fire && gameState.lightsEnabled;
+	const IntroBridgeLightLayer* tileLights = trainLights ? trainTileLightLayers : snowLights ? snowTileLightLayers :
 		(intro && gameState.lightsEnabled ? introBridgeLightLayers : nullptr);
-	const int lightLayerCount = trainLights ? TRAIN_FRONT_LAYER + 1 : STAGE_FRONT_LAYER + 1;
-	const u8 ambient = intro ? INTRO_TERRAIN_BRIGHTNESS : trainLights ? TRAIN_TERRAIN_BRIGHTNESS : 255;
-	const u8 layerBrightness = brightness * ambient / 255;
+	const int lightLayerCount = trainLights ? TRAIN_FRONT_LAYER + 1 : snowLights ? SNOW_FRONT_LAYER + 1 :
+	                            STAGE_FRONT_LAYER + 1;
+	const u8 ambient = intro ? INTRO_TERRAIN_BRIGHTNESS : trainLights ? TRAIN_TERRAIN_BRIGHTNESS :
+	                   snowLights ? SNOW_TERRAIN_BRIGHTNESS : airLights ? AIR_AMBIENT_BRIGHTNESS :
+	                   swampStage ? swamp::ambientBrightness() : 255;
+	// Keep the authored light contrast while reducing the Train tiles' output on the LCD.
+	constexpr int TRAIN_TERRAIN_DISPLAY_PERCENT = 90;
+	const u8 terrainGain = trainLights ? brightness * TRAIN_TERRAIN_DISPLAY_PERCENT / 100 : brightness;
 	for (layer = firstLayer; layer <= lastLayer && layer < stage->layerCount;
 	     ++layer)
 	{
 		const StageLayer* map = &stage->layers[layer];
+		// The mud foreground layers already include their lighting tint.
+		const bool swampMud = swampStage && (layer == SWAMP_WATER_BACK_LAYER || layer == SWAMP_WATER_FRONT_LAYER);
+		const u8 layerAmbient = intro && layer > STAGE_BACK_LAYER
+			? INTRO_FOREGROUND_BRIGHTNESS : ambient;
+		const u8 layerBrightness = terrainGain * (swampMud ? 255 : layerAmbient) / 255;
+		const bool fireLightsOff = fire && !gameState.lightsEnabled;
+		const u8 red = intro ? introTerrainModulation[layer][0] : fireLightsOff ? 255 : map->red;
+		const u8 green = intro ? introTerrainModulation[layer][1] : fireLightsOff ? 255 : map->green;
+		const u8 blue = intro ? introTerrainModulation[layer][2] : fireLightsOff ? 255 : map->blue;
 		const WaterTileSpan* waterSpan = waterStage ? &waterTileSpans[layer] : nullptr;
 		const IntroBridgeTileLight* light = nullptr;
 		const IntroBridgeTileLight* end = nullptr;
+		const IntroRoomTile* roomLight = nullptr;
+		const IntroRoomTile* lastRoomLight = nullptr;
 		const FireSpikeGlowTile* spike = nullptr;
 		const FireSpikeGlowTile* lastSpike = nullptr;
 		const AirPillarFlame* flame = nullptr;
@@ -258,6 +317,11 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		{
 			light = tileLights[layer].tiles;
 			end = light + tileLights[layer].count;
+		}
+		if (intro && gameState.lightsEnabled && layer < STAGE_FRONT_LAYER + 1 && introRoomLayers[layer].count)
+		{
+			roomLight = introRoomLayers[layer].tiles;
+			lastRoomLight = roomLight + introRoomLayers[layer].count;
 		}
 		if (spikeLights && layer == FIRE_SPIKE_GLOW_LAYER)
 		{
@@ -273,9 +337,16 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 		const bool sigma2LayerLights = sigma2Lights && sigma2TerrainMasks[layer] != 0;
 		const bool sigma3LayerLights = sigma3Lights && sigma3TerrainMasks[layer] != 0;
 		const bool sigma4LayerLights = sigma4Lights && sigma4TerrainMasks[layer] != 0;
+		const unsigned introMask = intro ? lightdata::introTileMasks[layer] : 0;
+		const bool introProjectileLights = intro && gameState.lightsEnabled && lighting::hasWaterLight(introMask);
+		const unsigned fireMask = fire ? lightdata::fireTileMasks[layer] : 0;
+		const bool fireLayerLights = spikeLights && lighting::hasWaterLight(fireMask);
 		const bool scaledLighting = waterLights || spaceLights || sigma1LayerLights || sigma2LayerLights ||
-		                            sigma3LayerLights || sigma4LayerLights;
-		const bool shaded = scaledLighting || layerBrightness != 255 || map->red != 255 || map->green != 255 || map->blue != 255;
+		                            sigma3LayerLights || sigma4LayerLights || introProjectileLights || fireLayerLights;
+		const u32 baseTint = C2D_Color32(red * layerBrightness / 255, green * layerBrightness / 255,
+		                                 blue * layerBrightness / 255, opacity);
+		const bool shaded = scaledLighting || desertLights || layerBrightness != 255 ||
+		                    red != 255 || green != 255 || blue != 255;
 		C2D_ImageTint tint;
 		if (shaded)
 		{
@@ -284,9 +355,7 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 			else
 				C2D_Flush();
 			C2D_SetTintMode(C2D_TintMult);
-			C2D_PlainImageTint(&tint, C2D_Color32(map->red * layerBrightness / 255,
-			                                   map->green * layerBrightness / 255,
-			                                   map->blue * layerBrightness / 255, opacity), 1.0f);
+			C2D_PlainImageTint(&tint, baseTint, 1.0f);
 		}
 		else if (opacity != 255)
 			C2D_AlphaImageTint(&tint, opacity / 255.0f);
@@ -301,10 +370,11 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 			if (indexY < 0 || indexY >= stage->height)
 				continue;
 			const int rowOffset = indexY * stage->width;
-			if (light != end || spike != lastSpike || flame != lastFlame)
+			if (light != end || roomLight != lastRoomLight || spike != lastSpike || flame != lastFlame)
 			{
 				const unsigned firstCell = rowOffset + std::max(0, firstX - stage->originX);
 				light = firstLitCell(light, end, firstCell);
+				roomLight = firstLitCell(roomLight, lastRoomLight, firstCell);
 				spike = firstLitCell(spike, lastSpike, firstCell);
 				flame = firstLitCell(flame, lastFlame, firstCell);
 			}
@@ -337,9 +407,19 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 
 				const C2D_ImageTint* tileTint = layerTint;
 				C2D_ImageTint lightTint;
+				if (desertLights)
+				{
+					const u8 sun = desert::terrainBrightnessAt(
+					    layer, tileX * STAGE_TILE_SIZE + offsetX + STAGE_TILE_SIZE * 0.5f,
+					    tileY * STAGE_TILE_SIZE + STAGE_TILE_SIZE * 0.5f);
+					C2D_PlainImageTint(&lightTint,
+					                   C2D_Color32(red * sun / 255, green * sun / 255,
+					                               blue * sun / 255, opacity), 1.0f);
+					tileTint = &lightTint;
+				}
 				if (tileLight)
 				{
-					setTileLightTint(lightTint, *tileLight, *map, brightness, opacity);
+					setTileLightTint(lightTint, *tileLight, red, green, blue, terrainGain, opacity);
 					tileTint = &lightTint;
 				}
 				u32 waterLight[4];
@@ -365,7 +445,8 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 					setWaterTileLightTint(lightTint, light, opacity);
 					tileTint = &lightTint;
 				}
-				if (spike != lastSpike && spike->cell == cell)
+				const bool bakedSpike = spike != lastSpike && spike->cell == cell;
+				if (bakedSpike)
 				{
 					number = spike->tile;
 					tileTint = nullptr; // This tile already contains the ambient and red light.
@@ -374,8 +455,23 @@ static void drawStageLayers(int firstLayer, int lastLayer, u8 opacity = 255, int
 				if (flame != lastFlame && flame->cell == cell)
 				{
 					number = flame->tile;
-					tileTint = nullptr; // The pillar tile already includes the Back layer tint.
+					tileTint = nullptr; // The pillar tile already includes ambient and local light.
 					++flame;
+				}
+				if (roomLight != lastRoomLight && roomLight->cell == cell)
+				{
+					number = roomLight++->tile;
+					tileTint = nullptr;
+				}
+				if (introProjectileLights)
+				{
+					setIntroProjectileTileTint(lightTint, tileX, tileY, introMask, tileTint, opacity);
+					tileTint = &lightTint;
+				}
+				if (fireLayerLights)
+				{
+					setFireTileLightTint(lightTint, tileX, tileY, fireMask, red, bakedSpike, opacity);
+					tileTint = &lightTint;
 				}
 				int spanLength = 1;
 				C2D_Image image = stageTileImage(number);
@@ -733,7 +829,10 @@ u64 renderFrame(const FrameInfo& info)
 	const bool sigma2Stage = stageManagerCurrent() == STAGE_SIGMA2;
 	const bool sigma3Stage = stageManagerCurrent() == STAGE_SIGMA3;
 	const bool sigma4Stage = stageManagerCurrent() == STAGE_SIGMA4;
-	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	const bool stageScaledLights = spaceStage || sigma1Stage || sigma2Stage || sigma3Stage || sigma4Stage;
+	const bool zero = gameStateIsZeroActive();
+	if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))
+		return 0;
 	const u64 drawStarted = waterStage ? svcGetSystemTick() : 0;
 
 	/* The top screen is cleared every frame, so the frames of the
@@ -750,7 +849,9 @@ u64 renderFrame(const FrameInfo& info)
 	if (respawnCover == 255)
 	{
 		saveIndicator::draw();
+		achievementsDrawPopup();
 		C2D_Flush();
+		bottomHud::draw(info.bottom, bottomHud::Mode::Gameplay);
 		C3D_FrameEnd(0);
 		return drawStarted;
 	}
@@ -764,6 +865,14 @@ u64 renderFrame(const FrameInfo& info)
 	const bool desertStage = stageManagerCurrent() == STAGE_DESERT;
 	const bool trainStage = stageManagerCurrent() == STAGE_TRAIN;
 	const bool airStage = stageManagerCurrent() == STAGE_AIR;
+	if (stageScaledLights || introStage || fireStage)
+		lighting::beginWaterLights();
+	if (introStage)
+		submitIntroProjectileLights();
+	if (fireStage)
+		submitFireLights();
+	if (zero)
+		submitZeroBusterLights(player, stageScaledLights || introStage || fireStage);
 	if (waterStage)
 	{
 		waterstage::prepareMovingLights(player);
@@ -772,27 +881,23 @@ u64 renderFrame(const FrameInfo& info)
 	}
 	else if (spaceStage)
 	{
-		lighting::beginWaterLights();
 		space::enemies::submitLights();
 		space::gimmicks::submitLights();
 		space::submitLights();
 	}
 	else if (sigma1Stage)
 	{
-		lighting::beginWaterLights();
 		sigma1::enemies::submitLights();
 		sigma1::gimmicks::submitLights();
 		sigma1::submitLights();
 	}
 	else if (sigma2Stage)
 	{
-		lighting::beginWaterLights();
 		sigma2::gimmicks::submitLights();
 		sigma2::submitLights();
 	}
 	else if (sigma3Stage)
 	{
-		lighting::beginWaterLights();
 		sigma3::gimmicks::submitLights();
 		sigma3::enemies::submitLights();
 		sigma3::bosses::submitLights();
@@ -800,15 +905,14 @@ u64 renderFrame(const FrameInfo& info)
 	}
 	else if (sigma4Stage)
 	{
-		lighting::beginWaterLights();
 		sigma4::bosses::submitLights();
 		sigma4::submitLights(player);
 	}
 	const u8 caveShade = desertStage ? desert::caveShade(player) : 0;
-	const u8 backgroundShade = desertStage ? desert::backgroundShade(caveShade) : 0;
+	const u8 desertWorldBrightness = desertStage ? desert::sunlightBrightness(player.x, player.y, 16) : 255;
 	const bool desertArena = desertStage && desert::boss::usesArenaHud();
 	const bool shiftedArenaHud = desertArena || (sigma1Stage && sigma1::bosses::usesDesertArenaHud());
-	const u8 desertTerrainBrightness = 255 - (desertArena ? desert::ambientShade() : backgroundShade);
+	const u8 desertTerrainBrightness = desertArena ? 255 - desert::ambientShade() : desertWorldBrightness;
 	if (fireStage)
 	{
 		drawFireBackground(player);
@@ -827,9 +931,8 @@ u64 renderFrame(const FrameInfo& info)
 	else if (desertStage)
 	{
 		desert::drawParallax(player, false);
+		desert::drawBackgroundLight();
 		desert::drawDustParticles(desert::DustLayer::Far);
-		if (backgroundShade)
-			drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(0, 0, 0, backgroundShade));
 	}
 	else if (trainStage)
 		train::drawParallax(false);
@@ -847,7 +950,7 @@ u64 renderFrame(const FrameInfo& info)
 		sigma3::drawParallax();
 	else if (sigma4Stage)
 		sigma4::drawParallax();
-	drawStageBackground(255 - backgroundShade, desertTerrainBrightness);
+	drawStageBackground(desertWorldBrightness, desertTerrainBrightness);
 	const float offsetX = (float)(VIEW_X - camPixelX);
 	const float offsetY = (float)(VIEW_Y - camPixelY);
 	if (introStage)
@@ -932,24 +1035,53 @@ u64 renderFrame(const FrameInfo& info)
 	bossDeathDrawBackdrop((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	if (sigma3Stage)
 		sigma3::bosses::drawBeforePlayer(offsetX, offsetY);
-	/* X himself. */
 	const bool podPose = upgradePodPlayerAnim() != nullptr;
-	if (stageRespawn::playerHidden(info.respawnTick))
-		stageRespawn::drawBeam(player, info.respawnTick);
-	else if (player.state == PLAYER_DEAD && player.deathTimer <= PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS)
-		drawPlayerDeath(player);
-	else if ((podPose || (player.invulnTimer / 4) % 2 == 0) && vileOutroPose() != 5 && !bossDeathPlayerHidden() &&
+	const bool respawnHidden = stageRespawn::playerHidden(info.respawnTick);
+	const bool playerDying = player.state == PLAYER_DEAD &&
+	                         player.deathTimer <= PLAYER_DEATH_TICKS - PLAYER_DEATH_POSE_TICKS;
+	const bool showPlayer = !respawnHidden && !playerDying && !characterSwap::playerHidden() &&
+	    (podPose || (zero && player.state == PLAYER_HURT) || (player.invulnTimer / 4) % 2 == 0) &&
+	    !(introStage && vileOutroPlayerHidden()) && !bossDeathPlayerHidden() &&
 	    !(snowStage && snow::enemies::rideHidesPlayer(player)) &&
 	    !(trainStage && train::enemies::rideHidesPlayer(player)) &&
 	    !(spaceStage && space::enemies::rideHidesPlayer(player)) &&
-	    !(sigma1Stage && sigma1::enemies::rideHidesPlayer(player)))
-	{
-		const bool waterLight = waterStage && waterstage::terrainLightsVisible() &&
+	    !(sigma1Stage && sigma1::enemies::rideHidesPlayer(player));
+	const auto drawPlayer = [&]() {
+		if (respawnHidden)
+		{
+			stageRespawn::drawBeam(player, info.respawnTick);
+			return;
+		}
+		if (playerDying)
+		{
+			drawPlayerDeath(player);
+			return;
+		}
+		if (!showPlayer)
+			return;
+		if (!zero)
+			drawPlayerAfterimages();
+		const bool waterLight = !zero && waterStage && waterstage::terrainLightsVisible() &&
 		                        gameState.currentWeapon == WEAPON_BUSTER;
-		const bool stageScaledLights = spaceStage || sigma1Stage || sigma2Stage || sigma3Stage || sigma4Stage;
 		const bool spaceLight = stageScaledLights && gameState.lightsEnabled &&
 		                        gameState.currentWeapon == WEAPON_BUSTER;
-		const u32 lightTint = spaceLight
+		// Match the Fire Stage display grade without changing either character's sprite atlas.
+		const u32 firePlayerTint = C2D_Color32(172, 172, 172, 255);
+		const u32 airPlayerTint = C2D_Color32(AIR_AMBIENT_BRIGHTNESS, AIR_AMBIENT_BRIGHTNESS,
+		                                    AIR_AMBIENT_BRIGHTNESS, 255);
+		const u32 trainPlayerTint = C2D_Color32(TRAIN_TERRAIN_BRIGHTNESS, TRAIN_TERRAIN_BRIGHTNESS,
+		                                      TRAIN_TERRAIN_BRIGHTNESS, 255);
+		const u8 snowBrightness = zero ? SNOW_ZERO_BRIGHTNESS : SNOW_X_BRIGHTNESS;
+		const u32 snowPlayerTint = C2D_Color32(snowBrightness, snowBrightness, snowBrightness, 255);
+		constexpr int SWAMP_PLAYER_DISPLAY_PERCENT = 88;
+		const u8 swampBrightness = swampStage ? swamp::ambientBrightness() * SWAMP_PLAYER_DISPLAY_PERCENT / 100 : 255;
+		const u32 swampPlayerTint = C2D_Color32(swampBrightness, swampBrightness, swampBrightness, 255);
+		const u32 lightTint = fireStage ? firePlayerTint :
+		                      airStage && gameState.lightsEnabled ? airPlayerTint :
+		                      trainStage && gameState.lightsEnabled ? trainPlayerTint :
+		                      snowStage && gameState.lightsEnabled ? snowPlayerTint :
+		                      swampStage && gameState.lightsEnabled ? swampPlayerTint :
+		                      introStage ? introPlayerLightTint(player, zero) : spaceLight
 		                    ? (sigma4Stage ? sigma4::playerLightTint(player)
 		                       : sigma3Stage ? sigma3::playerLightTint(player)
 		                       : sigma2Stage ? sigma2::playerLightTint(player)
@@ -968,7 +1100,10 @@ u64 renderFrame(const FrameInfo& info)
 			C2D_Flush();
 			C2D_Fade(C2D_Color32(0, 0, 0, playerShade));
 		}
-		drawSprite(animIndex, frameIndex, &player, lightTint, waterLight, spaceLight);
+		if (zero)
+			zeroSprites::draw(player, lightTint, spaceLight);
+		else
+			drawSprite(animIndex, frameIndex, &player, lightTint, waterLight, spaceLight);
 		if (playerShade)
 		{
 			C2D_Flush();
@@ -980,14 +1115,18 @@ u64 renderFrame(const FrameInfo& info)
 			sigma2::drawBreath(player, animName, offsetX, offsetY);
 		if (player.state != PLAYER_HURT && player.state != PLAYER_DEAD)
 			drawChargeAura(&player, animName);
-	}
+	};
+	if (!zero)
+		drawPlayer();
+	if (stageManagerZeroAssetsLoaded())
+		characterSwap::drawBeams(player);
 	enemiesDraw(gameplayImages, offsetX, offsetY);
 	if (swampStage)
 		swamp::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (snowStage)
 		snow::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (desertStage)
-		desert::enemies::draw(gameplayImages, offsetX, offsetY, 255 - backgroundShade);
+		desert::enemies::draw(gameplayImages, offsetX, offsetY, desertWorldBrightness);
 	else if (trainStage)
 		train::enemies::draw(gameplayImages, offsetX, offsetY);
 	else if (airStage)
@@ -1008,6 +1147,7 @@ u64 renderFrame(const FrameInfo& info)
 		beeBladerDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 		introBossDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
 		vileDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
+		vileDrawExitBeam();
 	}
 	if (fireStage)
 		fireBossDraw((float)(VIEW_X - camPixelX), (float)(VIEW_Y - camPixelY));
@@ -1033,11 +1173,16 @@ u64 renderFrame(const FrameInfo& info)
 		sigma3::bosses::draw(offsetX, offsetY);
 	else if (sigma4Stage)
 		sigma4::bosses::draw(offsetX, offsetY);
+	// Zero's Godot sprite (including the saber arc) is above enemy bodies.
+	if (zero)
+		drawPlayer();
+	if (swampStage)
+		swamp::boss::drawForeground(offsetX, offsetY);
 	vfxDrawExplosions(gameplayImages, offsetX, offsetY, radialLight, !sigma4Stage);
 	/* The shots of the buster and the effects of the movement. */
 	drawShots();
 	drawEffects();
-	/* Moving walls (z=5) and shutter doors draw over X but BEHIND Front (z=9) and Lava (z=6). */
+	/* Shutter doors draw over the player and behind Front and Lava. */
 	if (fireStage)
 	{
 		upgradePodDrawEffects(offsetX, offsetY);
@@ -1102,6 +1247,8 @@ u64 renderFrame(const FrameInfo& info)
 		if (options.environmentParticles)
 			sigma3::drawAmbientParticles(player);
 	}
+	if (zero)
+		drawZeroSaberLights(player, showPlayer && player.hp > 0 && !podPose);
 	// Desert's ColorRect covers the finished world. The HUD draws above it.
 	if (desertStage)
 	{
@@ -1112,9 +1259,24 @@ u64 renderFrame(const FrameInfo& info)
 	else if (sigma1Stage && options.lowHealthPulse)
 		sigma1::bosses::drawLowHealthPulse(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
 	if (wakeDark > 0.0f)
-		drawRect((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT,
-		         C2D_Color32(0, 0, 0, (u8)(wakeDark * 255.0f)), 0.1f);
-	if (!wakeState)
+	{
+		C2D_Flush();
+		C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+		drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, COLOUR_BLACK);
+		if (introStage && gameState.lightsEnabled)
+			propsDrawWakeLight(offsetX, offsetY, wakeLightAge());
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	}
+	if (const int alpha = wakeFlashAlpha())
+	{
+		C2D_Flush();
+		C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+		drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(255, 255, 255, alpha));
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+	}
+	if (!wakeState || (wakeState == 3 && wakeDark == 0.0f))
 	{
 		// health_bar.gd and weapon_bar.gd move their controls down by 115 px on entry.
 		const float hudOffsetY = shiftedArenaHud ? 115.0f : 0.0f;
@@ -1134,7 +1296,7 @@ u64 renderFrame(const FrameInfo& info)
 		introBossDrawHud((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH);
 		introBossDrawOverlay((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 		vileDrawHud((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH);
-		vileDrawOverlay((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
+		vileDrawWarning((float)VIEW_X, (float)VIEW_Y, (float)VIEW_WIDTH, (float)VIEW_HEIGHT);
 	}
 	if (fireStage)
 	{
@@ -1167,14 +1329,18 @@ u64 renderFrame(const FrameInfo& info)
 	if (paused)
 		drawPauseMenu(pauseText, pauseSelection, warpSelection);
 	stageRespawn::drawReady(info.readyAge);
+	stageRespawn::drawReady(wakeReadyAge());
 	if (respawnCover)
 		drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, C2D_Color32(0, 0, 0, respawnCover), 0.94f);
 	/* The black bars around the picture of the game are drawn over
 	 * the world, so that nothing of the stage shows beside it. */
 	drawLetterbox();
 	saveIndicator::draw();
+	if (!paused)
+		achievementsDrawPopup();
 	C2D_Flush();
 
+	bottomHud::draw(info.bottom, bottomHud::Mode::Gameplay);
 	C3D_FrameEnd(0);
 	return drawStarted;
 }

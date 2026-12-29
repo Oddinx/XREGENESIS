@@ -139,6 +139,7 @@ void overrideInput(PlayerInput& input, const Player& player)
 	if (s_state.runningIn)
 	{
 		input = {};
+		input.scripted = true;
 		input.right = 1;
 		return;
 	}
@@ -185,13 +186,12 @@ bool freezesWorld()
 void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 {
 	if (player.hp <= 0)
-	{
 		s_state.runningIn = false;
-		return;
-	}
 
 	if (s_state.current == ActiveBoss::None)
 	{
+		if (player.hp <= 0)
+			return;
 		int doorDir = 0;
 		bool doorWalk = false;
 		if (!worldFrozen && !sigma2::doorActive(&doorDir, &doorWalk))
@@ -212,6 +212,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 	{
 		case ActiveBoss::Fire:
 			fireBossUpdate(player, dt, checkpoint, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			fireBossLimitPlayer(player);
 			if (!s_state.midBossDyingHandled && fireBossRematchStartedDying())
 			{
@@ -235,6 +237,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 
 		case ActiveBoss::Swamp:
 			swamp::boss::update(player, checkpoint, dt, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			if (!s_state.midBossDyingHandled && swamp::boss::rematchStartedDying())
 			{
 				s_state.midBossDyingHandled = true;
@@ -257,6 +261,8 @@ void update(Player& player, int& checkpoint, float dt, bool worldFrozen)
 
 		case ActiveBoss::Snow:
 			snow::boss::update(player, checkpoint, dt, worldFrozen);
+			if (player.hp <= 0)
+				break;
 			if (!s_state.midBossDyingHandled && snow::boss::rematchStartedDying())
 			{
 				s_state.midBossDyingHandled = true;

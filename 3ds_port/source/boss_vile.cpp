@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "achievements.h"
 #include "audio.h"
 #include "boss_vile.h"
 #include "boss_vile_data.h"
@@ -12,6 +13,7 @@
 #include "dialog.h"
 #include "props.h"
 #include "stage.h"
+#include "stage_respawn.h"
 #include "vfx.h"
 #include "vile_dialog.h"
 #include "weapons.h"
@@ -31,8 +33,11 @@ int s_outro, s_endTicks;
 
 namespace {
 
+constexpr int POSTFIGHT_DIALOG_TRACK = 3; // DialogSong
 int s_musicDelay;
 bool s_preStarted;
+float s_exitBeamX, s_exitBeamY;
+int s_exitBeamAge;
 
 } // namespace
 
@@ -56,12 +61,12 @@ void vileExit()
 void vileReset()
 {
 	audioStopLoops();
-	audioSetBgm(0);
 	s_musicDelay = 0;
 	s_preDone = s_postDone = false;
 	s_preStarted = s_postStarted = false;
 	s_zeroStarted = s_zeroDone = false;
 	s_outro = s_endTicks = 0;
+	s_exitBeamAge = -1;
 	s_v = {};
 	s_v.phase = Phase::Dormant;
 	s_v.hp = MAX_HP;
@@ -87,6 +92,7 @@ void vileOverrideInput(PlayerInput& input, const Player& player)
 		// Godot walks X to 8600..8640 before the closing dialogue starts.
 		const float originX = player.x - PLAYER_GODOT_X_OFFSET;
 		input = {};
+		input.scripted = true;
 		s_xReady = (originX >= 8600.0f && originX <= 8640.0f) || s_v.phaseTicks > 240 + 300;
 		if (originX < 8600.0f)
 			input.right = 1;
@@ -97,6 +103,7 @@ void vileOverrideInput(PlayerInput& input, const Player& player)
 	if (s_v.phase == Phase::RunIn)
 	{
 		input = {};
+		input.scripted = true;
 		input.right = 1;
 	}
 }
@@ -111,6 +118,8 @@ bool vileLocksControls()
 
 void vileLimitPlayer(Player& player)
 {
+	if (player.hp <= 0)
+		return;
 	if (s_v.phase == Phase::Standoff && s_xReady)
 		player.facing = 1;
 	if (s_v.phase == Phase::Dormant)
@@ -200,7 +209,7 @@ static void updateIntro(Player& player, float dt)
 
 static void updateFight(Player& player, float dt)
 {
-	if (s_musicDelay > 0 && --s_musicDelay == 0)
+	if (s_musicDelay > 0 && --s_musicDelay == 0 && player.hp > 0)
 		audioSetBgm(1);
 	fightTick(player);
 	advance(s_v.anim, s_v.animId);
@@ -248,7 +257,12 @@ static void updateStandoff(float dt)
 			if (s_v.loserIsX)
 				dialogStart(VILE_DIALOG_VILE_WINS, (int)(sizeof(VILE_DIALOG_VILE_WINS) / sizeof(VileLine)));
 			else
+			{
 				dialogStart(VILE_DIALOG_X_WINS, (int)(sizeof(VILE_DIALOG_X_WINS) / sizeof(VileLine)));
+				achievementsUnlock(AchievementId::IntroVile);
+			}
+			if (!dialogSkipsStory())
+				audioSetBgm(POSTFIGHT_DIALOG_TRACK);
 		}
 		else if (dialogFinished())
 			s_postDone = true;
@@ -291,6 +305,8 @@ static void updateClear(float dt)
 
 void vileUpdate(Player& player, float dt)
 {
+	if (player.hp <= 0 && s_v.phase != Phase::Fight)
+		return;
 	if (s_warn < WARNING_TICKS)
 	{
 		++s_warn;
@@ -314,9 +330,15 @@ void vileUpdate(Player& player, float dt)
 			dialogStart(VILE_DIALOG_OUTRO, (int)(sizeof(VILE_DIALOG_OUTRO) / sizeof(VileLine)));
 		}
 		else if (s_zeroStarted && !s_zeroDone && dialogFinished())
+		{
+			// intro_level.gd fades DialogSong out after the conversation with Zero.
 			s_zeroDone = true;
+			audioSetBgm(-1);
+		}
 		if (s_zeroDone)
 			++s_endTicks;
+		if (s_exitBeamAge >= 0)
+			++s_exitBeamAge;
 	}
 
 	switch (s_v.phase)
@@ -339,15 +361,48 @@ int vileOutroPose()
 		return s_outro < OUTRO_KNEEL_TICKS ? 1 : 2;
 	if (s_endTicks < END_STAND_TICKS)
 		return 3;
-	if (s_endTicks < END_STAND_TICKS + END_WAIT_TICKS)
-		return 0;
-	if (s_endTicks < END_STAND_TICKS + END_WAIT_TICKS + END_TELEPORT_TICKS)
+	if (vileOutroTeleporting())
 		return 4;
-	return 5;
+	return 0;
+}
+
+bool vileOutroTeleporting()
+{
+	return s_v.phase == Phase::Clear && s_zeroDone && s_endTicks >= END_TELEPORT_TICK && s_exitBeamAge < 0;
+}
+
+void vileUpdateOutroSprite(const Player& player, int frame, int lastFrame)
+{
+	if (!vileOutroTeleporting() || frame < lastFrame)
+		return;
+	s_exitBeamAge = 0;
+	s_exitBeamX = player.x - PLAYER_GODOT_X_OFFSET + 22.0f;
+	s_exitBeamY = player.y - 26.0f + 7.0f;
+	audioPlaySfx(SFX_TELEPORT_OUT);
+}
+
+bool vileOutroPlayerHidden()
+{
+	return s_v.phase == Phase::Clear && s_exitBeamAge >= 0;
+}
+
+bool vileExitBeamPosition(float& x, float& y)
+{
+	if (!vileOutroPlayerHidden() || s_exitBeamAge >= END_BEAM_LIFETIME)
+		return false;
+	x = s_exitBeamX;
+	y = s_exitBeamY - stageRespawn::BEAM_STEP * s_exitBeamAge;
+	return true;
+}
+
+void vileDrawExitBeam()
+{
+	float x, y;
+	if (vileExitBeamPosition(x, y))
+		stageRespawn::drawTeleportBeam(x, y, gameStateIsZeroActive());
 }
 
 bool vileStageClear()
 {
-	return s_v.phase == Phase::Clear && s_zeroDone &&
-	       s_endTicks >= END_STAND_TICKS + END_WAIT_TICKS + END_TELEPORT_TICKS + END_CLEAR_TICKS;
+	return vileOutroPlayerHidden() && s_exitBeamAge >= END_RESULTS_TICKS;
 }

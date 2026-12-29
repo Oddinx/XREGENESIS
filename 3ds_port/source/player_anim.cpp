@@ -1,5 +1,5 @@
 /* Names of the states and animations of X. */
-#include "player.h"
+#include "player_internal.h"
 #include "game_state.h"
 #include "ladder.h"
 
@@ -27,6 +27,9 @@ const char* playerStateName(PlayerState state)
  * state, the names of those pictures carry the "WhileShooting" in them. */
 const char* playerAnimationName(const Player* p)
 {
+	if (gameStateIsZeroActive())
+		return playerZeroAnimation(*p);
+
 	int shoot = p->shooting;
 
 	if (p->state == PLAYER_HURT)
@@ -86,6 +89,12 @@ const char* playerAnimationName(const Player* p)
 
 		case PLAYER_JUMP:
 		case PLAYER_FALL:
+			if (p->fromWall)
+			{
+				if (p->jumping && p->vy <= PLAYER_AIR_ANIM_SPEED)
+					return shoot ? "inAirJumpWhileShooting" : "inAirJump";
+				return shoot ? "fallWhileShooting" : "fall";
+			}
 			/* In the air the original game picks the picture by the speed
 			 * of X and not by the sign of it, and it keeps the frame when
 			 * X starts or stops shooting, so the picture of the jump or of

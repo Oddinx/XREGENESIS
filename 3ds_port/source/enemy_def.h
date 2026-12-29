@@ -149,5 +149,11 @@ struct EnemyDef
 	bool weakToDesert;        // WEAPON_DESERT deals double damage
 	bool weakToSpace;         // WEAPON_SPACE doubles damage and destroys the closed Air Cannon
 	bool weakToTrain;
+	bool weakToWater;
 	bool (*isExposed)(const Enemy& e);                    // null = hittable whenever alive
+	bool armorIgnoresSaber;                              // only the hurt box responds to saber swings
+	void (*onSaberGuard)(Enemy& e);                       // optional reaction to a blocked saber swing
+	bool sceneDeathExplosion;                            // EnemyExplosion scene origin and SFX
+	bool customDeathDebris;                             // death does not use EnemyBase's standard fragments
+	float standardDebrisDy;                             // EnemyBase.adjustment_pos.y
 };

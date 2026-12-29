@@ -78,7 +78,24 @@ C2D_Image rideLitFrame(int step, bool flip)
 	return image(rideArmorLitRects[step][flip]);
 }
 
-const rideArmor::StageHooks RIDE_HOOKS = { train::doorActive, damageStage, punchStage, rideLitFrame };
+bool rideTouchesLethalTerrain(float x, float feetY, float radius, float height)
+{
+	// The Ride Armor's Godot collision shape is an upright capsule.
+	const float axisTop = feetY - height + radius;
+	const float axisBottom = feetY - radius;
+	for (const WorldRect& rect : trainKillRects)
+	{
+		const float dx = fmaxf(0.0f, fmaxf(rect.left - x, x - rect.right));
+		const float dy = fmaxf(0.0f, fmaxf(rect.top - axisBottom, axisTop - rect.bottom));
+		if (dx * dx + dy * dy <= radius * radius)
+			return true;
+	}
+	return false;
+}
+
+const rideArmor::StageHooks RIDE_HOOKS = {
+	train::doorActive, damageStage, punchStage, rideLitFrame, rideTouchesLethalTerrain,
+};
 
 const EnemyDef BAR_DEF = [] {
 	EnemyDef def = fireEnemy::BAR_DEF;

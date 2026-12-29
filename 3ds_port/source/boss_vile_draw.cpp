@@ -1,4 +1,4 @@
-/* Vile boss drawing: atlas, sprite, the health bar, the warning banner and the clear overlay. */
+/* Vile boss drawing: atlas, sprite, health bar and warning banner. */
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -24,8 +24,6 @@ namespace {
 
 C3D_Tex s_texture;
 Tex3DS_SubTexture s_subtextures[sizeof(vileRects) / sizeof(vileRects[0])];
-C2D_TextBuf s_textBuf;
-C2D_Text s_textClear, s_textVile, s_textZero, s_textPrompt;
 
 } // namespace
 
@@ -42,23 +40,11 @@ bool drawLoad()
 			(float)(rect.x + rect.w) / VILE_ATLAS_SIZE, 1.0f - (float)(rect.y + rect.h) / VILE_ATLAS_SIZE
 		};
 	}
-	s_textBuf = C2D_TextBufNew(160);
-	if (!s_textBuf)
-		return false;
-	C2D_TextParse(&s_textClear, s_textBuf, "STAGE CLEAR");
-	C2D_TextParse(&s_textVile, s_textBuf, "VILE RETREATS");
-	C2D_TextParse(&s_textZero, s_textBuf, "ZERO RESCUES X");
-	C2D_TextParse(&s_textPrompt, s_textBuf, "A RESTART STAGE   START MENU");
 	return true;
 }
 
 void drawFree()
 {
-	if (s_textBuf)
-	{
-		C2D_TextBufDelete(s_textBuf);
-		s_textBuf = nullptr;
-	}
 	if (s_texture.data)
 	{
 		C3D_TexDelete(&s_texture);
@@ -138,25 +124,8 @@ void vileDrawHud(float viewX, float viewY, float viewWidth)
 		                y + 64.0f - 2.0f * (float)i, 0.2f);
 }
 
-void vileDrawOverlay(float viewX, float viewY, float viewWidth, float viewHeight)
+void vileDrawWarning(float viewX, float viewY, float viewWidth, float viewHeight)
 {
-	const float cx = viewX + viewWidth * 0.5f, cy = viewY + viewHeight * 0.5f;
-	const u32 baseline = C2D_WithColor | C2D_AtBaseline | C2D_AlignCenter;
 	if (s_warn < WARNING_TICKS)
-	{
 		bossHud::drawWarning(s_warn, viewX, viewY, viewWidth, viewHeight);
-		return;
-	}
-	if (!vileStageClear())
-		return;
-	C2D_DrawRectSolid(viewX + 1.0f, viewY + 1.0f, 0.25f, viewWidth - 2.0f, viewHeight - 2.0f,
-	                  C2D_Color32(3, 8, 17, 170));
-	C2D_DrawRectSolid(cx - 120.0f, cy - 40.0f, 0.25f, 240.0f, 80.0f, C2D_Color32(72, 121, 162, 255));
-	C2D_DrawRectSolid(cx - 119.0f, cy - 39.0f, 0.25f, 238.0f, 78.0f, C2D_Color32(9, 21, 39, 250));
-	C2D_DrawText(&s_textClear, baseline, cx, cy - 8.0f, 0.3f, 0.9f, 0.9f,
-	             C2D_Color32(114, 222, 255, 255));
-	C2D_DrawText(s_v.loserIsX ? &s_textZero : &s_textVile, baseline, cx, cy + 12.0f, 0.3f, 0.5f, 0.5f,
-	             C2D_Color32(235, 243, 255, 255));
-	C2D_DrawText(&s_textPrompt, baseline, cx, cy + 32.0f, 0.3f, 0.4f, 0.4f,
-	             C2D_Color32(168, 193, 219, 255));
 }

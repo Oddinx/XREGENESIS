@@ -483,13 +483,8 @@ void updateDialogue()
 
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		clearShots();
-		boss.windDirection = 0;
-		enter(Phase::Dormant);
+	if (player.hp <= 0 && boss.phase != Phase::Fight)
 		return;
-	}
 	++boss.ticks;
 	switch (boss.phase)
 	{
@@ -583,35 +578,24 @@ void trace(BusterSweep& sweep)
 	if (boss.action == Action::Spin)
 	{
 		const collision::Rect guard = bounds(AB_GUARD, fabsf(AB_GUARD.x) * boss.direction);
-		sweep.test(guard.left, guard.top, guard.right, guard.bottom, BUSTER_AIR_BOSS, 0, true);
+		sweep.testBoss(guard.left, guard.top, guard.right, guard.bottom, BUSTER_AIR_BOSS, 0, true, sweep.saber && boss.invuln > 0);
 	}
-	if (!boss.flyingHurtbox && boss.invuln > INVULN_TICKS - HITBOX_DISABLED_TICKS)
+	if (!boss.flyingHurtbox && boss.invuln > INVULN_TICKS - HITBOX_DISABLED_TICKS && !sweep.saber)
 		return;
 	const collision::Rect hurt = hurtBounds();
-	sweep.test(hurt.left, hurt.top, hurt.right, hurt.bottom, BUSTER_AIR_BOSS, 0, boss.invuln > 0);
+	sweep.testBoss(hurt.left, hurt.top, hurt.right, hurt.bottom, BUSTER_AIR_BOSS, 0, false, boss.invuln > 0);
 }
 
 int hp(int) { return boss.hp; }
 
 int shotDamage(int, const PlayerShot& shot)
 {
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-		case SHOT_FIRE_CHARGED: case SHOT_SWAMP_SHIELD: case SHOT_SNOW_CHARGED:
-		case SHOT_DESERT_CHARGED: case SHOT_TRAIN_CHARGED:
-			return shot.weapon == WEAPON_SPACE ? 8 : 3;
-		default:
-			if (shot.weapon == WEAPON_BUSTER)
-				return shot.damage > 2 ? 3 : 2; // BossBase's dash lemon adds 1.
-			return shot.weapon == WEAPON_SPACE ? 6 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_SPACE);
 }
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (boss.phase != Phase::Fight || boss.invuln)
+	if (boss.phase != Phase::Fight || (boss.invuln && !weaponsSaberFollowup()))
 		return;
 	audioPlaySfx(SFX_ENEMY_HIT);
 	cameraShake(2.0f);
@@ -624,7 +608,7 @@ void hit(int, int damage, WeaponId weapon)
 		boss.windDirection = 0;
 		boss.beam = Beam::None;
 		boss.vy = 0.0f;
-		animPlay(boss.body, AB_DYING);
+		animPlay(boss.body, weaponsApplyingSaberHit() ? AB_DYING_SABER : AB_DYING);
 		audioStopLoops();
 		enter(Phase::Dying);
 	}

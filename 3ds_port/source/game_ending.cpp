@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "achievements.h"
 #include "audio.h"
 #include "audio_manifest.h"
 #include "dialog.h"
@@ -18,7 +19,17 @@ using namespace sigma4;
 
 struct EndingKey { float time, x, y, ease; };
 struct EndingTile { int rect, x, y; };
-struct EndingLabel { const EndingKey* keys; int count, first, end; bool thanks; };
+struct EndingLabel
+{
+	const EndingKey* keys;
+	int count, first, end;
+	LocKey key;
+	int x, y, width;
+	bool center;
+	u32 color;
+};
+struct EndingScrollRow { const char* text; int y; };
+struct EndingScrollRange { int first, end; };
 struct EndingExplosion { int clip; float x, y; };
 struct EndingSoundTimer { int start; float minWait, maxWait; };
 struct EndingFrame { int tick, frame; };
@@ -115,6 +126,26 @@ void drawBlastLight(Point offset, float time)
 	C2D_SetTintMode(C2D_TintSolid);
 }
 
+void drawLocalized(const EndingLabel& label, Point origin, int top, int bottom, float alpha)
+{
+	const u32 color = (label.color & 0xFFFFFF) | (u32(alpha * (label.color >> 24)) << 24);
+	const int x = int(std::round(origin.x)) + label.x;
+	const int y = int(std::round(origin.y)) + label.y;
+	if (label.key != LocKey::endingScroll)
+	{
+		if (y + 20 > top && y < bottom)
+			dialogDrawParagraph(locGet(label.key), x, y, label.width, 12, 0.2f, color, label.center);
+		return;
+	}
+	const auto range = endingScrollRanges[unsigned(locGetLanguage())];
+	for (int i = range.first; i < range.end; ++i)
+	{
+		const auto& row = endingScrollRows[i];
+		if (y + row.y + 10 > top && y + row.y < bottom)
+			dialogDrawLabel(row.text, x, y + row.y, 0.2f, color);
+	}
+}
+
 void drawLabels(Point offset, float time)
 {
 	const auto anchor = position(endingTextOrigin, time);
@@ -135,9 +166,14 @@ void drawLabels(Point offset, float time)
 		const auto pos = position(label.keys, label.count, time);
 		const Point origin = { panel.x + pos.x, panel.y + pos.y };
 		C2D_ImageTint tint;
-		const float alpha = label.thanks ? position(endingThanksAlpha, time).x : 1.0f;
+		const float alpha = label.key == LocKey::creditsTitle6 ? position(endingThanksAlpha, time).x : 1.0f;
 		if (alpha <= 0)
 			continue;
+		if (locGetLanguage() != LanguageId::EN && label.key != LocKey::Count)
+		{
+			drawLocalized(label, origin, top, bottom, alpha);
+			continue;
+		}
 		C2D_AlphaImageTint(&tint, alpha);
 		for (int i = label.first; i < label.end; ++i)
 			drawTile(endingText[i], origin, &tint);
@@ -232,6 +268,7 @@ void update(u32 down, u32 held)
 			audioSetBgm(-1);
 		else if (s_tick == endingBlast)
 		{
+			achievementsUnlock(AchievementId::Sigma);
 			const float time = s_tick / 60.0f;
 			const Point fortress = position(endingFortress, time);
 			const Point camera = position(endingCamera, time);
@@ -240,6 +277,8 @@ void update(u32 down, u32 held)
 			audioPlaySfxAtVolume(SFX_ENDING_FORTRESS_BLAST,
 			                     std::pow(std::max(0.0f, 1.0f - distance / 600.0f), 0.10153162f));
 		}
+		else if (s_tick == endingPurist && !gameStateHasArmorOrTanks())
+			achievementsUnlock(AchievementId::Purist);
 		if (s_tick >= endingPlayerReveal)
 			updatePlayerSprite();
 		if (s_showZero && s_tick >= endingZeroRun)
@@ -325,6 +364,7 @@ void draw(C3D_RenderTarget* target)
 	C2D_Flush();
 	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	dialogDraw(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT);
+	achievementsDrawPopup();
 	C2D_Flush();
 	C3D_FrameEnd(0);
 }

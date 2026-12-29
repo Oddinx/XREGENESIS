@@ -3,6 +3,7 @@
 #include <citro2d.h>
 
 #include "player.h"
+#include "sigma_lighting.h"
 
 struct SpriteAnim;
 

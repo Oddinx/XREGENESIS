@@ -115,6 +115,7 @@ extern Box s_boxes[BOX_COUNT];
 extern Box s_platforms[PLATFORM_COUNT];
 extern Door s_doors[DOOR_COUNT];
 extern bool s_pickupTaken[PICKUP_COUNT];
+extern float s_pickupY[PICKUP_COUNT];
 extern BossDoorCrossing s_doorCrossing;
 extern unsigned s_tick;
 extern float s_focusX, s_focusY;

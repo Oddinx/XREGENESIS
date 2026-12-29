@@ -147,7 +147,8 @@ const EnemyDef TELLY_DEF = {
 	.hp = TELLY_HP, .contactDamage = 4,
 	.init = initTelly, .update = updateTelly, .updateLaunched = updateLaunchedTelly,
 	.hurtBox = tellyHurtBox, .debris = tellyDebris,
-	.drawMargin = 32.0f, .fixedFacing = true, .explodeOnContact = true, .noDrop = true
+	.drawMargin = 32.0f, .fixedFacing = true, .explodeOnContact = true, .noDrop = true,
+	.customDeathDebris = true,
 };
 
 } // namespace introEnemy

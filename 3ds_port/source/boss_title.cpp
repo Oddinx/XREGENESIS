@@ -55,7 +55,8 @@ void sprite(u16 index, float x, float y, u8 alpha, u8 shade)
 	};
 	C2D_ImageTint tint;
 	C2D_PlainImageTint(&tint, C2D_Color32(shade, shade, shade, alpha), 1.0f);
-	C2D_DrawImageAt({ &s_texture, &sub }, x - rect.w * 0.5f, y - rect.h * 0.5f, 0.0f, &tint);
+	C2D_DrawImageAt({ &s_texture, &sub }, floorf(x - rect.w * 0.5f + 0.5f),
+	                floorf(y - rect.h * 0.5f + 0.5f), 0.0f, &tint);
 }
 
 void drawLayer(int index, const TitleLayer& layer, u8 shade = 255)

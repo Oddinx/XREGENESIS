@@ -119,7 +119,6 @@ const StageEnemySet SET = {
 	.shots = s_shots,
 	.armorFirst = true,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 	.drawOverride = drawWithSpaceLighting,
 };
 
@@ -245,19 +244,7 @@ void submitLights()
 {
 	if (!lighting::waterLightsActive() || enemySystemSet() != &SET)
 		return;
-	for (const Enemy& enemy : enemyPool)
-	{
-		EnemyHurtBox flame;
-		if (!enemy.active || enemy.hp <= 0 || enemy.type != ENEMY_HOGANMER ||
-		    !fireEnemy::HOGAN_DEF.flameBox(enemy, flame) ||
-		    !enemyNearView(flame.x, flame.y, SPACE_HOGAN_FLAME_RADIUS))
-			continue;
-		// Godot moves fireGlowLight with FireDamage's collision shape.
-		lighting::addWaterLight(flame.x, flame.y, SPACE_HOGAN_FLAME_RADIUS, SPACE_HOGAN_FLAME_RADIUS,
-		                        0.0f, SPACE_HOGAN_FLAME_RGB, SPACE_HOGAN_FLAME_MASK,
-		                        spaceLightSamples[SPACE_HOGAN_FLAME_GRADIENT],
-		                        SPACE_LIGHT_GRADIENT_SIZE, SPACE_LIGHT_GRADIENT_SIZE);
-	}
+	fireEnemy::hoganFlamesSubmitLights(SPACE_HOGAN_FLAME_RGB, SPACE_HOGAN_FLAME_MASK);
 	rideSubmitLights();
 }
 

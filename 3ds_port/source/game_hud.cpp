@@ -18,6 +18,7 @@
 #include "game_state.h"
 #include "game_view.h"
 #include "gameplay_anims.h"
+#include "zero_fx.h"
 
 namespace gameview {
 
@@ -43,6 +44,10 @@ constexpr float WEAPON_ICON_Y = VIEW_Y + 80.0f;
 constexpr int WEAPON_PIP_STEADY_FRAME = 3;  // the last frame of the flash is the resting colour
 
 int s_pipFrame, s_pipTicks;
+// health_bar.gd waits 40 ms between pips. Keep the remainder at 60 Hz.
+constexpr int REFILL_PIP_INTERVAL = 40 * 60;
+constexpr int REFILL_STEP = 1000;
+int s_refillPips, s_refillDelay;
 
 /* The energy the weapon bar shows.  It follows the real energy at once when a shot takes some
  * away and pip by pip, each with its sound, when a pickup adds some (weapon_bar.gd). */
@@ -79,32 +84,49 @@ void buildSlices()
 	s_sliced = true;
 }
 
-void drawTallBar(const Player* player, float offsetY)
+void drawSlicedBar(const Player* player, float offsetY, const C2D_Image* slices, int extraHp)
 {
-	if (!s_sliced)
-		buildSlices();
-	const float extra = (float)((player->maxHp - HUD_MAX_HP) * 2);
+	const float extra = (float)(extraHp * 2);
 	const float top = BAR_Y - extra + offsetY;
-	C2D_DrawImageAt(s_slice[SLICE_TOP], BAR_X, top, HUD_DEPTH, NULL);
-	C2D_DrawImageAt(s_slice[SLICE_FILL], BAR_X, top + HUD_FILL_ROW, HUD_DEPTH, NULL, 1.0f, extra);
-	C2D_DrawImageAt(s_slice[SLICE_BOTTOM], BAR_X, BAR_Y + HUD_FILL_ROW + offsetY, HUD_DEPTH, NULL);
+	C2D_DrawImageAt(slices[SLICE_TOP], BAR_X, top, HUD_DEPTH, NULL);
+	if (extraHp > 0)
+		C2D_DrawImageAt(slices[SLICE_FILL], BAR_X, top + HUD_FILL_ROW, HUD_DEPTH, NULL, 1.0f, extra);
+	C2D_DrawImageAt(slices[SLICE_BOTTOM], BAR_X, BAR_Y + HUD_FILL_ROW + offsetY, HUD_DEPTH, NULL);
 	const C2D_Image pip = gameplayImages[gameplayHudPips[s_pipFrame]];
 	for (int n = 0; n < player->hp; ++n)
 		C2D_DrawImageAt(pip, PIP_X, PIP_BOTTOM_Y + offsetY - 2.0f * n, HUD_DEPTH, NULL);
 }
 
-void drawLives(float offsetY)
+void drawLives(float offsetY, bool zero)
 {
 	int lives = gameState.lives;
 	lives = lives < 0 ? 0 : lives > 9 ? 9 : lives; // the HUD has a single digit, like Godot
-	C2D_DrawImageAt(gameplayImages[gameplayLifeDigits[lives]], LIFE_DIGIT_X, LIFE_DIGIT_Y + offsetY,
-	                HUD_DEPTH + 0.01f, NULL);
+	const C2D_Image digit = zero ? zeroFx::lifeDigit(lives) : gameplayImages[gameplayLifeDigits[lives]];
+	C2D_DrawImageAt(digit, LIFE_DIGIT_X, LIFE_DIGIT_Y + offsetY, HUD_DEPTH + 0.01f, NULL);
 }
 
 } // namespace
 
-void updateHealthHud(void)
+void queueHealthRefillSfx(int amount)
 {
+	if (amount <= 0)
+		return;
+	if (!s_refillPips)
+		s_refillDelay = REFILL_STEP;
+	s_refillPips += amount;
+}
+
+void updateHealthHud(bool resetRefillSfx)
+{
+	if (resetRefillSfx)
+		s_refillPips = 0;
+	if (s_refillPips > 0 && (s_refillDelay -= REFILL_STEP) <= 0)
+	{
+		// Godot restarts the same sample each time and lets the last pip ring out.
+		audioRestartExplosionSfx(SFX_HEALTH_REFILL, 1.0f);
+		--s_refillPips;
+		s_refillDelay += REFILL_PIP_INTERVAL;
+	}
 	const GameplayAnim& pip = gameplayAnims[HUD_PIP];
 	if (++s_pipTicks >= gameplaySteps[pip.start + s_pipFrame].ticks)
 	{
@@ -116,16 +138,25 @@ void updateHealthHud(void)
 void drawHealthHud(const Player* player, float offsetY)
 {
 	C2D_SetTintMode(C2D_TintSolid);
-	if (player->maxHp <= HUD_MAX_HP)
+	const bool zero = gameStateIsZeroActive();
+	if (zero)
+		drawSlicedBar(player, offsetY, zeroFx::hudSlices(), player->maxHp - HUD_MAX_HP);
+	else if (player->maxHp <= HUD_MAX_HP)
 		C2D_DrawImageAt(gameplayImages[gameplayHealthFrames[s_pipFrame][player->hp]], BAR_X, BAR_Y + offsetY,
 		                HUD_DEPTH, NULL);
 	else
-		drawTallBar(player, offsetY);
-	drawLives(offsetY);
+	{
+		if (!s_sliced)
+			buildSlices();
+		drawSlicedBar(player, offsetY, s_slice, player->maxHp - HUD_MAX_HP);
+	}
+	drawLives(offsetY, zero);
 }
 
 void updateWeaponHud(void)
 {
+	if (gameStateIsZeroActive())
+		return;
 	const WeaponId weapon = gameState.currentWeapon;
 	if (weapon != s_weaponShownId)
 	{
@@ -159,6 +190,8 @@ void updateWeaponHud(void)
 
 void drawWeaponHud(float offsetY)
 {
+	if (gameStateIsZeroActive())
+		return;
 	const WeaponId weapon = gameState.currentWeapon;
 	if (!gameStateWeaponUsesAmmo(weapon))
 		return;

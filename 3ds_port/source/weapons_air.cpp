@@ -101,10 +101,7 @@ void hitWaveTargets(PlayerShot& shot, float fromX)
 			continuous |= shot.contacts[i] == id;
 		if (!continuous)
 		{
-			const bool charged = shot.kind == SHOT_AIR_CHARGED;
-			const bool weakness = sweep.target == BUSTER_DESERT_BOSS && sweep.index == 0;
-			const int bossDamage = weakness ? (charged ? 8 : 6) : (charged ? 3 : 2);
-			const bool boss = hitWeaponTarget(shot, sweep, bossDamage, true);
+			const bool boss = hitWeaponTarget(shot, sweep);
 			if (!sweep.armored)
 				audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 		}

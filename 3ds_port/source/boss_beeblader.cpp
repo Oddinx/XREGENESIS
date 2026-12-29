@@ -434,8 +434,3 @@ void beeBladerDraw(float offsetX, float offsetY)
 			          0, shot.x + offsetX, shot.y + offsetY);
 	}
 }
-
-void beeBladerDrawBrokenBridge(float x, float y)
-{
-	drawFrame(BEE_BRIDGE_BROKEN, 0, x, y);
-}

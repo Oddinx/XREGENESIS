@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export Swamp traversal, artwork and gimmicks using the Godot scenes."""
 
-import csv
 import json
 import re
 import struct
@@ -10,10 +9,12 @@ import subprocess
 from PIL import Image
 
 import audit_godot_stage as godot
+from ambient_palette import bake_luminance_curve
 from box_assets import bake_box_frames, bake_box_hit
 import make_stage_assets as stage
 from make_fire_entities_assets import FitAtlas
-from make_gameplay_assets import Atlas, pack_animations, sections, table_rows
+from make_gameplay_assets import Atlas, ball_lights, light_ball_frame, pack_animations, sections, table_rows
+from sprite_lighting import bake_sprite_frames, scene_light
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/swamp_level.tscn"
@@ -462,14 +463,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Swamp_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        translations = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(translations[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine swampIntroLines[] = {{
@@ -535,6 +534,18 @@ def export_gimmicks(tex3ds, exts, nodes):
         "scenes/FX/bubbles.tscn": {"default": "BUBBLES"},
     }, trim=True)
 
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    pump_scene = "scenes/Objects/swamp_pump.tscn"
+    pump_resources, pump_nodes, _ = templates["pump"]
+    pump_glow = scene_light(RES, pump_resources, pump_nodes, "GlowLight")
+    lit_steps, lit_clips = pack_animations(
+        atlas, {pump_scene: {"default": "PUMP_LIT"}}, trim=True,
+        transform=lambda path, key, frame_index, frame: next(bake_sprite_frames(
+            [frame], pump_nodes, "AnimatedSprite2D", [pump_glow], ambient_energy=ambient)),
+    )
+    anims.extend((name, len(steps) + start, count, loop) for name, start, count, loop in lit_clips)
+    steps.extend(lit_steps)
+
     def add(asset):
         with Image.open(RES / asset) as image:
             return atlas.add(image.convert("RGBA"))
@@ -546,7 +557,6 @@ def export_gimmicks(tex3ds, exts, nodes):
     platform = sprite("jet_up", "Platform")
     box_resources, box_nodes, _ = templates["box"]
     box_source = godot.res_path(box_nodes["Sprite2D"].props["texture"], box_resources)
-    ambient = float(nodes["AmbientLight"].props["energy"])
     with Image.open(RES / box_source) as image:
         box_art, = bake_box_frames([image.convert("RGBA")], RES, box_nodes, "Sprite2D",
                                    ambient_energy=ambient, ambient_level=0.25)  # stage_select.gd
@@ -667,15 +677,37 @@ constexpr unsigned SWAMP_PUMP_COUNT = {GIMMICKS["pump"][1]};
     print(f"Swamp enemies: {len(entries)} markers, {len(triggers)} spider triggers")
 
 
-def export_enemy_atlas(tex3ds):
+def append_ball_art(atlas, steps, clips, ambient):
+    menu = (RES / "scripts/Menu/stage_select.gd").read_text(encoding="utf-8")
+    entry, = re.findall(r"ambient_level = ([\d.]+)\s+if GameManager\.swamp_level_complete:", menu)
+    sprite_origin, lights = ball_lights(float(entry))
+    scene = "scenes/Enemies/ball_de_voux.tscn"
+    # Keep the olive body readable without flattening its shaded details.
+    body_gamma = 0.88
+    for facing, flip in (("LEFT", False), ("RIGHT", True)):
+        def transform(_path, _clip, _index, frame):
+            lit = light_ball_frame(frame, 0, 0, flip, ambient, sprite_origin, lights)
+            return bake_luminance_curve(lit, gamma=body_gamma, scale=1.0)
+
+        names = {"walking": f"BALL_WALK_{facing}", "turning": f"BALL_TURN_{facing}"}
+        lit_steps, lit_clips = pack_animations(atlas, {scene: names}, trim=True, transform=transform)
+        clips.extend((name, start + len(steps), count, loop) for name, start, count, loop in lit_clips)
+        steps.extend(lit_steps)
+
+
+def export_enemy_atlas(tex3ds, nodes):
     atlas = FitAtlas(511, 511)
     scenes = {f"scenes/Enemies/{enemy}.tscn": clips for enemy, clips in SWAMP_ENEMY_CLIPS.items()}
     scenes.update({
         "scenes/FX/hopper_shot.tscn": {"default": "HOPPER_BOLT", "hit": "HOPPER_BOLT_HIT"},
         "scenes/FX/ground_cannon_shot.tscn": {"default": "CANNON_BOLT"},
         "scenes/FX/small_enemy_shot3.tscn": {"default": "TOMBORT_BOLT"},
+        "scenes/Enemies/ball_de_voux.tscn": {"walking": "BALL_WALK", "turning": "BALL_TURN"},
     })
     steps, clips = pack_animations(atlas, scenes, trim=True)
+    ambient = nodes["AmbientLight"].props
+    assert ambient["blend_mode"] == "1"
+    append_ball_art(atlas, steps, clips, 1 - float(ambient["energy"]))
 
     def sprite(path):
         with Image.open(RES / path) as src:
@@ -692,7 +724,7 @@ def export_enemy_atlas(tex3ds):
     data.append(("cannon_driver_legs", [(sprite(path), 0, 0, side)
                                        for path, side in zip(legs, (1, -1, -1, 1), strict=True)]))
     ball = sprite("assets/sprites/Enemies/cannon_driver/cannonBall.png")
-    atlas.layout()
+    atlas.layout(padding=1)
     width = max(64, 1 << max(x + w for x, _, w, _ in atlas.rects).bit_length())
     height = max(64, 1 << max(y + h for _, y, _, h in atlas.rects).bit_length())
     if width > 512 or height > 512:
@@ -738,7 +770,7 @@ def main():
     export_gimmicks(tex3ds, exts, nodes)
     export_dialog()
     export_enemy_spawns(nodes)
-    export_enemy_atlas(tex3ds)
+    export_enemy_atlas(tex3ds, nodes)
 
 
 if __name__ == "__main__":

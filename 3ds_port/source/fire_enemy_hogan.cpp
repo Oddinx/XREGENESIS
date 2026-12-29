@@ -1,4 +1,4 @@
-/* Fire Stage Flame Hoganmer and its flame particles. */
+/* Flame Hoganmer's attack, particles and light, shared by Fire and Space. */
 #include <stdint.h>
 #include <string.h>
 
@@ -10,6 +10,8 @@
 #include "enemy_spiky.h"
 #include "fire_enemy_internal.h"
 #include "gameplay_anims.h"
+#include "lighting.h"
+#include "space_lights.h"
 #include "stage.h"
 #include "vfx.h"
 
@@ -182,8 +184,26 @@ const EnemyDef HOGAN_DEF = {
 	.init = initHogan, .update = updateHogan, .hurtBox = hoganHurtBox,
 	.armorBox = hoganShield, .flameBox = hoganFlame,
 	.debris = hoganDebris, .draw = drawHogan,
-	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -17.0f
+	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -17.0f, .weakToWater = true
 };
+
+void hoganFlamesSubmitLights(const float (&rgb)[3], unsigned mask)
+{
+	if (!lighting::waterLightsActive())
+		return;
+	constexpr float radius = SPACE_HOGAN_FLAME_RADIUS;
+	for (const Enemy& enemy : enemyPool)
+	{
+		EnemyHurtBox flame;
+		if (!enemy.active || enemy.hp <= 0 || enemy.type != ENEMY_HOGANMER ||
+		    !hoganFlame(enemy, flame) || !enemyNearView(flame.x, flame.y, radius))
+			continue;
+		// Godot positions fireGlowLight at the moving FireDamage collision shape.
+		lighting::addWaterLight(flame.x, flame.y, radius, radius, 0.0f, rgb,
+		                        mask, spaceLightSamples[SPACE_HOGAN_FLAME_GRADIENT],
+		                        SPACE_LIGHT_GRADIENT_SIZE, SPACE_LIGHT_GRADIENT_SIZE);
+	}
+}
 
 void hoganFlamesReset()
 {

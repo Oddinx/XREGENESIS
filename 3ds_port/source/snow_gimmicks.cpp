@@ -18,6 +18,7 @@ namespace {
 constexpr float SPAWN_MIN_DIST = 450.0f, SPAWN_MAX_DIST = 460.0f;
 constexpr float PLAYER_NODE_OFFSET_X = 19.0f; // Godot's player node sits 19 px left of the port's x.
 constexpr int TRANSITION_TICKS = 60;
+constexpr int PILLAR_FLICKER_TICKS = 2; // ice_pillar.tscn flickerTimer, 0.03 s.
 constexpr float HEART_ICE_X = 4450.0f, HEART_ICE_Y = 100.0f;
 constexpr int SPAWN_COUNT = sizeof(spawns) / sizeof(spawns[0]);
 constexpr int SPRITE_COUNT = sizeof(spriteRects) / sizeof(spriteRects[0]);
@@ -84,7 +85,7 @@ bool spawnPillar(int spawn, float x, float y)
 	const int i = freeSlot(state.pillars);
 	if (i < 0)
 		return false;
-	state.pillars[i] = { true, false, spawn, x, y, 36, 0, 0, 0, 0, { PILLAR_LIGHT, 0, 0 } };
+	state.pillars[i] = { true, false, spawn, x, y, 36, 0, 0, 0, 0, { PILLAR_LIGHT, 0, 0 }, {} };
 	state.solids[PILLAR_SOLID + i] = pixelBody(PILLAR_BODY, x, y);
 	return true;
 }
@@ -349,13 +350,16 @@ void draw(float ox, float oy)
 		return;
 	C2D_ImageTint flash;
 	C2D_PlainImageTint(&flash, C2D_Color32(120, 140, 255, 255), 0.6f);
+	C2D_ImageTint dying;
+	C2D_AlphaImageTint(&dying, 0.5f);
 	for (const Pillar& pillar : state.pillars)
 	{
-		if (!pillar.active || (pillar.dying && (pillar.dying / FLASH_TICKS) % 2))
+		if (!pillar.active || (pillar.dying && (pillar.dying / PILLAR_FLICKER_TICKS) % 2))
 			continue;
-		const SpriteAnim body = { pillar.damaged ? PILLAR_DAMAGED : PILLAR, 0, 0 };
+		const SpriteAnim body = pillar.cut.id == PILLAR_DAMAGED_SABER ? pillar.cut :
+		                        SpriteAnim{ pillar.damaged ? PILLAR_DAMAGED : PILLAR, 0, 0 };
 		drawAnim(body, pillar.x + PILLAR_SPRITE.x, pillar.y + PILLAR_SPRITE.y, ox, oy,
-		         pillar.flash && !pillar.dying ? &flash : nullptr);
+		         pillar.dying ? &dying : pillar.flash ? &flash : nullptr);
 		if (!pillar.dying)
 			drawAnim(pillar.light, pillar.x + PILLAR_LIGHT_SPRITE.x, pillar.y + PILLAR_LIGHT_SPRITE.y, ox, oy,
 			         nullptr);

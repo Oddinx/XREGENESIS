@@ -216,13 +216,20 @@ void draw(float ox, float oy)
 		use = bossHitTint(tint, bog.invuln, INVULN_TICKS, C2D_Color32(163, 184, 255, 255), bog.weakness);
 	const float x = bog.x + ox, y = bog.y + oy - 24.0f;
 	drawSprite(bog.body, x, y, bog.direction > 0, use);
-	// swamp_boss.tscn: LaserMain has z_index = 6 (in front of SwampBoss body).
+}
+
+void drawForeground(float ox, float oy)
+{
+	if (bog.phase < Phase::Appear || bog.phase == Phase::Exit || bossDeathSpriteHidden())
+		return;
+	// LaserMain is at z=6, ahead of both Bog (4) and Zero (5).
 	drawBeam(ox, oy);
 	drawGlows(ox, oy);
 	if (bog.phase == Phase::Dialogue && dialogSpeakerTalking(DLG_BOG))
-		drawSprite(bog.mouth, x - 24.0f, y + 8.0f);
+		drawSprite(bog.mouth, bog.x + ox - 24.0f, bog.y + oy - 16.0f);
 	if (bog.flashActive)
 	{
+		C2D_ImageTint tint;
 		C2D_PlainImageTint(&tint, C2D_Color32(251, 196, 180, 169), 0.5f);
 		drawSprite(bog.flash, bog.flashX + ox, bog.flashY + oy, false, &tint, 0.0f, 0.495f);
 	}

@@ -719,11 +719,8 @@ bool talking()
 
 void update(Player& player, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		clearShots();
+	if (player.hp <= 0 && g_vile.phase != Phase::Fight)
 		return;
-	}
 	if (g_vile.phase == Phase::Fight && worldFrozen)
 		return;
 
@@ -837,9 +834,9 @@ void trace(BusterSweep& sweep)
 	if (g_vile.phase != Phase::Fight)
 		return;
 	const float cy = g_vile.y + HURT_OFFSET_Y;
-	sweep.test(g_vile.x - HURT_HALF_W, cy - HURT_HALF_H,
-	           g_vile.x + HURT_HALF_W, cy + HURT_HALF_H,
-	           BUSTER_VILE_BOSS, 0, g_vile.invuln > 0);
+	sweep.testBoss(g_vile.x - HURT_HALF_W, cy - HURT_HALF_H,
+	               g_vile.x + HURT_HALF_W, cy + HURT_HALF_H,
+	               BUSTER_VILE_BOSS, 0, false, g_vile.invuln > 0);
 }
 
 int hp(int)
@@ -849,39 +846,12 @@ int hp(int)
 
 int shotDamage(int, const PlayerShot& shot)
 {
-	if (shot.kind == SHOT_NONE)
-		return shot.damage;
-	// vile_ride_armour.gd: weakness_to_train = true.
-	if (shot.weapon == WEAPON_TRAIN)
-		return (shot.kind == SHOT_TRAIN_CHARGED || shot.pierces) ? 8 : 6;
-	if (shot.weapon != WEAPON_BUSTER)
-	{
-		switch (shot.kind)
-		{
-			case SHOT_FIRE_CHARGED:
-			case SHOT_SWAMP_SHIELD:
-			case SHOT_SNOW_CHARGED:
-			case SHOT_DESERT_CHARGED:
-			case SHOT_AIR_CHARGED:
-			case SHOT_WATER_CHARGED:
-			case SHOT_SPACE_SHIELD:
-				return 3;
-			default:
-				return shot.pierces ? 3 : 2;
-		}
-	}
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-		case SHOT_CHARGE_BEAM: return 5;
-		default: return shot.damage > 2 ? 3 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_TRAIN);
 }
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (g_vile.phase != Phase::Fight || g_vile.invuln > 0)
+	if (g_vile.phase != Phase::Fight || (g_vile.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 
 	g_vile.hp = g_vile.hp > damage ? g_vile.hp - damage : 0;

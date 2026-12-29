@@ -2,9 +2,11 @@
 
 #include <math.h>
 
+#include "game_state.h"
 #include "game_view.h"
 #include "stage_manager.h"
 #include "snow_art.h"
+#include "snow_tile_lights.h"
 
 namespace snow {
 namespace {
@@ -51,7 +53,7 @@ void drawStrip(int index, float x, float y, float bottomPadding, const C2D_Image
 	}
 }
 
-void drawLayer(const SnowParallaxLayer& layer)
+void drawLayer(const SnowParallaxLayer& layer, u8 ambient)
 {
 	const float originX = layer.x - layer.scrollX * gameview::camPixelX;
 	const float originY = layer.y - layer.scrollY * gameview::camPixelY;
@@ -61,7 +63,8 @@ void drawLayer(const SnowParallaxLayer& layer)
 	const float stepX = layer.repeatX > 0.0f ? layer.repeatX : VIEW_WIDTH + layer.width;
 	const float stepY = layer.repeatY > 0.0f ? layer.repeatY : VIEW_HEIGHT + height;
 	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32(layer.r, layer.g, layer.b, 255), 1.0f);
+	C2D_PlainImageTint(&tint, C2D_Color32(layer.r * ambient / 255, layer.g * ambient / 255,
+	                                    layer.b * ambient / 255, 255), 1.0f);
 	for (float y = firstY; y < VIEW_HEIGHT && y + height > 0.0f; y += stepY)
 	{
 		for (float x = firstX; x < VIEW_WIDTH && x + layer.width > 0.0f; x += stepX)
@@ -98,10 +101,11 @@ void setupDraw()
 
 void drawParallax(bool foreground)
 {
+	const u8 ambient = gameState.lightsEnabled ? SNOW_TERRAIN_BRIGHTNESS : 255;
 	C2D_SetTintMode(C2D_TintMult);
 	for (const SnowParallaxLayer& layer : snowParallaxLayers)
 		if ((layer.z > 0) == foreground)
-			drawLayer(layer);
+			drawLayer(layer, ambient);
 	C2D_SetTintMode(C2D_TintSolid);
 }
 

@@ -9,6 +9,7 @@
 
 #include "audio.h"
 #include "camera.h"
+#include "character_swap.h"
 #include "collision_rect.h"
 #include "dialog.h"
 #include "enemy_system.h"
@@ -72,7 +73,7 @@ ArmorShot s_shots[MAX_ARMOR_SHOTS];
 
 struct Ride
 {
-	bool boarded, dying, flip, dashing, dashJump, jumping, shooting;
+	bool boarded, dying, flip, dashing, dashJump, jumping, shooting, showHint;
 	bool dashPossible, jumpPossible, releaseRequired, blocked;
 	bool canCreateShot, lastShotWas2, jetSoundActive;
 	int dir, health, invuln, dyingTicks, cooldown, dashTimer, upAge, jumpAge, smokeTick, stepFrame;
@@ -559,6 +560,16 @@ void drawArmor(const Enemy& e, const EnemyDrawCtx& c)
 	}
 	if (jetFrame(e.anim))
 		drawClip({ SPACE_RIDE_JET_EMISSIVE, 0, 0 }, c.x, y, s_ride.flip, nullptr, alpha);
+	if (s_ride.boarded)
+	{
+		const int step = clips[e.anim.id].start + e.anim.frame - rideArmorStepStart;
+		C2D_ImageTint fade;
+		if (blink)
+			C2D_AlphaImageTint(&fade, alpha);
+		rideArmor::drawPilot(rideArmorPilot[step], image, c.x, y, s_ride.flip, blink ? &fade : c.tint);
+	}
+	else if (s_ride.showHint && gameStateIsZeroActive())
+		rideArmor::drawCel(image(rideArmorHint.rect), rideArmorHint, c.x, y, false);
 }
 
 } // namespace
@@ -578,6 +589,7 @@ const EnemyDef RIDE_ARMOR_SPACE_DEF = {
 	.draw = drawArmor,
 	.stayInRange = [](const Enemy&) { return true; },
 	.drawMargin = 80.0f, .fixedFacing = true, .clearsSpawn = true, .noDrop = true,
+	.customDeathDebris = true,
 };
 
 void rideReset()
@@ -670,14 +682,19 @@ void rideUpdate(Player& player)
 		const float slow = r.dying ? fmaxf(r.dyingTicks / 60.0f, 1.0f) : 1.0f;
 		tickControls(*e, in, slow);
 	}
-	else if (!r.dying && r.cooldown == 0 && !dialogActive() && !door && player.hurtTimer == 0 && !player.ladder)
+	else if (!r.dying && r.cooldown == 0 && !dialogActive() && !door &&
+	         !characterSwap::active() && player.hurtTimer == 0 && !player.ladder)
 	{
 		const float zoneX = e->x + (r.flip ? 17.0f : -17.0f);
-		if (enemyOverlapsPlayer({ zoneX, e->y - 22.0f, 7.0f, 22.0f }, player))
+		const bool overlaps = enemyOverlapsPlayer({ zoneX, e->y - 22.0f, 7.0f, 22.0f }, player);
+		if (rideArmor::canBoard(player, overlaps, r.showHint))
 			board(*e, player);
 	}
 	else
+	{
+		r.showHint = false;
 		e->vx = 0.0f;
+	}
 
 	r.blocked = enemyMoveWalker(e->x, e->y, e->vy, e->grounded, r.flip ? -1 : 1, e->vx, STEP_DT, BODY,
 	                            false, true, GRAVITY, MAX_FALL);

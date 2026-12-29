@@ -405,7 +405,7 @@ void enterDying()
 	s_b.protect = false;
 	s_b.visible = true;
 	s_b.vx = s_b.vy = 0.0f;
-	setAnim(FB_DYING);
+	setAnim(s_b.defeatedBySaber ? FB_DYING_SABER : FB_DYING);
 	fxBossDied();
 }
 

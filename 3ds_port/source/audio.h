@@ -143,6 +143,18 @@ enum SfxId
 	SFX_CLICK,
 	SFX_PLAYER_DYING,
 	SFX_ENEMY_SHOT_FIRED,
+	SFX_SABER_SWING1,
+	SFX_SABER_SWING2,
+	SFX_SABER_SWING3,
+	SFX_SABER_HIT,
+	SFX_SABER_HIT2,
+	SFX_SABER_GUARD1,
+	SFX_SABER_GUARD2,
+	SFX_SABER_LAND,
+	SFX_ZERO_CHARGE_START,
+	SFX_ZERO_DIVE_LAND,
+	SFX_ACHIEVEMENT,
+	SFX_HEALTH_REFILL,
 	SFX_ROTOR_LOOP,
 	SFX_GUN_LOOP,
 	SFX_MOTOR_LOOP,
@@ -161,13 +173,16 @@ void audioPlayBgm();
 // Switch the music: -1 silence, 0 stage song, 1 Vile battle song, 2 intro boss battle song, 3 dialogue song,
 // 4 title, 5 stage select, 6 Fire Stage, 7 Fire boss, 8 boss defeated, 9 pre-boss, 10 weapon obtain.
 void audioSetBgm(int track);
+int audioBgmTrack();
+void audioSetBgmGain(float gain);
 void audioSetPaused(bool paused);
 void audioUpdate();
 void audioPlaySfx(SfxId id);
 void audioPlaySfxAtVolume(SfxId id, float volumeScale);
 void audioRestartExplosionSfx(SfxId id, float volumeScale);
+void audioPlayChargeStart(bool fast);
 // Starting or stopping the loop also ends the one-shot charge buildup.
-void audioSetChargeLoop(bool active);
+void audioSetChargeLoop(bool active, bool restart = false);
 // Start or stop one of the looping boss sounds (SFX_ROTOR_LOOP, SFX_GUN_LOOP).
 void audioSetLoop(SfxId id, bool active);
 void audioStopLoops();

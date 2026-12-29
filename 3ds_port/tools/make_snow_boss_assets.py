@@ -1,7 +1,5 @@
 """Pack Tundrion, his attacks, the ice wall and the arena dialogue from the local Godot project."""
 
-import csv
-import json
 import re
 import subprocess
 from pathlib import Path
@@ -59,14 +57,12 @@ class TallAtlas(BossAtlas):
 def dialogue_rows():
     path = SOURCE / "scripts/Cutscenes/Dialogs/Snow_Level/boss.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        translations = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     rows = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         body = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         text = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        rows.append(({"tundrion": "DLG_TUNDRION", "x": "DLG_X"}[speaker], json.dumps(translations[text])))
+        rows.append(({"tundrion": "DLG_TUNDRION", "x": "DLG_X"}[speaker], f"LocKey::{text}"))
     return table_rows(rows)
 
 def write_atlas(atlas, tex3ds, name):

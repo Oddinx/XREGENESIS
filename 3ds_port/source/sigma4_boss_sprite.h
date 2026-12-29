@@ -20,6 +20,7 @@ struct BossAtlas
 	const BossStep* steps;
 	const BossClip* clips;
 	const BossPose* poses;
+	bool snapToPixel;
 
 	bool load(const char* path, const BossRect* rects, unsigned count);
 	void release();
@@ -46,7 +47,6 @@ float sigmaExplosionGain(int variant, float x, float y);
 void playSigmaExplosionSound(int variant, float gain);
 int bossPick(int count);
 bool bossHurtPlayer(Player& player, float x, float y, float halfW, float halfH, int damage);
-int bossShotDamage(const PlayerShot& shot, WeaponId weakness);
 void drawBossBody(const BossAtlas& atlas, const SpriteAnim& anim, const BossBody& body, float ox, float oy,
                   bool flip, float angle, float selfEnergy, int invuln, int duration, bool weak,
                   const int* alt = nullptr, float depth = 0.1f);

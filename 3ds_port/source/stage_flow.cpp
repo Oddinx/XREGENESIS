@@ -2,6 +2,7 @@
 #include <array>
 #include <limits>
 
+#include "achievements.h"
 #include "air_progression.h"
 #include "air_gimmicks.h"
 #include "air_enemies.h"
@@ -46,6 +47,7 @@
 #include "boss_desert.h"
 #include "boss_train.h"
 #include "camera.h"
+#include "character_swap.h"
 #include "collectibles.h"
 #include "desert_progression.h"
 #include "desert_stage.h"
@@ -54,6 +56,7 @@
 #include "train_gimmicks.h"
 #include "train_stage.h"
 #include "dialog.h"
+#include "stage_intro_dialog.h"
 #include "enemies.h"
 #include "enemy_system.h"
 #include "fire_enemies.h"
@@ -66,6 +69,7 @@
 #include "props.h"
 #include "stage.h"
 #include "stage_flow.h"
+#include "stage_respawn.h"
 #include "stage_manager.h"
 #include "swamp_progression.h"
 #include "swamp_enemies.h"
@@ -81,6 +85,7 @@
 #include "water.h"
 #include "weapon_obtain.h"
 #include "weapons.h"
+#include "weapons_zero.h"
 
 namespace gameflow {
 
@@ -89,7 +94,7 @@ float wakeDark;
 
 namespace {
 
-bool s_fireIntroShown;
+StageIntroDialog s_fireIntroDialog(fireIntroLines);
 
 struct Checkpoint
 {
@@ -110,17 +115,16 @@ static constexpr int WARP_ELEVATOR = 5;
 /* The wake-up of the intro: X kneels in the dark room under the broken
  * capsule while Zero calls him, then the lights come up and he stands. */
 static constexpr DialogLine WAKE_LINES[] = {
-	{ DLG_ZERO, "X... wake up..." },
-	{ DLG_X_CLOSED, "Where am I? What happened?" },
-	{ DLG_ZERO, "There isn't time to explain. Maverick forces are closing in. You have to move." },
-	{ DLG_X_CLOSED, "I don't understand. I remember fighting... and then everything went dark." },
-	{ DLG_ZERO, "It's been a very long time. I'll guide you as best I can, but for now... they're coming. Go!" },
+	{ DLG_ZERO, LocKey::introZero1 },
+	{ DLG_X_CLOSED, LocKey::introX1 },
+	{ DLG_ZERO, LocKey::introZero2 },
+	{ DLG_X_CLOSED, LocKey::introX2 },
+	{ DLG_ZERO, LocKey::introZero3 },
 };
 static constexpr int WAKE_DELAY_TICKS = 120;     /* startIntroDialogTimer, 2.0 s */
-static constexpr int WAKE_STAND_TICKS = 36;
-static constexpr float WAKE_DARK = 0.94f;
-static constexpr float WAKE_FADE_PER_TICK = WAKE_DARK / (60.0f * 16.0f);
+static constexpr int WAKE_BREAK_TICK = 51; // introCutsceneEndedTimer, 0.85 s.
 int s_wakeTicks;
+int s_wakeLightTicks;
 
 struct DoorInput
 {
@@ -137,26 +141,20 @@ void wakeStart()
 {
 	wakeState = 1;
 	s_wakeTicks = 0;
-	wakeDark = WAKE_DARK;
-	audioSetBgm(3);
+	s_wakeLightTicks = 0;
+	wakeDark = 1.0f;
+	audioSetBgm(dialogSkipsStory() ? 0 : 3);
 }
 
 } // namespace
 
-void wakeUpdate()
+void wakeUpdate(int& checkpoint)
 {
 	if (!wakeState)
-	{
-		/* Finish any fade left over when the wake-up sequence ended early. */
-		if (wakeDark > 0.0f)
-		{
-			wakeDark -= WAKE_FADE_PER_TICK * 4.0f;
-			if (wakeDark < 0.0f)
-				wakeDark = 0.0f;
-		}
 		return;
-	}
 	++s_wakeTicks;
+	if (wakeState < 3)
+		++s_wakeLightTicks;
 	if (wakeState == 1 && s_wakeTicks >= WAKE_DELAY_TICKS)
 	{
 		wakeState = 2;
@@ -164,24 +162,47 @@ void wakeUpdate()
 	}
 	else if (wakeState == 2)
 	{
-		wakeDark -= WAKE_FADE_PER_TICK * (dialogFinished() ? 4.0f : 1.0f);
-		if (wakeDark < 0.0f)
-			wakeDark = 0.0f;
 		if (dialogFinished())
 		{
 			wakeState = 3;
 			s_wakeTicks = 0;
-			audioSetBgm(0);
+			// intro_level.gd records checkpoint 1 when the opening dialogue ends.
+			checkpoint = 1;
+			// The existing swamp charge slot contains Godot's bigShotChargeUp sample.
+			audioPlaySfx(SFX_SWAMP_LASER_CHARGE);
 		}
 	}
 	if (wakeState == 3)
 	{
-		wakeDark -= WAKE_FADE_PER_TICK * 4.0f;
-		if (wakeDark < 0.0f)
+		if (s_wakeTicks == WAKE_BREAK_TICK)
+		{
 			wakeDark = 0.0f;
-		if (s_wakeTicks >= WAKE_STAND_TICKS)
+			cameraShake(4.0f);
+			audioSetBgm(0);
+		}
+		if (stageRespawn::readyFinished(s_wakeTicks))
 			wakeState = 0;
 	}
+}
+
+int wakeReadyAge() { return wakeState == 3 ? s_wakeTicks : -1; }
+int wakeLightAge()
+{
+	// AmbientLightTimer restores the initial light level after 0.4 s.
+	return s_wakeLightTicks > 24 ? s_wakeLightTicks - 24 : 0;
+}
+
+int wakeFlashAlpha()
+{
+	if (wakeState != 3 || s_wakeTicks < WAKE_BREAK_TICK)
+		return 0;
+	// The IntroWhite animation reaches full opacity at 4 ticks and fades from 7 to 58.
+	const int age = s_wakeTicks - WAKE_BREAK_TICK;
+	if (age < 4)
+		return age * 255 / 4;
+	if (age <= 7)
+		return 255;
+	return age < 58 ? (58 - age) * 255 / 51 : 0;
 }
 
 namespace {
@@ -201,10 +222,10 @@ int startIntroStage()
 
 int startFireStage()
 {
-	s_fireIntroShown = false;
+	s_fireIntroDialog.reset();
 	gameview::setupFireBackground();
 	/* Put every Intro-only system into an inert state. */
-	propsReset(false, false);
+	propsReset(false);
 	for (int slot = 0; slot < 4; ++slot)
 		propsSetExtraSolid(slot, false, 0.0f, 0.0f, 0.0f, 0.0f);
 	beeBladerReset(true);
@@ -220,7 +241,7 @@ void resetIntroStage(Player& player, int activeCheckpoint, int warp)
 	const bool startInIntroRoom = activeCheckpoint == 0;
 	const bool pastBeeBlader = activeCheckpoint == (int)STAGE_CHECKPOINTS.size() ||
 	                           warp == WARP_INTRO_BOSS;
-	propsReset(startInIntroRoom, pastBeeBlader);
+	propsReset(pastBeeBlader);
 	beeBladerReset(pastBeeBlader);
 	vileReset();
 	introBossReset(activeCheckpoint == (int)STAGE_CHECKPOINTS.size() || warp == WARP_ELEVATOR);
@@ -260,17 +281,16 @@ void afterIntroReset(int activeCheckpoint, int warp)
 {
 	if (activeCheckpoint == 0 && warp <= 0)
 		wakeStart();
+	else
+		audioSetBgm(0);
 }
 
 void afterFireReset(int checkpoint, int warp)
 {
 	gameview::fireBgTicks = 0;
 	audioSetBgm(6);
-	if (checkpoint == 0 && warp <= 0 && !s_fireIntroShown && !gameStateBossDefeated(MAV_FIRE))
-	{
-		dialogStart(fireIntroLines, sizeof(fireIntroLines) / sizeof(*fireIntroLines), FIRE_INTRO_DIALOG_DELAY);
-		s_fireIntroShown = true;
-	}
+	s_fireIntroDialog.queueOnReset(checkpoint == 0 && warp <= 0 && !gameStateBossDefeated(MAV_FIRE),
+	                              FIRE_INTRO_DIALOG_DELAY);
 }
 
 int startSwampStage()
@@ -790,6 +810,8 @@ void updateIntroPrePlayer(Player& player, int, u32 down, const StageFrame& frame
 {
 	propsUpdate(&player, !frame.controlsLocked && (down & KEY_UP),
 	            !frame.controlsLocked && (down & KEY_DOWN), STEP_TIME);
+	if (wakeReadyAge() == WAKE_BREAK_TICK)
+		propsBreakIntroOpening(player);
 }
 
 void updateFirePrePlayer(Player& player, int activeCheckpoint, u32, const StageFrame& frame)
@@ -935,8 +957,7 @@ bool startSpaceReward()
 
 const char* introOutroAnim()
 {
-	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp",
-	                                          "teleportOut", "teleportOut" };
+	static const char* const animations[] = { nullptr, "kneelDown", "kneeling", "kneelUp", "teleportOut" };
 	return animations[vileOutroPose()];
 }
 
@@ -1002,6 +1023,7 @@ struct StageHooks
 	void (*updatePostPlayer)(Player&);
 	bool (*freezeWorld)();
 	const StageWater* water;
+	bool (*warningActive)();
 };
 
 template<void (*Update)(const Player&, float)>
@@ -1018,7 +1040,7 @@ const StageHooks STAGES[] = {
 		vileOverrideInput, introLocksControls, propsDoorActive, updateIntroPrePlayer, constrainIntroPlayer,
 		updateIntroBosses, nullptr, [](const Player* p, float dt, int) { enemiesUpdate(p, dt); }, false,
 		enemiesDamagePlayer, damageFromIntroBosses, updateAmbient<propsUpdateAmbient>,
-		introClear, nullptr, introOutroAnim, nullptr, nullptr, nullptr, nullptr,
+		introClear, nullptr, introOutroAnim, nullptr, nullptr, nullptr, nullptr, nullptr,
 	},
 	{ // STAGE_FIRE
 		MENU_EVENT_LAUNCH_FIRE, FIRE_WARP_TARGETS, FIRE_WARP_COUNT,
@@ -1029,7 +1051,7 @@ const StageHooks STAGES[] = {
 		[](const Player* p, float dt, int checkpoint) { feEnemiesUpdate(*p, dt, checkpoint, p->x, p->y); },
 		true, damageFromFireEntities, nullptr,
 		[](const Player&, float, bool) { ++gameview::fireBgTicks; },
-		nullptr, startFireReward, nullptr, nullptr, nullptr, nullptr, nullptr,
+		nullptr, startFireReward, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 	},
 	{ // STAGE_SWAMP
 		MENU_EVENT_LAUNCH_SWAMP, SWAMP_WARP_TARGETS, SWAMP_WARP_COUNT,
@@ -1038,7 +1060,7 @@ const StageHooks STAGES[] = {
 		swamp::boss::overrideInput, swamp::boss::locksControls, swamp::doorActive, updateSwampPrePlayer,
 		swamp::constrainPlayer, updateSwampBoss, nullptr, swamp::enemies::update, false, damageFromSwamp, nullptr,
 		updateAmbient<swamp::updateAmbient>,
-		nullptr, startSwampReward, nullptr, freezeSwampPlayer, updateSwampPostPlayer, swamp::boss::freezesWorld, nullptr,
+		nullptr, startSwampReward, nullptr, freezeSwampPlayer, updateSwampPostPlayer, swamp::boss::freezesWorld, nullptr, swamp::boss::warningActive,
 	},
 	{ // STAGE_SNOW
 		MENU_EVENT_LAUNCH_SNOW, SNOW_WARP_TARGETS, SNOW_WARP_COUNT,
@@ -1046,7 +1068,7 @@ const StageHooks STAGES[] = {
 		startSnowStage, resetSnowStage, afterSnowReset, snow::reachedCheckpoint,
 		snowOverrideInput, snow::boss::locksControls, snow::doorActive, updateSnowPrePlayer, constrainSnowPlayer,
 		updateSnowBoss, nullptr, updateSnowEnemies, false, damageFromSnow, nullptr, updateAmbient<snow::updateAmbient>,
-		nullptr, startSnowReward, nullptr, snow::freezePlayer, nullptr, snow::boss::freezesWorld, nullptr,
+		nullptr, startSnowReward, nullptr, snow::freezePlayer, nullptr, snow::boss::freezesWorld, nullptr, snow::boss::warningActive,
 	},
 	{ // STAGE_DESERT
 		MENU_EVENT_LAUNCH_DESERT, DESERT_WARP_TARGETS, DESERT_WARP_COUNT,
@@ -1055,7 +1077,7 @@ const StageHooks STAGES[] = {
 		desert::reachedCheckpoint, desert::boss::overrideInput, desert::boss::locksControls, desert::doorActive, updateDesertPrePlayer,
 		desert::constrainPlayer, updateDesertBoss, nullptr, desert::enemies::update, false, damageFromDesert, nullptr,
 		updateAmbient<desert::updateAmbient>,
-		nullptr, startDesertReward, nullptr, desert::freezePlayer, nullptr, desert::boss::freezesWorld, &DESERT_WATER,
+		nullptr, startDesertReward, nullptr, desert::freezePlayer, nullptr, desert::boss::freezesWorld, &DESERT_WATER, desert::boss::warningActive,
 	},
 	{ // STAGE_TRAIN
 		MENU_EVENT_LAUNCH_TRAIN, TRAIN_WARP_TARGETS, TRAIN_WARP_COUNT,
@@ -1064,7 +1086,7 @@ const StageHooks STAGES[] = {
 		train::reachedCheckpoint, trainOverrideInput, train::boss::locksControls, train::doorActive, updateTrainPrePlayer,
 		train::constrainPlayer, updateTrainBoss, unlockTrainWeapon, train::enemies::update, false, damageFromTrain, nullptr,
 		updateAmbient<train::updateAmbient>,
-		nullptr, startTrainReward, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr,
+		nullptr, startTrainReward, nullptr, train::freezePlayer, updateTrainPostPlayer, train::boss::freezesWorld, nullptr, train::boss::warningActive,
 	},
 	{ // STAGE_AIR
 		MENU_EVENT_LAUNCH_AIR, AIR_WARP_TARGETS, AIR_WARP_COUNT,
@@ -1073,7 +1095,7 @@ const StageHooks STAGES[] = {
 		air::reachedCheckpoint, air::boss::overrideInput, air::boss::locksControls, air::doorActive, updateAirPrePlayer,
 		air::constrainPlayer, updateAirBoss, unlockAirWeapon, air::enemies::update, false, damageFromAir, nullptr,
 		updateAmbient<air::updateAmbient>,
-		nullptr, startAirReward, nullptr, air::freezePlayer, updateAirPostPlayer, air::boss::freezesWorld, nullptr,
+		nullptr, startAirReward, nullptr, air::freezePlayer, updateAirPostPlayer, air::boss::freezesWorld, nullptr, air::boss::warningActive,
 	},
 	{ // STAGE_WATER
 		MENU_EVENT_LAUNCH_WATER, WATER_WARP_TARGETS, WATER_WARP_COUNT,
@@ -1083,7 +1105,7 @@ const StageHooks STAGES[] = {
 		waterstage::constrainPlayer,
 		updateWaterBoss, unlockWaterWeapon, updateWaterEnemies, false, damageFromWater, nullptr, waterstage::updateAmbient,
 		nullptr, startWaterReward, nullptr, freezeWaterPlayer, updateWaterPostPlayer,
-		water::boss::freezesWorld, &WATER_STAGE_WATER,
+		water::boss::freezesWorld, &WATER_STAGE_WATER, water::boss::warningActive,
 	},
 	{ // STAGE_SPACE
 		MENU_EVENT_LAUNCH_SPACE, SPACE_WARP_TARGETS, SPACE_WARP_COUNT,
@@ -1116,7 +1138,7 @@ const StageHooks STAGES[] = {
 		},
 		nullptr, space::updateAmbient,
 		nullptr, startSpaceReward, nullptr, freezeSpacePlayer, space::enemies::postPlayer,
-		space::boss::freezesWorld, nullptr,
+		space::boss::freezesWorld, nullptr, space::boss::warningActive,
 	},
 	{ // STAGE_SIGMA1
 		MENU_EVENT_LAUNCH_SIGMA1, SIGMA1_WARP_TARGETS, SIGMA1_WARP_COUNT,
@@ -1150,7 +1172,7 @@ const StageHooks STAGES[] = {
 		},
 		nullptr, sigma1::updateAmbient,
 		nullptr, nullptr, nullptr, freezeSigma1Player, sigma1::enemies::postPlayer,
-		sigma1::bosses::freezesWorld, &SIGMA1_WATER,
+		sigma1::bosses::freezesWorld, &SIGMA1_WATER, sigma1::bosses::warningActive,
 	},
 	{ // STAGE_SIGMA2
 		MENU_EVENT_LAUNCH_SIGMA2, SIGMA2_WARP_TARGETS, SIGMA2_WARP_COUNT,
@@ -1177,7 +1199,7 @@ const StageHooks STAGES[] = {
 			sigma2::bosses::damagePlayer(*player);
 		},
 		nullptr, sigma2::updateAmbient,
-		nullptr, nullptr, nullptr, freezeSigma2Player, nullptr, sigma2::bosses::freezesWorld, &SIGMA2_WATER,
+		nullptr, nullptr, nullptr, freezeSigma2Player, nullptr, sigma2::bosses::freezesWorld, &SIGMA2_WATER, sigma2::bosses::warningActive,
 	},
 	{ // STAGE_SIGMA3
 		MENU_EVENT_LAUNCH_SIGMA3, SIGMA3_WARP_TARGETS, SIGMA3_WARP_COUNT,
@@ -1204,7 +1226,7 @@ const StageHooks STAGES[] = {
 			sigma3::bosses::damagePlayer(*player);
 		},
 		nullptr, sigma3::updateAmbient,
-		nullptr, nullptr, nullptr, freezeSigma3Player, updateSigma3PostPlayer, sigma3::bosses::freezesWorld, &SIGMA3_WATER,
+		nullptr, nullptr, nullptr, freezeSigma3Player, updateSigma3PostPlayer, sigma3::bosses::freezesWorld, &SIGMA3_WATER, sigma3::bosses::warningActive,
 	},
 	{ // STAGE_SIGMA4
 		MENU_EVENT_LAUNCH_SIGMA4, SIGMA4_WARP_TARGETS, SIGMA4_WARP_COUNT,
@@ -1222,7 +1244,7 @@ const StageHooks STAGES[] = {
 			sigma4::bosses::update(player, checkpoint, STEP_TIME, frame.worldFrozen);
 		},
 		nullptr, nullptr, true, sigma4::bosses::damagePlayer, nullptr, updateAmbient<sigma4::updateAmbient>,
-		nullptr, nullptr, nullptr, nullptr, nullptr, bossDeathHitstop, nullptr,
+		nullptr, nullptr, nullptr, nullptr, nullptr, bossDeathHitstop, nullptr, nullptr,
 	},
 };
 static_assert(sizeof(STAGES) / sizeof(STAGES[0]) == STAGE_COUNT, "register hooks for each stage");
@@ -1234,8 +1256,11 @@ const StageHooks& currentStage()
 
 void resetSharedSystems(const Player& player)
 {
+	characterSwap::reset(player.maxHp);
 	bossDeathReset();
 	weaponsReset();
+	if (gameStateIsZeroActive())
+		weaponsZero::reset();
 	vfxReset();
 	pickupsReset();
 	cameraReset(player.x, player.y);
@@ -1301,12 +1326,12 @@ bool startStage(StageId id, int& animIndex)
 	return true;
 }
 
-void resetStage(Player& player, int activeCheckpoint, int warp, bool respawning)
+void resetStage(Player& player, int activeCheckpoint, int warp)
 {
 	gameStateRestartStage();
 	// TransitionScreen selects the Buster even on a checkpoint reload. LevelBase
 	// refills ammunition at checkpoint zero, or at any checkpoint on Easy.
-	gameStateSetWeapon(WEAPON_BUSTER);
+	gameStateResetStageWeapon();
 	if (activeCheckpoint == 0 || gameStateDifficulty() == GameDifficulty::Easy)
 		gameStateRefillWeaponAmmo();
 	const StageHooks& stage = currentStage();
@@ -1315,10 +1340,7 @@ void resetStage(Player& player, int activeCheckpoint, int warp, bool respawning)
 	if (stage.water)
 		water::reset(stage.water->zones, stage.water->count, player);
 	resetSharedSystems(player);
-	if (respawning && stageManagerCurrent() == STAGE_INTRO)
-		audioSetBgm(0);
-	else
-		stage.afterReset(activeCheckpoint, warp);
+	stage.afterReset(activeCheckpoint, warp);
 }
 
 bool stageEntryWaiting()
@@ -1331,6 +1353,7 @@ bool stageEntryWaiting()
 StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFrame, bool entering)
 {
 	const StageHooks& stage = currentStage();
+	const bool shotHeld = input.shotHeld;
 	if (stage.overrideInput)
 		stage.overrideInput(input, player);
 
@@ -1345,12 +1368,20 @@ StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFram
 
 	const bool freezePlayer = stage.freezePlayer && stage.freezePlayer();
 	const bool controlsLocked = entering || (stage.locksControls && stage.locksControls()) ||
-	                            s_door.frozen || wakeState != 0 || freezePlayer;
+	                            s_door.frozen || wakeState != 0 || freezePlayer || dialogActive();
 	if (wakeState)
 		input = {};
-	const bool worldFrozen = wakeState != 0 || dialogActive() || freezePlayer ||
+	const bool worldFrozen = wakeState == 1 || wakeState == 2 || dialogActive() || freezePlayer ||
 	                         (stage.freezeWorld && stage.freezeWorld());
-	const bool podCanTrigger = !controlsLocked && !worldFrozen && !active && player.hp > 0 && !player.hurtTimer;
+	if (gameStateIsZeroActive() && (controlsLocked || worldFrozen))
+	{
+		if (entering || wakeState || bossDeathActive())
+			weaponsZero::cancel();
+		else
+			weaponsZero::cancelSaber();
+	}
+	const bool podCanTrigger = !gameStateIsZeroActive() && !characterSwap::active() && !controlsLocked && !worldFrozen &&
+	                           !active && player.hp > 0 && !player.hurtTimer;
 	const bool podCutscene = upgradePodUpdate(player, podCanTrigger, playerFrame);
 	if (!podCutscene && s_savedUpgrades != gameState.upgradesUnlocked)
 	{
@@ -1360,7 +1391,7 @@ StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFram
 	bool liftLock = false;
 	if (stageManagerCurrent() == STAGE_SPACE)
 	{
-		if (!controlsLocked && !worldFrozen && !podCutscene)
+		if (!controlsLocked && !worldFrozen && !podCutscene && !characterSwap::active())
 			space::gimmicks::readElevatorInput(player, input);
 		liftLock = space::gimmicks::locksControls();
 	}
@@ -1368,12 +1399,26 @@ StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFram
 		cameraUpdate(player.x, player.y, STEP_TIME);
 	if (stage.water)
 		water::beginFrame(player, worldFrozen || podCutscene);
-	return { controlsLocked || podCutscene || liftLock, worldFrozen || podCutscene, podCutscene, freezePlayer };
+	return { controlsLocked || podCutscene || liftLock, worldFrozen || podCutscene, podCutscene, freezePlayer, shotHeld };
+}
+
+bool updateStageCharacterSwap(Player& player, int playerFrame, bool requested,
+                              const StageFrame& frame, bool moving)
+{
+	if (!stageManagerZeroAssetsLoaded())
+		return false;
+	const auto stage = stageManagerCurrent();
+	const bool boarded = stage == STAGE_SPACE ? space::enemies::rideBoarded()
+	                   : (stage == STAGE_SNOW || stage == STAGE_TRAIN || stage == STAGE_SIGMA1) &&
+	                     snow::enemies::rideBoarded();
+	const bool locked = frame.controlsLocked || frame.worldFrozen || frame.freezePlayer ||
+	                    bossDeathActive() || boarded || moving;
+	return characterSwap::update(player, playerFrame, requested, locked);
 }
 
 void updateStagePrePlayer(Player& player, int activeCheckpoint, u32 down, const StageFrame& frame)
 {
-	if (wakeState == 0)
+	if (wakeState == 0 || wakeState == 3)
 		currentStage().updatePrePlayer(player, activeCheckpoint, down, frame);
 }
 
@@ -1418,10 +1463,13 @@ float stageDoorAnimationScale()
 
 bool inInstantDeathArea(const Player& player)
 {
+	// Train checks the armor's capsule after moving it, before placing its pilot.
+	if (stageManagerCurrent() == STAGE_TRAIN && train::enemies::rideHidesPlayer(player))
+		return false;
 	const StageHooks& stage = currentStage();
 	const float left = player.x - PLAYER_HITBOX_WIDTH * 0.5f;
 	const float right = player.x + PLAYER_HITBOX_WIDTH * 0.5f;
-	const float top = player.y - PLAYER_HITBOX_HEIGHT;
+	const float top = player.y - playerBodyHeight(player);
 	if (stage.instantDeath && stage.instantDeath(left, right, top, player.y))
 		return true;
 	for (int i = 0; i < stage.killRectCount; ++i)
@@ -1443,9 +1491,21 @@ void updateStagePresentation(const Player& player, bool duringRespawn)
 		stage.updateAmbient(player, STEP_TIME, duringRespawn);
 }
 
-void updateStageAfterPlayerDeath(const Player& player, int checkpoint)
+void updateIntroWakeWorld(Player& player)
+{
+	// Godot starts the opening spawns after dialogue and runs the effects during READY.
+	enemiesUpdate(&player, STEP_TIME);
+	cameraUpdate(player.x, player.y, STEP_TIME);
+	updateStagePresentation(player, true);
+}
+
+void updateStageAfterPlayerDeath(Player& player, int checkpoint)
 {
 	const StageHooks& stage = currentStage();
+	// The scene resumes after the death pose. Tick the current encounter without
+	// running the living player's controls, damage checks or checkpoint triggers.
+	if (stage.updateBosses)
+		stage.updateBosses(player, checkpoint, {});
 	if (stage.updateEnemies)
 		stage.updateEnemies(&player, STEP_TIME, checkpoint);
 	else
@@ -1480,12 +1540,7 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 {
 	const StageHooks& stage = currentStage();
 	const StageId stageId = stageManagerCurrent();
-	const bool trainWarningAtStart = stageId == STAGE_TRAIN && train::boss::warningActive();
-	const bool airWarningAtStart = stageId == STAGE_AIR && air::boss::warningActive();
-	const bool spaceWarningAtStart = stageId == STAGE_SPACE && space::boss::warningActive();
-	const bool sigma1WarningAtStart = stageId == STAGE_SIGMA1 && sigma1::bosses::warningActive();
-	const bool sigma2WarningAtStart = stageId == STAGE_SIGMA2 && sigma2::bosses::warningActive();
-	const bool sigma3WarningAtStart = stageId == STAGE_SIGMA3 && sigma3::bosses::warningActive();
+	const bool warningAtStart = stage.warningActive && stage.warningActive();
 	if (player.hp > 0 && stage.reachedCheckpoint(player, activeCheckpoint))
 		++activeCheckpoint;
 	const int hpBefore = player.hp;
@@ -1495,15 +1550,29 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 	if (stage.afterBossDeath)
 		stage.afterBossDeath();
 	cameraUpdate(player.x, player.y, STEP_TIME);
-	const bool worldFrozen = frame.worldFrozen || (stage.freezeWorld && stage.freezeWorld());
+	const bool worldFrozen = frame.worldFrozen || dialogActive() || (stage.freezeWorld && stage.freezeWorld());
+	const bool zero = gameStateIsZeroActive();
 	if (!worldFrozen)
 	{
 		if (stage.updateEnemies && !stage.enemiesUpdatedByStageLogic)
 			stage.updateEnemies(&player, STEP_TIME, activeCheckpoint);
 		vfxUpdateExplosions();
-		weaponsUpdate(&player, &input, STEP_TIME,
-		              frame.controlsLocked || player.punchTicks || player.punchRecovery ||
-		              player.kickActive || player.kickRecovery || player.hadoukenTicks > 0);
+		const bool sceneLocked = frame.controlsLocked || input.scripted ||
+		                         (stage.locksControls && stage.locksControls());
+		const bool attackLocked = !zero && (player.punchTicks || player.punchRecovery ||
+		                          player.kickActive || player.kickRecovery || player.hadoukenTicks > 0);
+		WeaponControls controls = WeaponControls::Active;
+		if (attackLocked || (sceneLocked && (wakeState || bossDeathActive())))
+			controls = WeaponControls::Disabled;
+		else if (sceneLocked)
+			controls = WeaponControls::SceneLocked;
+		PlayerInput firingInput = input;
+		if (controls == WeaponControls::SceneLocked)
+			firingInput.shotHeld = frame.shotHeld;
+		if (zero)
+			weaponsZero::update(player, firingInput, STEP_TIME, controls);
+		else
+			weaponsUpdate(&player, &firingInput, STEP_TIME, controls);
 		if (stage.damagePlayer && !frame.controlsLocked)
 			stage.damagePlayer(&player);
 		if (stage.damagePlayerRegardlessOfControlLock)
@@ -1517,21 +1586,20 @@ void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckp
 			stage.updatePostPlayer(player);
 		gameStateRecordDamage(hpAfterPickups, player.hp);
 		collectiblesUpdate(&player);
+		achievementsCheckExploration(stageId, player);
 	}
-	else if (!dialogActive() &&
-	         ((stageId == STAGE_TRAIN && (trainWarningAtStart || train::boss::warningActive())) ||
-	          (stageId == STAGE_AIR && (airWarningAtStart || air::boss::warningActive())) ||
-	          (stageId == STAGE_SPACE && (spaceWarningAtStart || space::boss::warningActive())) ||
-	          (stageId == STAGE_SIGMA1 && (sigma1WarningAtStart || sigma1::bosses::warningActive())) ||
-	          (stageId == STAGE_SIGMA2 && (sigma2WarningAtStart || sigma2::bosses::warningActive())) ||
-	          (stageId == STAGE_SIGMA3 && (sigma3WarningAtStart || sigma3::bosses::warningActive()))))
+	else if (!dialogActive() && stage.warningActive && (warningAtStart || stage.warningActive()))
 	{
 		// The warning locks X's input in Godot, but existing shots still run their physics.
 		weaponsAdvanceShots(&player, STEP_TIME);
 	}
 	if (worldFrozen)
+	{
+		if (!wakeState && !bossDeathActive())
+			weaponsAdvanceSceneCharge(player, frame.shotHeld);
 		gameStateRecordDamage(hpBefore, player.hp);
-	if (wakeState == 0)
+	}
+	if (wakeState == 0 || wakeState == 3)
 	{
 		if (worldFrozen && stageId == STAGE_SWAMP)
 			vfxUpdateExplosions();
@@ -1553,6 +1621,12 @@ StageFinish finishStage()
 		return StageFinish::StageSelect;
 	if (stage.startReward)
 	{
+		const auto stats = gameStateStageStats();
+		if (stats.damage == 0 && stats.retries == 0)
+			achievementsUnlock(AchievementId::Untouchable);
+	}
+	if (!gameStateIsZeroActive() && stage.startReward)
+	{
 		C3D_FrameSync();
 		stageManagerUnload();
 		if (stage.startReward())
@@ -1573,6 +1647,8 @@ const char* stagePlayerAnim(const Player& player)
 		return "run";
 	if (const char* victory = bossDeathPlayerAnim())
 		return victory;
+	if (const char* swap = characterSwap::animation())
+		return swap;
 	if (auto outroAnim = currentStage().outroAnim)
 		if (const char* outro = outroAnim())
 			return outro;

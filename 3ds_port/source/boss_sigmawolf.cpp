@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "achievements.h"
 #include "audio.h"
 #include "audio_manifest.h"
 #include "boss_death.h"
@@ -309,21 +310,23 @@ void drawCel(const WolfCel& cel, float x, float y, bool flip, float brightness, 
 	const BossClip& clip = sigmawolfClips[id];
 	const SpriteAnim anim = running ? *running : SpriteAnim{ id, std::max(0, std::min(int(cel.frame), clip.count - 1)), 0, false };
 	C2D_ImageTint tint;
-	const float shade = cel.shade / 255.0f * brightness;
+	const bool lit = lighting::waterLightsActive();
+	const float displayGain = lit ? sigmaLighting::DISPLAY_GAIN : 1.0f;
+	const float shade = cel.shade / 255.0f * brightness * displayGain;
 	C2D_PlainImageTint(&tint, flash ? C2D_Color32(154, 159, 255, 255) : C2D_Color32f(shade, shade, shade, 1.0f),
 	                  flash ? 0.6f : 1.0f);
 	if (flash)
 		C2D_SetTintMode(C2D_TintSolid);
 	const BossPose& anchor = sigmawolfPoses[id];
 	atlas.draw(anim, x + cel.x / 16.0f - anchor.x, y + cel.y / 16.0f - anchor.y, flip, 0, &tint,
-	           lighting::waterLightsActive() ? sigmawolfAltRects : nullptr, 0.0f);
+	           lit ? sigmawolfAltRects : nullptr, 0.0f);
 	if (flash)
 		C2D_SetTintMode(C2D_TintMult);
 }
 
 } // namespace
 
-BossAtlas atlas = { {}, s_rects, sigmawolfSteps, sigmawolfClips, sigmawolfPoses };
+BossAtlas atlas = { {}, s_rects, sigmawolfSteps, sigmawolfClips, sigmawolfPoses, true };
 
 bool load() { return atlas.load("romfs:/boss_sigmawolf.t3x", sigmawolfRects, sizeof(sigmawolfRects) / sizeof(*sigmawolfRects)); }
 
@@ -571,7 +574,7 @@ void trace(BusterSweep& sweep)
 	if (dy >= head.halfH)
 		return;
 	const float w = head.halfW * std::sqrt(1.0f - dy * dy / (head.halfH * head.halfH));
-	sweep.test(x - w, y - head.halfH, x + w, y + head.halfH, BUSTER_SIGMAWOLF_BOSS, 0, false);
+	sweep.testBoss(x - w, y - head.halfH, x + w, y + head.halfH, BUSTER_SIGMAWOLF_BOSS, 0, false, sweep.saber && s.invuln > 0);
 }
 
 int hp(int) { return s.phase == Phase::Fight ? s.hp : 0; }
@@ -592,7 +595,7 @@ int shotDamage(int, const PlayerShot& shot)
 
 void hit(int, int damage, WeaponId weapon)
 {
-	if (s.phase != Phase::Fight || s.invuln || damage <= 0)
+	if (s.phase != Phase::Fight || (s.invuln && !weaponsSaberFollowup()) || damage <= 0)
 		return;
 	s.hp = std::max(0, s.hp - damage);
 	for (int i = 0; i < s.shownHp; ++i)
@@ -602,6 +605,7 @@ void hit(int, int damage, WeaponId weapon)
 	cameraShakeAt(2.0f, wolfSpawnX, wolfSpawnY, true);
 	if (s.hp == 0)
 	{
+		achievementsCheckSigmaFlawless();
 		s.phase = Phase::Death;
 		begin(Dying);
 		s.windup = 0;

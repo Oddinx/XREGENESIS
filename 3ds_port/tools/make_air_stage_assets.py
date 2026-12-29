@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export the Air Stage map, navigation, parallax, intro, gimmicks and enemies."""
 
-import csv
 import json
 import math
 import random
@@ -14,7 +13,7 @@ from PIL import Image, ImageOps
 import audit_godot_stage as godot
 import make_stage_assets as stage
 from air_enemy_lighting import AIR_CANNON, JAMMINGER, pack_lighting
-from box_assets import bake_box_hit
+from box_assets import bake_box_frames, bake_box_hit
 from make_desert_stage_assets import shape_rect
 from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import pack_animations, sections, table_rows
@@ -117,7 +116,7 @@ def bake_pillar_flames(exts, nodes, cells, canvas, pictures, animated, frames, a
                     r, g, b, alpha = pixels[px, py]
                     if not alpha:
                         continue
-                    gain = (1.0, 1.0, 1.0)
+                    gain = (1.0 - ambient,) * 3
                     if r > g > b:  # The flame is the only colored art in these tiles.
                         key = (px, py)
                         if key not in light_at:
@@ -544,13 +543,24 @@ constexpr Point JET_LAMP_OFFSET = {float_row(godot.world_pos(jet["Platform/blink
 '''
 
 
-def export_box_art(atlas, scenes, steps, animations):
+def export_box_art(atlas, scenes, steps, animations, ambient_energy):
     box_exts, _, box = scenes[BOX]
     _, _, large = scenes[LARGE_BOX]
     raw = sprite_frame(box_exts, box["Sprite2D"])
-    small_art = atlas.add(raw), atlas.add(bake_box_hit(raw))
+    # stage_select.gd sets Air Stage's ambient_level to 0.2.
+    ambient_level = 0.2
+    small, = bake_box_frames([raw], RES, box, "Sprite2D",
+                             ambient_energy=ambient_energy, ambient_level=ambient_level)
+    small_art = atlas.add(small), atlas.add(bake_box_hit(small))
     start, count = next((start, count) for name, start, count, _ in animations if name == "LARGE_BOX_ANIM")
-    large_hit = [atlas.add(bake_box_hit(atlas.images[rect])) for rect, *_ in steps[start:start + count]]
+    large_steps = steps[start:start + count]
+    large_frames = [atlas.images[rect] for rect, *_ in large_steps]
+    lit_frames = bake_box_frames(large_frames, RES, large, "AnimatedSprite2D",
+                                 ambient_energy=ambient_energy, ambient_level=ambient_level)
+    large_hit = []
+    for i, (frame, (_, *placement)) in enumerate(zip(lit_frames, large_steps)):
+        steps[start + i] = (atlas.add(frame), *placement)
+        large_hit.append(atlas.add(bake_box_hit(frame)))
     offsets = ((10, 5), (5, -10), (15, -15), (10, 0), (3, -20), (14, -5))
     parts = []
     for prefix, indices in (("", (1, 2, 3, 4, 5, 6)), ("LB", (1, 2, 3, 1, 5, 4))):
@@ -620,7 +630,7 @@ def export_gimmicks(tex3ds, exts, nodes):
         rgba = [round(float(v) * 255) for v in sprite.props["modulate"][6:-1].split(",")]
         tints.append(f"constexpr unsigned char {name}_RGBA[] = {row(map(str, rgba))};")
     platform_art = export_platform_art(atlas, scenes)
-    box_art = export_box_art(atlas, scenes, steps, animations)
+    box_art = export_box_art(atlas, scenes, steps, animations, float(nodes["AmbientLight"].props["energy"]))
     turbines = export_turbines(atlas, exts, nodes)
     atlas.layout(bounds=atlas.image.size)
     width = pow2(max(x + w for x, _, w, _ in atlas.rects))
@@ -810,14 +820,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Air_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(english[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine airIntroLines[] = {{
@@ -938,6 +946,10 @@ def main():
     for folder in (GENERATED, stage.BUILD_DIR, stage.ROMFS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     exts, _, nodes = godot.parse(SCENE)
+    ambient = nodes["AmbientLight"].props
+    assert ambient["blend_mode"] == "1"  # Subtract from the base color.
+    brightness = round(255 * (1 - float(ambient["energy"])))
+    write_header("ambient", f"constexpr unsigned char AIR_AMBIENT_BRIGHTNESS = {brightness};\n")
     data, report, spawn = build_tiles(tex3ds, exts, nodes)
     export_navigation(exts, nodes, data, report, spawn)
     export_art(tex3ds, exts, nodes)

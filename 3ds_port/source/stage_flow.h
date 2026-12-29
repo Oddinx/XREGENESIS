@@ -90,7 +90,11 @@ const WarpTarget& warpTargetByGlobalIndex(int i);
 // 0 none, 1 dark delay, 2 dialogue, 3 standing up.
 extern int wakeState;
 extern float wakeDark;
-void wakeUpdate();
+int wakeReadyAge();
+int wakeLightAge();
+int wakeFlashAlpha();
+void wakeUpdate(int& checkpoint);
+void updateIntroWakeWorld(Player& player);
 
 struct StageFrame
 {
@@ -98,6 +102,7 @@ struct StageFrame
 	bool worldFrozen;
 	bool podCutscene;
 	bool freezePlayer;
+	bool shotHeld;
 };
 
 enum class StageFinish { None, StageSelect, WeaponObtain, Results, Ending };
@@ -105,17 +110,19 @@ enum class StageFinish { None, StageSelect, WeaponObtain, Results, Ending };
 void initStageFlow();
 StageId stageForMenuEvent(MenuEvent event);
 bool startStage(StageId id, int& animIndex);
-void resetStage(Player& player, int activeCheckpoint, int warp = -1, bool respawning = false);
+void resetStage(Player& player, int activeCheckpoint, int warp = -1);
 
 bool stageEntryWaiting();
 StageFrame prepareStagePlayer(PlayerInput& input, Player& player, int playerFrame, bool entering = false);
+bool updateStageCharacterSwap(Player& player, int playerFrame, bool requested,
+                              const StageFrame& frame, bool moving);
 void updateStagePrePlayer(Player& player, int activeCheckpoint, u32 down, const StageFrame& frame);
 void constrainStagePlayer(Player& player);
 bool stageDoorFreezesAnimation();
 float stageDoorAnimationScale();
 bool inInstantDeathArea(const Player& player);
 void updateStagePresentation(const Player& player, bool duringRespawn = false);
-void updateStageAfterPlayerDeath(const Player& player, int checkpoint);
+void updateStageAfterPlayerDeath(Player& player, int checkpoint);
 void updateStageRespawn(Player& player);
 void updateStagePostPlayer(Player& player, PlayerInput& input, int& activeCheckpoint, const StageFrame& frame);
 

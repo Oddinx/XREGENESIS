@@ -27,11 +27,13 @@ bool freezesWorld();
 void damagePlayer(Player& player);
 
 void trace(BusterSweep& sweep);
+void traceBody(BusterSweep& sweep);
 int hp(int index);
 int shotDamage(int index, const PlayerShot& shot);
 void hit(int index, int damage, WeaponId weapon);
 
 void draw(float offsetX, float offsetY);
+void drawForeground(float offsetX, float offsetY);
 void drawHud(float viewX, float viewY, float viewWidth, float viewHeight);
 
 } // namespace swamp::boss

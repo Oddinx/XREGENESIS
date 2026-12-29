@@ -64,6 +64,7 @@ int s_nextBgmBuffer;
 size_t s_bgmWritten;
 bool s_bgmPlaying;
 int s_bgmTrack;
+float s_bgmGain = 1.0f;
 
 enum class BgmRefill : unsigned { Idle, Pending, Ready, Failed, Exit };
 std::atomic<BgmRefill> s_bgmRefill{BgmRefill::Idle};
@@ -77,6 +78,11 @@ void setGain(int channel, float gain)
 {
 	float mix[12] = { gain, gain };
 	ndspChnSetMix(channel, mix);
+}
+
+void applyBgmGain()
+{
+	setGain(BGM_CHANNEL, s_bgmPlaying ? s_bgmGain * (s_paused ? PAUSED_BGM_GAIN : BGM_GAIN) : 0.0f);
 }
 
 void configureChannel(int channel, float gain)
@@ -411,10 +417,10 @@ void audioPlayBgm()
 	}
 	ndspChnWaveBufAdd(BGM_CHANNEL, &s_bgmBuffers[0]);
 	ndspChnWaveBufAdd(BGM_CHANNEL, &s_bgmBuffers[1]);
-	setGain(BGM_CHANNEL, s_paused ? PAUSED_BGM_GAIN : BGM_GAIN);
 	s_nextBgmBuffer = 0;
 	s_bgmWritten = 0;
 	s_bgmPlaying = true;
+	applyBgmGain();
 }
 
 void audioSetBgm(int track)
@@ -422,6 +428,7 @@ void audioSetBgm(int track)
 	if (!audioEnabled || track == s_bgmTrack)
 		return;
 	s_bgmTrack = track;
+	s_bgmGain = 1.0f;
 	setGain(BGM_CHANNEL, 0.0f);
 	ndspChnWaveBufClear(BGM_CHANNEL);
 	// Reset channel 0 (without pausing it) so the DSP immediately purges any
@@ -437,7 +444,9 @@ void audioSetBgm(int track)
 	s_bgmFile = -1;
 	if (track < 0)
 		return;
-	s_bgmFile = openPcm(track == CAPCOM_BGM_TRACK ? CAPCOM_BGM_PATH
+	s_bgmFile = openPcm(track == CAPSULE_BGM_TRACK ? CAPSULE_BGM_PATH
+	                 : track == CAPCOM_BGM_TRACK ? CAPCOM_BGM_PATH
+	                 : track == ACHIEVEMENTS_BGM_TRACK ? ACHIEVEMENTS_BGM_PATH
 	                 : track == BOSS_TITLE_BGM_TRACK ? BOSS_TITLE_BGM_PATH
 	                 : track == INTRO_DIALOG_BGM_TRACK ? INTRO_DIALOG_BGM_PATH
 	                 : track == SIGMA_WOLF_BGM_TRACK ? SIGMA_WOLF_BGM_PATH
@@ -458,6 +467,7 @@ void audioSetBgm(int track)
 	s_bgmLoop = track != 8 && track != CAPCOM_BGM_TRACK && track != INTRO_DIALOG_BGM_TRACK &&
 	            track != BOSS_TITLE_BGM_TRACK;
 	s_bgmLoopOffset = (track == CREDITS_BGM_TRACK && CREDITS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? CREDITS_BGM_LOOP_OFFSET_BYTES
+	                : (track == ACHIEVEMENTS_BGM_TRACK && ACHIEVEMENTS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? ACHIEVEMENTS_BGM_LOOP_OFFSET_BYTES
 	                : (track == 6 && FIRE_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BGM_LOOP_OFFSET_BYTES
 	                : (track == 7 && FIRE_BOSS_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? FIRE_BOSS_BGM_LOOP_OFFSET_BYTES
 	                : (track == 11 && SWAMP_BGM_LOOP_OFFSET_BYTES < s_bgmBytes) ? SWAMP_BGM_LOOP_OFFSET_BYTES
@@ -474,13 +484,26 @@ void audioSetBgm(int track)
 		audioPlayBgm();
 }
 
+int audioBgmTrack()
+{
+	return s_bgmTrack;
+}
+
+void audioSetBgmGain(float gain)
+{
+	if (!audioEnabled)
+		return;
+	s_bgmGain = gain;
+	applyBgmGain();
+}
+
 void audioSetPaused(bool paused)
 {
 	if (!audioEnabled)
 		return;
 
 	s_paused = paused;
-	setGain(BGM_CHANNEL, s_bgmPlaying ? (paused ? PAUSED_BGM_GAIN : BGM_GAIN) : 0.0f);
+	applyBgmGain();
 	if (paused)
 		audioStopLoops();
 	for (int channel = FIRST_SFX_CHANNEL; channel <= LAST_CHANNEL; ++channel)
@@ -489,12 +512,6 @@ void audioSetPaused(bool paused)
 
 void audioUpdate()
 {
-	if (audioEnabled && !s_paused && s_chargeStartActive && !s_chargeLoopActive &&
-	    !waveBusy(s_chargeStartWave[s_chargeStartBuf]))
-	{
-		s_chargeStartActive = false;
-		audioSetChargeLoop(true);
-	}
 	updateBgm();
 }
 
@@ -507,21 +524,9 @@ static void playSfxAtVolume(SfxId id, float volumeScale, bool restart)
 	if (volumeScale > 1.0f)
 		volumeScale = 1.0f;
 
-	if (id == SFX_CHARGE_LOOP || (id >= SFX_ROTOR_LOOP && id < SFX_ROTOR_LOOP + LOOP_COUNT))
+	if (id == SFX_CHARGE_START || id == SFX_CHARGE_LOOP ||
+	    (id >= SFX_ROTOR_LOOP && id < SFX_ROTOR_LOOP + LOOP_COUNT))
 		return;
-
-	if (id == SFX_CHARGE_START)
-	{
-		stopChargeStart();
-		s_chargeStartBuf ^= 1;
-		Clip scaled = s_clips[id];
-		scaled.gain *= volumeScale;
-		queueClip(CHARGE_START_CHANNEL + s_chargeStartBuf,
-		          s_chargeStartWave[s_chargeStartBuf], scaled, false);
-		s_chargeStartActive = true;
-		return;
-
-	}
 
 	int voice = -1;
 	int freeVoice = s_nextVoice;
@@ -579,15 +584,35 @@ void audioPlaySfx(SfxId id)
 {
 	audioPlaySfxAtVolume(id, 1.0f);
 }
-void audioSetChargeLoop(bool active)
+void audioPlayChargeStart(bool fast)
+{
+	if (!audioEnabled)
+		return;
+	// X's Fire upgrade uses the same chargingShotFast.wav as Zero.
+	const Clip& clip = s_clips[fast ? SFX_ZERO_CHARGE_START : SFX_CHARGE_START];
+	stopChargeStart();
+	if (!clip.pcm)
+		return;
+	s_chargeStartBuf ^= 1;
+	queueClip(CHARGE_START_CHANNEL + s_chargeStartBuf,
+	          s_chargeStartWave[s_chargeStartBuf], clip, false);
+	s_chargeStartActive = true;
+}
+
+void audioSetChargeLoop(bool active, bool restart)
 {
 	if (!audioEnabled)
 		return;
 
 	stopChargeStart();
-	if (active == s_chargeLoopActive)
-		return;
-	if (active)
+	if (s_chargeLoopActive && (!active || restart))
+	{
+		const int ch = CHARGE_CHANNEL + s_chargeLoopBuf;
+		setGain(ch, 0.0f);
+		ndspChnWaveBufClear(ch);
+		s_chargeLoopActive = false;
+	}
+	if (active && !s_chargeLoopActive)
 	{
 		const Clip& clip = s_clips[SFX_CHARGE_LOOP];
 		if (!clip.pcm)
@@ -596,13 +621,6 @@ void audioSetChargeLoop(bool active)
 		queueClip(CHARGE_CHANNEL + s_chargeLoopBuf,
 		          s_chargeLoop[s_chargeLoopBuf], clip, true);
 		s_chargeLoopActive = true;
-	}
-	else
-	{
-		const int ch = CHARGE_CHANNEL + s_chargeLoopBuf;
-		setGain(ch, 0.0f);
-		ndspChnWaveBufClear(ch);
-		s_chargeLoopActive = false;
 	}
 }
 

@@ -19,6 +19,7 @@
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "stage_intro_dialog.h"
 
 namespace desert {
 namespace {
@@ -36,7 +37,6 @@ constexpr float DUST_REST_SECONDS = 3.0f;
 constexpr float DUST_CLEAR_RATE = 0.10f; // desert_level.gd, opacity per second
 constexpr float DUST_PARTICLE_CLEAR_RATE = 0.20f;
 // The sky in the Godot clip approaches 70% of the source RGB as the veil clears.
-constexpr float SURFACE_AMBIENT_SCALE = 0.60f; // 0.30 shade at Desert's 0.50 ambient
 constexpr float DUST_FADE_DEPTH = 96.0f;
 constexpr float SECOND_DUST_END_X = 7240.0f;
 constexpr float SECOND_DUST_MAX_Y = 350.0f;
@@ -69,8 +69,7 @@ BossDoorCrossing s_crossing;
 SpriteAnim s_lifeAnim;
 SpriteAnim s_monitorAnim;
 float s_lampAngle;
-bool s_introSeen;
-int s_introDelay;
+StageIntroDialog s_introDialog(desertIntroLines);
 DustZone s_suppressedDust;
 bool s_firstDustEnabled, s_secondDustEnabled;
 bool s_dustIncreasing;
@@ -248,7 +247,7 @@ void start()
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(desertCameraZones, sizeof(desertCameraZones) / sizeof(desertCameraZones[0]));
 	enemySystemBind(NO_ENEMIES, false);
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint)
@@ -299,7 +298,7 @@ void afterReset(int checkpoint)
 		const DesertCheckpoint& point = desertCheckpoints[checkpoint - 1];
 		s_suppressedDust = dustZone(point.x, point.y);
 	}
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_DESERT) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_DESERT), INTRO_DELAY_TICKS);
 	audioSetBgm(DESERT_BGM_TRACK);
 }
 
@@ -318,7 +317,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -328,16 +327,13 @@ bool doorActive(int* direction, bool* walking)
 
 void updatePrePlayer(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(desertIntroLines, sizeof(desertIntroLines) / sizeof(desertIntroLines[0]));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
 	animAdvance(s_monitorAnim, desertAnims, desertAnimSteps, DESERT_MONITOR_TICKS_PER_STEP);
 	s_lampAngle += DESERT_SPINNING_LAMP_SPEED * STEP_TIME;
 	if (s_lampAngle >= FULL_TURN)
 		s_lampAngle -= FULL_TURN;
-	if (dialogFinished())
-		s_introSeen = true;
 
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
@@ -571,15 +567,27 @@ void drawDustStorm()
 {
 	if (s_dustStrength <= 0.0f)
 		return;
-	const u8 opacity = (u8)(255.0f * s_dustDensity * s_dustStrength + 0.5f);
-	if (opacity)
+	const u8 opacity = (u8)(255.0f * s_dustDensity + 0.5f);
+	const float left = fmaxf(DESERT_DUST_BOUNDS.left, cameraLeft());
+	const float top = fmaxf(DESERT_DUST_BOUNDS.top, cameraTop());
+	const float right = fminf(DESERT_DUST_BOUNDS.right, cameraLeft() + VIEW_WIDTH);
+	const float bottom = fminf(DESERT_DUST_BOUNDS.bottom, cameraTop() + VIEW_HEIGHT);
+	if (opacity && right > left && bottom > top)
 	{
 		// Godot's AmbientLight also darkens the DustStorm ColorRect.
 		const int brightness = 255 - ambientShade();
 		const u32 color = C2D_Color32(DESERT_DUST_RGB[0] * brightness / 255,
 		                              DESERT_DUST_RGB[1] * brightness / 255,
 		                              DESERT_DUST_RGB[2] * brightness / 255, opacity);
-		gameview::drawRect(VIEW_X, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT, color);
+		// DustStorm is a world-space ColorRect above all world sprites.
+		C2D_Flush();
+		C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+		gameview::drawRect(VIEW_X + left - cameraLeft(), VIEW_Y + top - cameraTop(),
+		                   right - left, bottom - top, color);
+		C2D_Flush();
+		C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 	}
 	// Keep the textured gusts legible through the storm.
 	drawDustParticles(DustLayer::Middle);
@@ -604,10 +612,72 @@ u8 caveShade(const Player& player)
 	return (u8)(ambient * fmaxf(depth, exit) + 0.5f);
 }
 
-u8 backgroundShade(u8 caveShade)
+u8 sunlightBrightness(float x, float y, unsigned mask)
 {
-	const u8 surfaceShade = (u8)(ambientShade() * SURFACE_AMBIENT_SCALE + 0.5f);
-	return caveShade > surfaceShade ? caveShade : surfaceShade;
+	if (!gameState.lightsEnabled)
+		return 255;
+	float gain = 1.0f - DESERT_AMBIENT_SHADE;
+	for (const auto& sun : desertSuns)
+	{
+		if (!(sun.mask & mask) || fabsf(x - sun.x) >= sun.rx || fabsf(y - sun.y) >= sun.ry)
+			continue;
+		constexpr int samples = sizeof(desertSunGradient) / sizeof(desertSunGradient[0]);
+		constexpr int last = samples - 1;
+		const float sample = ((y - sun.y) / sun.ry + 1.0f) * 0.5f * samples - 0.5f;
+		const float v = fminf(float(last), fmaxf(0.0f, sample));
+		const int row = int(v);
+		const float a = desertSunGradient[row];
+		const float b = desertSunGradient[std::min(row + 1, last)];
+		gain += sun.energy * (a + (b - a) * (v - row)) / 255.0f;
+	}
+	return u8(fminf(1.0f, gain) * 255.0f + 0.5f);
+}
+
+u8 terrainBrightnessAt(int layer, float x, float y)
+{
+	return sunlightBrightness(x, y, desertTerrainLightMasks[layer]);
+}
+
+void drawBackgroundLight()
+{
+	if (!gameState.lightsEnabled)
+		return;
+	const float left = cameraLeft();
+	const float right = left + VIEW_WIDTH;
+	constexpr int sunCount = sizeof(desertSuns) / sizeof(desertSuns[0]);
+	float edges[2 + 2 * sunCount] = { left };
+	int edgeCount = 1;
+	for (const auto& sun : desertSuns)
+	{
+		for (const float edge : { sun.x - sun.rx, sun.x + sun.rx })
+		{
+			if (edge <= left || edge >= right)
+				continue;
+			// Insert each of the few edges in order and keep the view edges as bounds.
+			const auto slot = std::upper_bound(edges, edges + edgeCount, edge);
+			std::move_backward(slot, edges + edgeCount, edges + edgeCount + 1);
+			*slot = edge;
+			++edgeCount;
+		}
+	}
+	edges[edgeCount++] = right;
+	constexpr int stripHeight = STAGE_TILE_SIZE;
+	const float top = cameraTop();
+	for (int col = 0; col + 1 < edgeCount; ++col)
+	{
+		const float x = edges[col];
+		const float width = edges[col + 1] - x;
+		const float sampleX = x + width * 0.5f;
+		u32 upper = C2D_Color32(0, 0, 0, 255 - sunlightBrightness(sampleX, top, 2048));
+		for (int row = 0; row < VIEW_HEIGHT; row += stripHeight)
+		{
+			const int next = std::min(row + stripHeight, int(VIEW_HEIGHT));
+			const u32 lower = C2D_Color32(0, 0, 0, 255 - sunlightBrightness(sampleX, top + next, 2048));
+			C2D_DrawRectangle(VIEW_X + x - left, VIEW_Y + row, 0.0f, width, next - row,
+			                  upper, upper, lower, lower);
+			upper = lower;
+		}
+	}
 }
 
 } // namespace desert

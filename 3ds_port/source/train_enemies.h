@@ -8,6 +8,8 @@ namespace train::enemies {
 
 bool load();
 void exit();
+bool loadFortressHeadBangerArt();
+void unloadFortressHeadBangerArt();
 void reset(int checkpoint);
 void update(const Player* player, float dt, int checkpoint);
 void damagePlayer(Player* player);

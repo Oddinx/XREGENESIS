@@ -15,7 +15,7 @@ bool introBossLocksControls();
 
 void introBossTraceBuster(BusterSweep& sweep);
 int introBossBusterHp(int slot);
-void introBossApplyBuster(int slot, int damage, WeaponId weapon);
+void introBossApplyBuster(int slot, int damage);
 
 bool introBossDebug(char* out, int size);
 C2D_Image introBossImage(int rect);

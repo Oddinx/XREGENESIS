@@ -6,6 +6,7 @@
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "weapons.h"
 
 namespace introEnemy {
 
@@ -121,11 +122,13 @@ void updatePhunter(Enemy& enemy, const Player& player, float dt)
 void updatePhunterDying(Enemy& e, float dt)
 {
 	moveWalker(e, 0.0f, dt, PHUNTER_BODY, true);
+	if (e.anim.id == PHUNTER_DYING_SABER)
+		advance(e.anim);
 }
 
 bool phunterHit(Enemy& e)
 {
-	play(e.anim, PHUNTER_HURT);
+	play(e.anim, e.hp <= 0 && weaponsApplyingSaberHit() ? PHUNTER_DYING_SABER : PHUNTER_HURT);
 	if (e.hp <= 0)
 		e.deathTimer = 18;
 	else

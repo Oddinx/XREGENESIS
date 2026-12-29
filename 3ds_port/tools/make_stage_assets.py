@@ -100,7 +100,19 @@ STAGE_LAYERS = (
 FOLIAGE_TILES = {(1, 20, 23), (1, 20, 24), (1, 24, 24), (3, 0, 6)}
 VENT_TILE = (1, 6, 25)
 RAIL_LIGHT_TILES = {(1, 20, 2), (1, 20, 0)}
-AMBIENT_TILES = FOLIAGE_TILES | RAIL_LIGHT_TILES | {VENT_TILE}
+X_INDICATOR_TILE = (1, 7, 7)
+AMBIENT_TILES = FOLIAGE_TILES | RAIL_LIGHT_TILES | {VENT_TILE, X_INDICATOR_TILE}
+
+# Highway artwork in TilesetIntroLevel.png, in tile coordinates with exclusive ends.
+HIGHWAY_ATLAS_REGIONS = (
+    (6, 0, 16, 5),   # deck and broken edges
+    (16, 1, 20, 5),  # animated supports
+    (9, 5, 11, 7), (13, 5, 15, 7),  # lower ends of the supports
+    (3, 5, 6, 10),   # broken deck corner
+    (10, 7, 16, 12), (16, 7, 19, 11), (8, 8, 10, 13),  # ramps
+    (10, 13, 13, 14), (11, 14, 13, 15),
+    (9, 16, 16, 22), (16, 15, 20, 21),  # lower roadway and ramp
+)
 
 # The place of X when the stage starts.  The scene puts the player node at
 # (-76, 3), but the node is not the middle of X: the collision of the player
@@ -741,6 +753,62 @@ def write_preview(cells_by_layer, tileset, pictures, numbers, canvas,
 
 
 # --------------------------------------------------------------------------
+def grade_intro_terrain(canvas, pictures, numbers):
+    from ambient_palette import INTRO_BRIDGE_GAMMA, bake_luminance_curve
+
+    graded = bake_luminance_curve(canvas)
+    columns = canvas.width // TILE_SIZE
+    for (source, u, v, _), index in numbers.items():
+        if source == 3:
+            # TilesetIntroLevelOverpass already has a dark palette. Let the
+            # Back layer's runtime ambient light supply its only attenuation.
+            art = pictures[index]
+        elif source == 1 and any(left <= u < right and top <= v < bottom
+                                for left, top, right, bottom in HIGHWAY_ATLAS_REGIONS):
+            art = bake_luminance_curve(pictures[index], gamma=INTRO_BRIDGE_GAMMA)
+        else:
+            continue
+        x, y = (index % columns) * TILE_SIZE, (index // columns) * TILE_SIZE
+        graded.paste(art, (x, y))
+    return graded
+
+
+def grade_rear_lamps(canvas, pictures, numbers, cells_by_layer):
+    from ambient_palette import INTRO_BRIDGE_GAMMA, bake_luminance_curve
+
+    # The dark heads distinguish the rear-facing lamps in the Godot tilemap.
+    # Their stems reuse the same artwork as the lit lamps.
+    front = {(0, 0): (22, 14), (1, 0): (23, 14), (-1, 1): (22, 16)}
+    front.update({(dx, dy): (23 + dx, 15 + dy) for dx in range(2) for dy in range(1, 9)})
+    back = {(0, 0): (24, 14)}
+    back.update({(0, dy): (25, 16 + dy) for dy in range(1, 5)})
+    columns = canvas.width // TILE_SIZE
+    variants, overrides = {}, {}
+    for layer, parts in (("Front", front), ("Back", back)):
+        grid = {(x, y): tuple(key) for x, y, *key in cells_by_layer[layer]}
+        head = (1, *parts[0, 0])
+        for (x, y), tile in grid.items():
+            if tile[:3] != head:
+                continue
+            for (dx, dy), art in parts.items():
+                position = x + dx, y + dy
+                part = grid.get(position)
+                if part is None or part[:3] != (1, *art):
+                    continue
+                original = numbers[part]
+                if original not in variants:
+                    index = len(pictures)
+                    left = (index % columns) * TILE_SIZE
+                    top = (index // columns) * TILE_SIZE
+                    assert top + TILE_SIZE <= canvas.height, "Intro lamp variants exceed the tile atlas"
+                    source = pictures[original]
+                    canvas.paste(bake_luminance_curve(source, gamma=INTRO_BRIDGE_GAMMA), (left, top))
+                    variants[original] = index
+                    pictures.append(source)
+                overrides[(layer, *position)] = variants[original]
+    return overrides
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true",
@@ -767,15 +835,22 @@ def main() -> int:
     spawn = scene_player_position(SCENE_PATH)
 
     canvas, pictures, numbers, animated_cells, frames, animations = build_atlas(cells_by_layer, tileset)
-    data, report = build_stage(cells_by_layer, tileset, canvas, numbers, animated_cells, spawn)
+    from intro_bridge_lights import export_intro_bridge_lights
+    from intro_room_lights import bake_room_tiles, write_room_tiles
+    # Baked fixtures need the original albedo. Calibrate the ordinary atlas before appending those variants.
+    canvas = grade_intro_terrain(canvas, pictures, numbers)
+    room_bounds, room_tiles = bake_room_tiles(SCENE_PATH, RESOURCES, STAGE_LAYERS, cells_by_layer, TILE_SIZE,
+                                              canvas, pictures, numbers, animated_cells, frames, animations)
+    rear_lamps = grade_rear_lamps(canvas, pictures, numbers, cells_by_layer)
+    data, report = build_stage(cells_by_layer, tileset, canvas, numbers, animated_cells | rear_lamps, spawn)
     report["spawn"] = spawn
 
     ROMFS_DIR.mkdir(parents=True, exist_ok=True)
     STAGE_BIN.write_bytes(data)
     write_tile_animations(frames, animations)
-    from intro_bridge_lights import export_intro_bridge_lights
     export_intro_bridge_lights(SCENE_PATH, RESOURCES, STAGE_LAYERS, cells_by_layer, report, TILE_SIZE,
                                ROOT / "generated/intro_bridge_lights.h")
+    write_room_tiles(ROOT / "generated/intro_room_lights.h", report, room_bounds, room_tiles)
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     # The tile renderer applies the source ambient and bridge lights together.

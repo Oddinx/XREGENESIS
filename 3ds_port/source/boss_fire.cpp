@@ -208,6 +208,7 @@ void fireBossOverrideInput(PlayerInput& input, const Player&)
 	if (s_b.phase == Phase::RunIn)
 	{
 		input = {};
+		input.scripted = true;
 		input.right = 1;
 	}
 }
@@ -221,7 +222,7 @@ bool fireBossLocksControls()
 
 void fireBossLimitPlayer(Player& player)
 {
-	if (s_b.phase >= Phase::Appear && s_b.phase != Phase::Done && player.x < s_b.minPlayerX)
+	if (player.hp > 0 && s_b.phase >= Phase::Appear && s_b.phase != Phase::Done && player.x < s_b.minPlayerX)
 		player.x = s_b.minPlayerX;
 }
 
@@ -232,7 +233,7 @@ bool fireBossStageClear()
 
 void fireBossUpdate(Player& player, float dt, int activeCheckpoint, bool worldFrozen)
 {
-	if (s_b.rematch && player.hp <= 0)
+	if (player.hp <= 0 && s_b.phase != Phase::Fight)
 		return;
 	s_pl = &player;
 	++s_b.phaseTicks;
@@ -354,8 +355,8 @@ void fireBossTraceBuster(BusterSweep& sweep)
 	if (s_b.phase != Phase::Fight)
 		return;
 	if (s_b.visible)
-		sweep.test(s_b.x + HURTBOX.left, s_b.y + HURTBOX.top, s_b.x + HURTBOX.right,
-		           s_b.y + HURTBOX.bottom, BUSTER_FIRE_BOSS, 0, s_b.invuln > 0 || s_b.protect);
+		sweep.testBoss(s_b.x + HURTBOX.left, s_b.y + HURTBOX.top, s_b.x + HURTBOX.right,
+		               s_b.y + HURTBOX.bottom, BUSTER_FIRE_BOSS, 0, s_b.protect, s_b.invuln > 0);
 	for (int i = 0; i < MAX_BABIES; ++i)
 	{
 		const Baby& b = s_babies[i];
@@ -369,10 +370,8 @@ int fireBossBusterHp(int index)
 	return index == 0 ? s_b.hp : s_babies[index - 1].hp;
 }
 
-void fireBossApplyBuster(int index, int damage, WeaponId weapon)
+void fireBossApplyBuster(int index, int damage, WeaponId)
 {
-	/* No weakness is ported yet: Arson Vulpine takes the damage the shot carries. */
-	(void)weapon;
 	audioPlaySfx(SFX_ENEMY_HIT);
 	const int dealt = damage > 1 ? damage : 1;
 	if (index > 0)
@@ -380,9 +379,14 @@ void fireBossApplyBuster(int index, int damage, WeaponId weapon)
 		s_babies[index - 1].hp -= dealt;
 		return;
 	}
+	if (s_b.hp <= 0)
+		return;
 	s_b.hp -= dealt;
-	if (s_b.hp < 0)
+	if (s_b.hp <= 0)
+	{
 		s_b.hp = 0;
+		s_b.defeatedBySaber = weaponsApplyingSaberHit();
+	}
 	s_b.invuln = INVULN_TICKS;
 	cameraShake(2.0f);
 }

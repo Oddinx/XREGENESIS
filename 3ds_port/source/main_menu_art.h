@@ -13,7 +13,6 @@ struct MenuPoint { int x, y; };
 struct MenuImage { int rect, x, y; };
 struct TitleTrail { int x, y, alpha; };
 struct TitleChoice { MenuImage normal, active; };
-struct OptionArt { MenuImage normal, active; int y; };
 struct MenuDust { float x, y, extent, gravity, lifetime; int amount; };
 struct TitleBarKey { float start, end, from, to; };
 struct TitleBar

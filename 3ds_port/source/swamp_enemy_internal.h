@@ -21,7 +21,7 @@ void spawnTombortBolts(float x, float y, int dir);
 
 bool advance(SpriteAnim& anim);
 void drawClip(const SpriteAnim& anim, float x, float y, bool flipX = false,
-              const C2D_ImageTint* tint = nullptr, bool flipY = false);
+              const C2D_ImageTint* tint = nullptr, bool flipY = false, bool snapToPixel = false);
 void smoke(float x, float y, bool flip = false);
 void moveFlying(Enemy& e, float dt, float dx, float dy, float halfW, float halfH);
 

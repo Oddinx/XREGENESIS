@@ -11,6 +11,7 @@ from fractions import Fraction
 from PIL import Image
 
 import audit_godot_stage as godot
+from ambient_palette import dark_water_tint
 import make_stage_assets as stage
 from make_desert_stage_assets import shape_rect
 from make_fire_boss_assets import BossAtlas
@@ -21,6 +22,7 @@ from make_swamp_stage_assets import blocked_spawn, cpp_float, float_row, modulat
 from make_water_stage_assets import bounds, export_texture, instances
 from sigma3_enemy_assets import export_enemies
 from sigma3_gimmick_assets import ELEVATOR, export_gimmicks
+from sprite_lighting import scene_light
 
 RES = stage.RESOURCES
 LEVEL = "scenes/Levels/sigma3_level.tscn"
@@ -484,6 +486,7 @@ constexpr unsigned char SIGMA3_WATER_FOREGROUND_ALPHA = {water_alpha};
 constexpr unsigned char SIGMA3_RAIN_HIT_ALPHA = {rain_hit_alpha};
 constexpr WorldRect SIGMA3_WATER_TINT_BOUNDS = {float_row(water_tint_bounds)};
 constexpr float sigma3WaterTintRgb[3] = {float_row(water_tint_rgb)};
+constexpr float sigma3DarkWaterTintRgb[3] = {float_row(dark_water_tint(water_tint_rgb))};
 constexpr float SIGMA3_WATER_TINT_AMOUNT = {cpp_float(water_tint_amount)};
 constexpr WorldRect SIGMA3_VILE_FALL_RECT = {float_row(vile_fall)};
 constexpr int SIGMA3_FINAL_CHECKPOINT = {len(CHECKPOINT_SPAWNS)};
@@ -542,6 +545,29 @@ def sample_gradient(path):
         gradient = image.convert("RGBA").resize((GRADIENT_SIZE, GRADIENT_SIZE), Image.Resampling.BILINEAR)
         profile = [round((r + g + b) * a / (3 * 255)) for r, g, b, a in gradient.getdata()]
     return size, profile
+
+
+def player_self_profile(path, ambient_level):
+    exts, _, nodes = godot.parse(path)
+    self_light = nodes["PlayerSprite/SelfLight"]
+    mask, (light_x, light_y), sample = scene_light(
+        RES, exts, nodes, self_light.path, energy_offset=ambient_level,
+    )
+    # Approximate the light across the standing body before applying a single sprite tint.
+    box = nodes["CollisionShape2D"]
+    box_x, box_y = godot.world_pos(box, nodes)
+    width, height = rect_sizes(path)[sub_id(box.props["shape"])]
+    hull = nodes["CollisionPolygon2D"]
+    hull_x, hull_y = godot.world_pos(hull, nodes)
+    points = tuple(map(float, hull.props["polygon"].split("(", 1)[1][:-1].split(",")))
+    xs, ys = points[::2], points[1::2]
+    left, right = min(box_x - width / 2, hull_x + min(xs)), max(box_x + width / 2, hull_x + max(xs))
+    top, bottom = min(box_y - height / 2, hull_y + min(ys)), max(box_y + height / 2, hull_y + max(ys))
+    samples = [sample(x + 0.5 - light_x, y + 0.5 - light_y)[0]
+               for x in range(math.floor(left), math.ceil(right))
+               for y in range(math.floor(top), math.ceil(bottom))]
+    sprite_y = godot.vec(nodes["PlayerSprite"], "position")[1] + godot.vec(self_light, "position")[1]
+    return row([cpp_float(sprite_y), cpp_float(sum(samples) / (255 * len(samples))), str(mask)])
 
 
 def export_lights(exts, nodes):
@@ -615,14 +641,21 @@ def export_lights(exts, nodes):
     ambient_energy = float(ambient["energy"])
     assert math.isclose(ambient_energy, AMBIENT_LEVEL, abs_tol=1e-5)
     masks = [nodes[f"Tileset/{layer}"].props.get("light_mask", "1") for layer in LAYERS]
+    receivers = {}
+    receiver_layers = []
+    layer_receivers = []
+    for i, (layer, mask) in enumerate(zip(LAYERS, masks)):
+        profile = (mask, modulation(nodes[f"Tileset/{layer}"]))
+        if profile not in receivers:
+            receivers[profile] = len(receivers)
+            receiver_layers.append(i)
+        layer_receivers.append(receivers[profile])
     gradient_rows = [row(", ".join(map(str, profile[i:i + GRADIENT_SIZE]))
                          for i in range(0, len(profile), GRADIENT_SIZE)) for profile in profiles]
 
     _, _, player = godot.parse(RES / PLAYER)
-    self_light = player["PlayerSprite/SelfLight"]
-    self_energy = float(self_light.props.get("energy", 1)) + ambient_energy
-    self_y = godot.vec(player["PlayerSprite"], "position")[1] + godot.vec(self_light, "position")[1]
-    player_profile = row([cpp_float(self_y), cpp_float(self_energy), self_light.props["range_item_cull_mask"]])
+    player_profile = player_self_profile(RES / PLAYER, AMBIENT_LEVEL)
+    zero_profile = player_self_profile(RES / "scenes/Player/player_zero.tscn", AMBIENT_LEVEL)
 
     back_light = player["PlayerSprite/BackLight"]
     back_energy = float(back_light.props.get("energy", 1)) + ambient_energy
@@ -636,6 +669,8 @@ def export_lights(exts, nodes):
     header("lights", f'''constexpr float SIGMA3_AMBIENT_ENERGY = {cpp_float(ambient_energy)};
 constexpr int SIGMA3_LIGHT_GRADIENT_SIZE = {GRADIENT_SIZE};
 constexpr unsigned sigma3TerrainMasks[] = {row(masks)};
+constexpr int sigma3TerrainReceivers[] = {row(map(str, layer_receivers))};
+constexpr int sigma3TerrainReceiverLayers[] = {row(map(str, receiver_layers))};
 constexpr unsigned char sigma3LightSamples[][SIGMA3_LIGHT_GRADIENT_SIZE * SIGMA3_LIGHT_GRADIENT_SIZE] = {{
 {rows(gradient_rows)}
 }};
@@ -656,6 +691,7 @@ struct Sigma3PlayerLight {{ float y, energy; unsigned mask; }};
 struct Sigma3PlayerBackLight {{ float y, radius, energy; unsigned mask; }};
 constexpr Sigma3DarkLight SIGMA3_DARK_LIGHT = {dark_light_row};
 constexpr Sigma3PlayerLight SIGMA3_PLAYER_SELF_LIGHT = {player_profile};
+constexpr Sigma3PlayerLight SIGMA3_ZERO_SELF_LIGHT = {zero_profile};
 constexpr Sigma3PlayerBackLight SIGMA3_PLAYER_BACK_LIGHT = {player_back_profile};
 ''' + table("Sigma3Light", "sigma3Lights", lights))
     print(f"Sigma 3 lights: {len(lights)} static lights (95 small + 14 large + 7 spot) + 1 DarkLight, ambient energy={ambient_energy}")

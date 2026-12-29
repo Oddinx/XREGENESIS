@@ -71,11 +71,6 @@ bool lightingLoad(StageId id)
 			s_lightCount = lightdata::INTRO_LIGHT_COUNT;
 			s_ambient = lightdata::INTRO_AMBIENT.energy;
 			break;
-		case STAGE_FIRE:
-			s_lights = lightdata::FIRE_LIGHTS;
-			s_lightCount = lightdata::FIRE_LIGHT_COUNT;
-			s_ambient = lightdata::FIRE_AMBIENT.energy;
-			break;
 		case STAGE_SWAMP:
 			s_lights = lightdata::SWAMP_LIGHTS;
 			s_lightCount = lightdata::SWAMP_LIGHT_COUNT;
@@ -313,6 +308,10 @@ constexpr int BEAM_ROWS = (VIEW_HEIGHT + BEAM_TILE - 1) / BEAM_TILE + 2;
 constexpr int BEAM_MASKS = 7; // Stage lights plus the enemy backdrop and world masks.
 struct BeamGrid { unsigned mask; BeamColor samples[BEAM_ROWS * BEAM_COLUMNS]; };
 BeamGrid s_beams[BEAM_MASKS];
+BeamGrid s_staticBeams[BEAM_MASKS];
+BeamGrid* s_beamTarget = s_beams;
+void (*s_staticSubmit)();
+int s_staticLeft, s_staticTop, s_staticCount;
 int s_beamLeft, s_beamTop, s_beamMinX, s_beamMinY, s_beamMaxX, s_beamMaxY, s_beamCount;
 bool s_beamsActive;
 
@@ -344,6 +343,18 @@ bool waterLightsActive()
 	return s_beamsActive;
 }
 
+bool hasWaterLight(unsigned mask)
+{
+	for (const auto& grid : s_beams)
+	{
+		if (!grid.mask)
+			break;
+		if (grid.mask & mask)
+			return true;
+	}
+	return false;
+}
+
 void addWaterLight(float x, float y, float rx, float ry, float angle, const float (&rgb)[3],
                   unsigned mask, const unsigned char* gradient, int width, int height)
 {
@@ -361,10 +372,10 @@ void addWaterLight(float x, float y, float rx, float ry, float angle, const floa
 	const int bottom = std::min(s_beamMaxY, beamTile(y + extentY));
 	if (left > right || top > bottom)
 		return;
-	BeamGrid* grid = s_beams;
-	while (grid != s_beams + BEAM_MASKS && grid->mask && grid->mask != mask)
+	BeamGrid* grid = s_beamTarget;
+	while (grid != s_beamTarget + BEAM_MASKS && grid->mask && grid->mask != mask)
 		++grid;
-	if (grid == s_beams + BEAM_MASKS || mask == 0)
+	if (grid == s_beamTarget + BEAM_MASKS || mask == 0)
 		return;
 	if (!grid->mask)
 	{
@@ -386,6 +397,51 @@ void addWaterLight(float x, float y, float rx, float ry, float angle, const floa
 			for (int channel = 0; channel < 3; ++channel)
 				sample.rgb[channel] += rgb[channel] * strength;
 		}
+}
+
+void addCachedWaterLights(void (*submit)())
+{
+	if (!s_beamsActive)
+		return;
+	if (s_staticSubmit != submit || s_staticLeft != s_beamLeft || s_staticTop != s_beamTop)
+	{
+		const int dynamicCount = s_beamCount;
+		for (auto& grid : s_staticBeams)
+			grid.mask = 0;
+		s_beamTarget = s_staticBeams;
+		s_beamCount = 0;
+		submit();
+		s_staticCount = s_beamCount;
+		s_beamCount = dynamicCount;
+		s_beamTarget = s_beams;
+		s_staticSubmit = submit;
+		s_staticLeft = s_beamLeft;
+		s_staticTop = s_beamTop;
+	}
+	if (s_beamCount + s_staticCount > MAX_DRAWN)
+	{
+		submit();
+		return;
+	}
+	for (const auto& source : s_staticBeams)
+	{
+		if (!source.mask)
+			break;
+		BeamGrid* target = s_beams;
+		while (target != s_beams + BEAM_MASKS && target->mask && target->mask != source.mask)
+			++target;
+		if (target == s_beams + BEAM_MASKS)
+			continue;
+		if (!target->mask)
+		{
+			*target = source;
+			continue;
+		}
+		for (int i = 0; i < BEAM_ROWS * BEAM_COLUMNS; ++i)
+			for (int c = 0; c < 3; ++c)
+				target->samples[i].rgb[c] += source.samples[i].rgb[c];
+	}
+	s_beamCount += s_staticCount;
 }
 
 BeamColor waterBeamVertex(int tileX, int tileY, unsigned mask)

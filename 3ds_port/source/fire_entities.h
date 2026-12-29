@@ -21,7 +21,7 @@ bool feLoad();
 void feExit();
 C2D_Image feImage(int rect);
 
-/* Put every entity back to its authored state (pickups stay collected). */
+/* Restore the stage entities and placed pickups. */
 void feReset(const Player* player = nullptr);
 
 /* Rebuilds the solid list after an enemy changed it (e.g. a Bar Waying dying). */
@@ -49,7 +49,7 @@ void feDrawBack(float offsetX, float offsetY);
 void feDraw(const C2D_Image* images, float offsetX, float offsetY);
 void feDrawDoors(float offsetX, float offsetY);
 void feDrawFlames(float offsetX, float offsetY);
-void feDrawLights(float offsetX, float offsetY, C2D_Image radialLight);
+float feWallLightEnergy();
 
 /* Live solids, combined into the world* queries of props.cpp. */
 bool feColumnSolid(int x, int y0, int y1);

@@ -98,7 +98,7 @@ struct GameState
 	bool debugInvincible;
 	bool debugInfJump;
 	bool debugAllWeapons;     /* grants the eight special weapons for testing */
-	bool debugSwampWeapon;    /* unlocks WEAPON_SWAMP with full energy for testing */
+	bool debugZeroSwap;       /* temporarily enables SELECT to swap X and Zero */
 	bool debugAllChips;       /* grants all virtual chips and waives capsule payments */
 
 	/* GameManager.global_lights_on: the lightmap composed over the world (see lighting.h). */
@@ -106,9 +106,11 @@ struct GameState
 	bool sigma_level_1_complete;
 	bool sigma_level_2_complete;
 	bool sigma_level_3_complete;
-	int totalDeaths;           /* GameManager.total_deaths */
+	int totalDeaths;           /* GameManager.total_deaths; -1 if the imported slot did not track deaths */
 	int hadoukenPlatformCount; /* GameManager.on_hadouken_platform_count */
-	bool gameBeaten, zeroUnlocked;
+	bool gameBeaten;
+	bool zeroUnlocked;         /* unlocked in this slot, independently of the active character */
+	int etankEnergy;           /* reserve shared by X and Zero, displayed in filled rows */
 };
 
 extern GameState gameState;
@@ -119,6 +121,11 @@ constexpr int GAME_SAVE_SLOT_COUNT = 6;
 enum class GameDifficulty : uint8_t { Easy, Normal, Hard, Count };
 enum class GameMode : uint8_t { Standard, Zero, Coop, BossRush, Pvp, Count };
 enum class GameSlotStatus { Empty, Saved, Unreadable };
+
+constexpr bool gameModePlayable(GameMode mode)
+{
+	return mode == GameMode::Standard || mode == GameMode::Zero;
+}
 
 struct GameSlotSummary
 {
@@ -146,6 +153,11 @@ uint32_t gameStateSave();
 GameSaveStatus gameStateSaveStatus(uint32_t ticket);
 uint32_t gameStateSaveRevision();
 
+// Global achievement progress uses the same SD worker independently of slots.
+uint32_t gameStateLoadAchievements();
+uint32_t gameStateSavedAchievements();
+void gameStateQueueAchievements(uint32_t flags);
+
 void gameStateBeginStage();
 void gameStateRestartStage();
 void gameStateDiscardStageClear();
@@ -169,9 +181,17 @@ bool gameStateLoadSlot(int slot);
 bool gameStateCreateSlot(int slot, GameDifficulty difficulty, GameMode mode);
 bool gameStateDeleteSlot(int slot);
 int gameStateActiveSlot();
+bool gameStateIsZeroMode();
+bool gameStateZeroUnlocked();
+bool gameStateZeroAvailable();
+bool gameStateIsZeroActive();
+void gameStateSelectCharacter(bool zero);
+void gameStateResetStageWeapon();
 GameDifficulty gameStateDifficulty();
 GameOptions gameStateOptions();
 bool gameStateSaveOptions(const GameOptions& options);
+void gameStateLoadLanguage();
+bool gameStateSaveLanguage();
 bool gameStateIntroCleared();
 
 /* Lives. gameStateLoseLife returns true on Game Over (lives dropped below 0) and then refills
@@ -185,6 +205,11 @@ bool gameStateHasHeart(int maverick);
 void gameStateCollectHeart(int maverick);
 bool gameStateHasEtank(int maverick);
 void gameStateCollectEtank(int maverick);
+int gameStateEtankCount();
+int gameStateEtankCapacity();
+int gameStateEtankCharge(int index);
+bool gameStateStoreEtankEnergy(int amount);
+int gameStateSpendEtankEnergy(int index, int amount);
 
 /* Chips. */
 bool gameStateHasChip(int chip);
@@ -203,6 +228,8 @@ void gameStateCompleteSigma2();
 bool gameStateSigma3Complete();
 void gameStateCompleteSigma3();
 bool gameStateEverythingCollected();
+bool gameStateArmorAndTanksCollected();
+bool gameStateHasArmorOrTanks();
 
 /* Weapons. */
 inline bool gameStateWeaponUsesAmmo(WeaponId weapon) { return weapon > WEAPON_BUSTER && weapon < WEAPON_COUNT; }
@@ -226,4 +253,3 @@ void gameStateGainAmmo(int amount);
 
 /* Debug toggle of the pause menu: unlocks or locks WEAPON_FIRE with full energy. */
 void gameStateSetDebugAllWeapons(bool enabled);
-void gameStateSetDebugSwampWeapon(bool enabled);

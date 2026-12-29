@@ -4,9 +4,11 @@
 #include <cmath>
 #include <cstdio>
 
+#include "achievements.h"
 #include "audio.h"
 #include "game_state.h"
 #include "game_view.h"
+#include "loc.h"
 #include "sigma4_boss_sprite.h"
 
 namespace {
@@ -19,14 +21,27 @@ struct ResultsPoint { int x, y; };
 struct ResultsGlyph { int rect, x, y, advance; };
 struct ResultsGoal { int time, enemies, damage; };
 
-#include "results_menu_data.h"
-
 constexpr int RESULT_ROWS = 6;
 constexpr int COUNT_ROWS = 4;
+struct LocalizedResults
+{
+	ResultsImage title;
+	ResultsImage stages[STAGE_SIGMA4];
+	ResultsImage labels[RESULT_ROWS + 2];
+	ResultsImage codeNames[6];
+	ResultsImage selected[2];
+	ResultsImage unselected[2];
+	ResultsImage saveStatus[2];
+};
+
+#include "results_menu_data.h"
+
 constexpr int FADE_TICKS = 12;
+constexpr int ALL_RANKS_DELAY_TICKS = 8 * 60 + 30; // results_menu.gd waits 8.5 s.
 constexpr int WEAPON_OBTAIN_TRACK = 10;
 static_assert(STAGE_SIGMA4 == sizeof(resultsGoals) / sizeof(resultsGoals[0]), "Each results stage has scoring goals");
-static_assert(STAGE_SIGMA4 == sizeof(resultsStageNames) / sizeof(resultsStageNames[0]), "Each results stage has a name");
+static_assert(unsigned(LanguageId::Count) == sizeof(resultsLocalized) / sizeof(resultsLocalized[0]),
+              "Each language has results artwork");
 
 Tex3DS_SubTexture s_resultsSub[sizeof(resultsRects) / sizeof(resultsRects[0])];
 Tex3DS_SubTexture s_indicatorSub[sizeof(saveIconRects) / sizeof(saveIconRects[0])];
@@ -58,6 +73,20 @@ void drawNumber(const char* text, ResultsPoint origin)
 		drawImage({ glyph.rect, origin.x + glyph.x, origin.y + glyph.y }, 0.3f);
 		origin.x += glyph.advance;
 	}
+}
+
+void drawLabels(const LocalizedResults& art)
+{
+	drawImage(art.title, 0.2f);
+	drawImage(art.stages[s_stage], 0.3f);
+	for (const auto& label : art.labels)
+		drawImage(label, 0.3f);
+	drawImage(art.codeNames[s_rank], 0.3f);
+	if (s_ticket || (s_saveFailed && !s_retry))
+		drawImage(art.saveStatus[!s_ticket], 0.3f);
+	else
+		drawImage(s_retry ? art.unselected[0] : art.selected[0], 0.3f);
+	drawImage(s_retry ? art.selected[1] : art.unselected[1], 0.3f);
 }
 
 int points(float fraction)
@@ -127,6 +156,8 @@ bool load(StageId stage)
 	s_retry = s_saveFailed = false;
 	s_leaving = Event::None;
 	calculateResults(gameStateStageStats());
+	if (s_rank == 0)
+		achievementsAwardStageRank(stage);
 	audioSetBgm(WEAPON_OBTAIN_TRACK);
 	return true;
 }
@@ -141,6 +172,8 @@ void unload()
 Event update(u32 down, int verticalMove)
 {
 	++s_ticks;
+	if (s_rank == 0 && s_ticks == ALL_RANKS_DELAY_TICKS)
+		achievementsCheckAllRanks();
 	s_atlas.advance(s_arrow);
 	if (s_leaving != Event::None)
 		return ++s_fade >= FADE_TICKS ? s_leaving : Event::None;
@@ -197,21 +230,12 @@ void draw(C3D_RenderTarget* target)
 	               TOP_HEIGHT - VIEW_Y, TOP_WIDTH - VIEW_X);
 	drawBackground();
 	drawImage(resultsFrame[0], 0.1f, true);
-	drawImage(resultsTitle[0], 0.2f, true);
-	drawImage(resultsStageNames[s_stage], 0.3f);
-	for (const auto& label : resultsLabels)
-		drawImage(label, 0.3f);
+	drawLabels(resultsLocalized[unsigned(locGetLanguage())]);
 	for (int i = 0; i < RESULT_ROWS; ++i)
 		drawNumber(s_points[i], resultsPointOrigins[i]);
 	for (int i = 0; i < COUNT_ROWS; ++i)
 		drawNumber(s_counts[i], resultsCountOrigins[i]);
 	drawImage(resultsRanks[s_rank], 0.3f);
-	drawImage(resultsCodeNames[s_rank], 0.3f);
-	if (s_ticket || (s_saveFailed && !s_retry))
-		drawImage(resultsSaveStatus[!s_ticket], 0.3f);
-	else
-		drawImage(s_retry ? resultsUnselected[0] : resultsSelected[0], 0.3f);
-	drawImage(s_retry ? resultsSelected[1] : resultsUnselected[1], 0.3f);
 	const int arrowY = VIEW_CENTER_Y + (s_retry ? 13 : 0);
 	s_atlas.draw(s_arrow, VIEW_CENTER_X, arrowY, false, 0.0f, nullptr, nullptr, 0.3f);
 	s_atlas.draw(s_arrow, VIEW_CENTER_X + resultsRightArrow[0].x - resultsArrowPoses[0].x, arrowY,
@@ -220,6 +244,7 @@ void draw(C3D_RenderTarget* target)
 		C2D_DrawRectSolid(VIEW_X, VIEW_Y, 0.9f, VIEW_WIDTH, VIEW_HEIGHT,
 		                  C2D_Color32(0, 0, 0, 255 * s_fade / FADE_TICKS));
 	saveIndicator::draw();
+	achievementsDrawPopup();
 	C2D_Flush();
 	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	C3D_FrameEnd(0);

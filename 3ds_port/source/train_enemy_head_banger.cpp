@@ -2,12 +2,24 @@
 
 #include "audio.h"
 #include "collision_rect.h"
+#include "game_state.h"
 #include "props.h"
+#include "tex_loader.h"
 #include "train_enemies.h"
 #include "train_enemy_internal.h"
 
 namespace train::enemies {
 namespace {
+
+#include "sigma1_head_banger_lighting.h"
+
+C3D_Tex s_fortressTexture;
+Tex3DS_SubTexture s_fortressSprites[sizeof(litHeadBangerRects) / sizeof(*litHeadBangerRects)];
+static_assert(LIT_SHOOT_LEFT - LIT_IDLE_LEFT == clips[HEAD_BANGER_IDLE].count);
+static_assert(LIT_IDLE_RIGHT - LIT_SHOOT_LEFT == clips[HEAD_BANGER_SHOOT].count);
+static_assert(LIT_SHOOT_RIGHT - LIT_IDLE_RIGHT == clips[HEAD_BANGER_IDLE].count);
+static_assert(sizeof(litHeadBangerSteps) / sizeof(*litHeadBangerSteps) - LIT_SHOOT_RIGHT ==
+              clips[HEAD_BANGER_SHOOT].count);
 
 constexpr WalkerBody BODY = { 7.0f, 34, 0.0f, 0.0f };
 constexpr int CHECK_TICKS = 60;
@@ -110,6 +122,51 @@ void drawBall(const Shot& s, const C2D_Image*, float ox, float oy)
 	                roundf(s.y + oy - sprite.subtex->height * 0.5f), 0.0f);
 }
 
+void drawHeadBanger(const Enemy& e, const EnemyDrawCtx& ctx)
+{
+	const bool right = e.dir > 0;
+	if (!s_fortressTexture.data || !gameState.lightsEnabled)
+	{
+		drawClip(e.anim, ctx.x + HEAD_BANGER_SPRITE_X, ctx.y + HEAD_BANGER_SPRITE_Y, right, ctx.tint);
+		return;
+	}
+	const bool shooting = e.anim.id == HEAD_BANGER_SHOOT;
+	const int start = right ? (shooting ? LIT_SHOOT_RIGHT : LIT_IDLE_RIGHT)
+	                        : (shooting ? LIT_SHOOT_LEFT : LIT_IDLE_LEFT);
+	const auto& step = litHeadBangerSteps[start + e.anim.frame];
+	const C2D_Image sprite = { &s_fortressTexture, &s_fortressSprites[step.rect] };
+	// Each trimmed rect is positioned relative to the same full frame in both clips.
+	const float x = floorf(ctx.x + HEAD_BANGER_SPRITE_X +
+	                      (step.centerX2 - sprite.subtex->width) * 0.5f + 0.5f);
+	const float y = floorf(ctx.y + HEAD_BANGER_SPRITE_Y +
+	                      (step.centerY2 - sprite.subtex->height) * 0.5f + 0.5f);
+	C2D_DrawImageAt(sprite, x, y, 0.0f, ctx.tint);
+}
+
+}
+
+bool loadFortressHeadBangerArt()
+{
+	if (!texLoad("romfs:/sigma_head_banger.t3x", s_fortressTexture, TextureMemory::Ram))
+		return false;
+	for (unsigned i = 0; i < sizeof(litHeadBangerRects) / sizeof(*litHeadBangerRects); ++i)
+	{
+		const auto& r = litHeadBangerRects[i];
+		s_fortressSprites[i] = { static_cast<u16>(r.w), static_cast<u16>(r.h),
+		                        float(r.x) / s_fortressTexture.width, 1.0f - float(r.y) / s_fortressTexture.height,
+		                        float(r.x + r.w) / s_fortressTexture.width,
+		                        1.0f - float(r.y + r.h) / s_fortressTexture.height };
+	}
+	return true;
+}
+
+void unloadFortressHeadBangerArt()
+{
+	if (s_fortressTexture.data)
+	{
+		C3D_TexDelete(&s_fortressTexture);
+		s_fortressTexture.data = nullptr;
+	}
 }
 
 const EnemyDef HEAD_BANGER_DEF = {
@@ -122,9 +179,7 @@ const EnemyDef HEAD_BANGER_DEF = {
 	.update = update,
 	.hurtBox = [](const Enemy& e) { return EnemyHurtBox{ e.x, e.y - 18.0f, 9.0f, 18.0f }; },
 	.debris = [](const Enemy& e) { debris(e.x, e.y - 18.0f, head_bangerDebris); },
-	.draw = [](const Enemy& e, const EnemyDrawCtx& ctx) {
-		drawClip(e.anim, ctx.x, ctx.y - 24.0f, e.dir > 0, ctx.tint);
-	},
+	.draw = drawHeadBanger,
 	.drawMargin = 32.0f,
 	.dropAtSpawn = true,
 	.weakToDesert = true,

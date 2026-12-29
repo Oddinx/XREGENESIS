@@ -497,7 +497,13 @@ def export_lights(exts, nodes):
     self_y = godot.vec(player["PlayerSprite"], "position")[1] + godot.vec(self_light, "position")[1]
     player_profile = row([cpp_float(self_y), cpp_float(self_energy), self_light.props["range_item_cull_mask"]])
 
+    _, _, door = godot.parse(RES / DOOR)
+    _, _, tall_door = godot.parse(RES / TALL_DOOR)
+    door_self = float(door["SelfLight"].props["energy"]) + AMBIENT_LEVEL
+    tall_door_self = float(tall_door["SelfLight"].props["energy"])
     header("lights", f'''constexpr float SIGMA2_AMBIENT_ENERGY = {cpp_float(ambient_energy)};
+constexpr float SIGMA2_DOOR_SELF_ENERGY = {cpp_float(door_self)};
+constexpr float SIGMA2_TALL_DOOR_SELF_ENERGY = {cpp_float(tall_door_self)};
 constexpr int SIGMA2_LIGHT_GRADIENT_SIZE = {GRADIENT_SIZE};
 constexpr unsigned sigma2TerrainMasks[] = {row(masks)};
 constexpr unsigned char sigma2LightSamples[][SIGMA2_LIGHT_GRADIENT_SIZE * SIGMA2_LIGHT_GRADIENT_SIZE] = {{

@@ -24,7 +24,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops
 
-from ambient_palette import bake_ambient
+from ambient_palette import bake_fire_display_curve
 import audit_godot_stage as godot
 import make_stage_assets as m
 from make_lighting_assets import FIRE_SPIKE_LIGHT_GROUP, color, hidden, number
@@ -38,12 +38,9 @@ SPRITES = RES / "assets/sprites/Map/FireLevel"
 # Back to front.  Collision lives on "Mid" only.  Godot z: Back 0, Mid 2,
 # Lava2 3, (player 5), Lava 6, Front 9.
 FIRE_LAYERS = (
-    ("Back",  0xFF, 0xFF, 0xFF),
-    ("Mid",   0x88, 0x88, 0x88),
-    ("Lava2", 0xFF, 0xFF, 0xFF),
-    ("Lava",  0xFF, 0xFF, 0xFF),
-    ("Front", 0x88, 0x88, 0x88),
+    "Back", "Mid", "Lava2", "Lava", "Front",
 )
+FIRE_EMISSIVE_LAYERS = {"Lava", "Lava2"}
 FIRE_FOREGROUND_FIRST = 3  # layers from this index are drawn in front of X
 
 # CameraZones of fire_level.tscn: (activation l,t,r,b), (limits l,t,r,b).
@@ -85,29 +82,21 @@ def _scale_linear(image, factor):
     return Image.merge("RGBA", (r.point(lut), g.point(lut), b.point(lut), a))
 
 
-def _boost_lava(tile):
-    """Apply Godot's Lava PointLight2D (energy 1.5, color 1.0/0.892/0.730) additive boost."""
-    r, g, b, a = tile.split()
-    r = r.point(lambda v: min(255, round(v * 2.40)))
-    g = g.point(lambda v: min(255, round(v * 2.20)))
-    b = b.point(lambda v: min(255, round(v * 1.85)))
-    return Image.merge("RGBA", (r, g, b, a))
-
-
-def _bake_fire_tileset(raw):
-    """Bake Godot Fire Stage lava glow into the tileset sheet.
-
-    Per-layer AmbientLight darkening is applied linearly on the GPU via FIRE_LAYERS
-    (Back/Lava2/Lava at 1.0x, Mid/Front at 0x88 = 0.53x linear), avoiding gamma crush
-    on dark steel Back panels while boosting Lava tiles for Godot's Lava PointLight2D.
-    """
-    baked = raw.copy()
-    ts = m.TILE_SIZE
-    lava_coords = {(ax, ay) for ay in range(17, 21) for ax in range(0, 3)} | {(6, 15), (6, 16), (6, 17)}
-    for ax, ay in lava_coords:
-        box = (ax * ts, ay * ts, (ax + 1) * ts, (ay + 1) * ts)
-        baked.paste(_boost_lava(raw.crop(box)), box[:2])
-    return baked
+def fire_display_tileset(raw):
+    toned = bake_fire_display_curve(raw)
+    size = m.TILE_SIZE
+    for y in range(17, 22):
+        for x in range(7):
+            box = (x * size, y * size, (x + 1) * size, (y + 1) * size)
+            toned.paste(raw.crop(box), box[:2])
+    # The flame and the tube's metal share animated cels in the lower atlas.
+    source, result = raw.load(), toned.load()
+    for y in range(24 * size, raw.height):
+        for x in range(raw.width):
+            r, g, b, a = source[x, y]
+            if a and r > 48 and r > 1.35 * g and r > 1.4 * b:
+                result[x, y] = r, g, b, a
+    return toned
 
 
 def _rgba5551(rgb, alpha):
@@ -143,11 +132,11 @@ def _spike_glow_tile(tile, tile_x, tile_y, lights, gradient, ambient):
     return pixels if visible else None
 
 
-def pack_spike_glow(canvas, pictures, numbers, animated, cells, report):
+def pack_spike_glow(canvas, pictures, numbers, animated, cells, report, ambient_level):
     exts, _, nodes = godot.parse(SCENE)
     mid_mask = int(nodes["Tileset/Mid"].props["light_mask"])
-    mid_layer = next(i for i, (name, *_) in enumerate(FIRE_LAYERS) if name == "Mid")
-    ambient = tuple(c / 255 for c in FIRE_LAYERS[mid_layer][1:])
+    mid_layer = FIRE_LAYERS.index("Mid")
+    ambient = (ambient_level,) * 3
     spikes = [n for n in nodes.values() if n.parent == FIRE_SPIKE_LIGHT_GROUP and not hidden(n, nodes)]
     template = godot.instance_path(spikes[0], exts).removeprefix("res://")
     light_exts, _, light_nodes = godot.parse(RES / template)
@@ -202,7 +191,12 @@ constexpr FireSpikeGlowTile fireSpikeGlowTiles[] = {{
 
 
 def build_tiles(tex3ds):
-    m.STAGE_LAYERS = FIRE_LAYERS
+    _, _, nodes = godot.parse(SCENE)
+    ambient = 1.0 - number(nodes["AmbientLight"], "energy", 1.0)
+    m.STAGE_LAYERS = tuple(
+        (name, *((255 if name in FIRE_EMISSIVE_LAYERS else round(ambient * 255)),) * 3)
+        for name in FIRE_LAYERS
+    )
     # Enable every animated tile declared in fire_level_tileset.tres (lava tubes, lava, panel lights).
     ts_text = TILESET.read_text(encoding="utf-8")
     m.AMBIENT_TILES = {
@@ -210,7 +204,7 @@ def build_tiles(tex3ds):
         for ax, ay in re.findall(r"^(\d+):(\d+)/animation_", ts_text, re.M)
     }
     layers = m.read_scene_layers(SCENE)
-    for name, *_ in FIRE_LAYERS:
+    for name in FIRE_LAYERS:
         if name not in layers:
             raise SystemExit(f"fire scene has no layer {name}")
     # The fire tileset numbers its only source 0; the Tileset class counts from 1.
@@ -218,10 +212,10 @@ def build_tiles(tex3ds):
               for k, v in layers.items()}
     tileset = m.Tileset(TILESET)
     m.BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    lit_tileset_png = m.BUILD_DIR / "fire_tileset_lit.png"
-    with Image.open(tileset.textures[0]) as raw_ts:
-        _bake_fire_tileset(raw_ts.convert("RGBA")).save(lit_tileset_png)
-    tileset.textures[0] = lit_tileset_png
+    toned_sheet = m.BUILD_DIR / "fire_tileset_display.png"
+    with Image.open(tileset.textures[0]) as raw:
+        fire_display_tileset(raw.convert("RGBA")).save(toned_sheet)
+    tileset.textures[0] = toned_sheet
     spawn = m.scene_player_position(SCENE)
     canvas, pictures, numbers, animated, frames, animations = m.build_atlas(layers, tileset)
     if len(pictures) > 2048:
@@ -249,7 +243,7 @@ constexpr StageTileAnimation fireTileAnimations[] = {{
     data, report = m.build_stage(layers, tileset, canvas, numbers, animated, spawn)
     if report["width"] > 1024 or report["height"] > 192 or report["width"] * report["height"] > 1024 * 128:
         raise SystemExit("fire map does not fit the stage buffers")
-    pack_spike_glow(canvas, pictures, numbers, animated, layers, report)
+    pack_spike_glow(canvas, pictures, numbers, animated, layers, report, ambient)
     (m.ROMFS_DIR / "fire_stage.bin").write_bytes(data)
     png = m.BUILD_DIR / "fire_tiles.png"
     m.BUILD_DIR.mkdir(parents=True, exist_ok=True)
@@ -260,6 +254,8 @@ constexpr StageTileAnimation fireTileAnimations[] = {{
 
 
 def build_bg(tex3ds):
+    _, _, nodes = godot.parse(SCENE)
+    ambient = 1.0 - number(nodes["AmbientLight"], "energy", 1.0)
     atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
     anim_atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
     lava_patches = []
@@ -269,7 +265,8 @@ def build_bg(tex3ds):
     with Image.open(SPRITES / "lavaBackground1.png") as lava:
         raw_lava = lava.convert("RGBA")
         lava_frames = [
-            _scale_linear(raw_lava.crop((c * 550, r * 928, (c + 1) * 550, (r + 1) * 928)), 0.52)
+            _scale_linear(bake_fire_display_curve(
+                raw_lava.crop((c * 550, r * 928, (c + 1) * 550, (r + 1) * 928))), ambient)
             for r in range(2) for c in range(3)
         ]
         a = lava_frames[0]
@@ -310,7 +307,7 @@ def build_bg(tex3ds):
             lava_anim_count[fi] = len(lava_patches) - lava_anim_start[fi]
 
     with Image.open(SPRITES / "background1.png") as back:
-        sheet = _scale_linear(back.convert("RGBA"), 0.52)
+        sheet = _scale_linear(bake_fire_display_curve(back.convert("RGBA")), ambient)
         b = sheet.crop((0, 0, 896, 500))                                      # frame 0 of SpriteFrames_dh4tm
         # Crucible tipping/pouring animation lives strictly inside (384, 263, 200x86).
         b_f1 = sheet.crop((896 + 384, 263, 896 + 584, 349))                   # frame 1 (tilting)

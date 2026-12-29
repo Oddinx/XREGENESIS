@@ -19,16 +19,6 @@ int s_checkpoint;
 ShotDef s_shots[SHOT_KIND_COUNT];
 const EnemyDef* s_defs[ENEMY_TYPE_COUNT];
 
-const EnemyDef SMASHER_DEF = [] {
-	EnemyDef def = introEnemy::SMASHER_DEF;
-	def.init = [](Enemy& e, const Player& player) {
-		const int dir = e.dir;
-		introEnemy::SMASHER_DEF.init(e, player);
-		e.dir = dir;
-	};
-	return def;
-}();
-
 bool spawnsEnabled()
 {
 	return s_checkpoint != BOSS_CHECKPOINT;
@@ -53,7 +43,7 @@ const StageEnemySet SET = {
 
 void bindDefs()
 {
-	s_defs[ENEMY_SMASHER] = &SMASHER_DEF;
+	s_defs[ENEMY_SMASHER] = &introEnemy::SMASHER_DEF;
 	s_defs[ENEMY_ICE_JUMPER] = &ICE_JUMPER_DEF;
 	s_defs[ENEMY_WOLF] = &WOLF_DEF;
 	s_defs[ENEMY_WOLF_ICE_BLOCK] = &WOLF_BLOCK_DEF;
@@ -128,16 +118,21 @@ bool advance(SpriteAnim& anim)
 	return animAdvance(anim, clips, steps);
 }
 
-void drawClip(const SpriteAnim& anim, float x, float y, bool flipX, const C2D_ImageTint* tint, C2D_Image litFrame)
+void drawClip(const SpriteAnim& anim, float x, float y, bool flipX, const C2D_ImageTint* tint, C2D_Image litFrame, bool snapToPixel)
 {
 	const auto& step = steps[clips[anim.id].start + anim.frame];
 	if (step.rect < 0)
 		return;
 	const C2D_Image sprite = litFrame.subtex ? litFrame : image(step.rect);
 	const float sx = flipX ? -1.0f : 1.0f;
-	C2D_DrawImageAt(sprite, roundf(x) + (step.centerX2 * sx - sprite.subtex->width) * 0.5f,
-	                roundf(y) + (step.centerY2 - sprite.subtex->height) * 0.5f,
-	                0.0f, tint, sx, 1.0f);
+	float left = roundf(x) + (step.centerX2 * sx - sprite.subtex->width) * 0.5f;
+	float top = roundf(y) + (step.centerY2 - sprite.subtex->height) * 0.5f;
+	if (snapToPixel)
+	{
+		left = floorf(left + 0.5f);
+		top = floorf(top + 0.5f);
+	}
+	C2D_DrawImageAt(sprite, left, top, 0.0f, tint, sx, 1.0f);
 }
 
 void smoke(float x, float y, bool flip)

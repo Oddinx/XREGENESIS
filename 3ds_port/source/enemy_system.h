@@ -36,7 +36,6 @@ struct StageEnemySet
 	bool flameLoop;            // submit the enemy flame volume immediately (Fire)
 	bool (*spawnAllowed)(const EnemySpawn&);
 	float hitFlashBlend;      // zero keeps the stage's existing tint
-	bool trainWeaponHits;     // enable WEAPON_TRAIN through the shared target
 	bool (*drawOverride)(const Enemy& e, const EnemyDrawCtx& ctx); // true if the stage drew the sprite
 	bool (*hitTellyTarget)(BusterSweep& sweep, int damage); // applies a stage target closer than the enemy in the sweep
 };
@@ -64,11 +63,12 @@ void enemiesTraceBuster(BusterSweep& sweep);
 int enemiesBusterHp(int index);
 bool enemiesApplyBuster(const BusterSweep& sweep, int damage, WeaponId weapon);
 void enemiesArmorHit(int index, BusterCharge charge);
+void enemiesSaberGuard(int index);
 
 const EnemyDef& enemyDef(const Enemy& e);
 EnemyHurtBox enemyHurtBox(const Enemy& e);
 bool enemyCanBeHit(const Enemy& e);
 // Returns true when the stage solids must be rebuilt.
 bool enemyHit(Enemy& e, int damage, int part = 0);
-void enemyKill(Enemy& e);
+void enemyKill(Enemy& e, bool showFinalExplosion = true);
 void enemyRetire(Enemy& e);

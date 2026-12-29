@@ -1,7 +1,5 @@
 """Export Sigma 1 Vile Ride Armor boss and Vile flee-sprite art, dialogs, and verified arena anchors."""
 
-import csv
-import json
 import re
 import struct
 import subprocess
@@ -155,14 +153,12 @@ constexpr int VB_DIALOG_DELAY_TICKS = {dialog_delay};"""
 
 def export_dialog(rel_path):
     blocks = dict(sections((SOURCE / rel_path).read_text(encoding="utf-8")))
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        english = {row[0]: row[1] for row in csv.reader(source) if len(row) > 1}
     lines = []
     for key in re.findall(r'SubResource\("([^"]+)"\)', blocks["resource"]):
         block = blocks[f'sub_resource type="Resource" id="{key}"']
         speaker = re.search(r'^speaker = "([^"]+)"', block, re.M)[1]
         text_key = re.search(r'^text = "([^"]+)"', block, re.M)[1]
-        lines.append(({"vile": "DLG_VILE", "x": "DLG_X"}[speaker], json.dumps(english[text_key])))
+        lines.append(({"vile": "DLG_VILE", "x": "DLG_X"}[speaker], f"LocKey::{text_key}"))
     return table_rows(lines)
 
 

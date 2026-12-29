@@ -11,9 +11,11 @@
 #include "audio.h"
 #include "enemy_common.h"
 #include "game_state.h"
+#include "game_view.h"
 #include "gameplay_anims.h"
 #include "pickups.h"
 #include "props.h"
+#include "zero_fx.h"
 
 namespace {
 
@@ -25,10 +27,19 @@ constexpr int PLACED_PICKUP = -1;
 constexpr int EXTRA_LIFE_TICKS = 7 * 60;
 constexpr int EXTRA_LIFE_BLINK_TICKS = 3 * 60;
 constexpr int PICKUP_RISE_TICKS = 12;
+constexpr unsigned DROP_ROLL_RANGE = 1u << 16;
 
 /* GameManager.SMALL_HEALTH_AMOUNT / LARGE_HEALTH_AMOUNT and SMALL_AMMO_AMOUNT /
  * LARGE_AMMO_AMOUNT on normal difficulty (item_pickup.gd). */
 constexpr int PICKUP_AMOUNT[] = { 2, 4, GAME_SMALL_AMMO_AMOUNT, GAME_LARGE_AMMO_AMOUNT };
+struct PickupSize { int w, h; };
+// Keep the port's pickup hitboxes independent of the art's transparent canvas.
+constexpr PickupSize PICKUP_SIZE[] = { {8, 7}, {10, 9}, {8, 8}, {16, 16}, {16, 16} };
+
+// Extra life shares from chance_drop.gd, by difficulty and Buster/special weapon.
+constexpr unsigned EXTRA_LIFE_CHANCE[][2] = { {2, 3}, {2, 2}, {1, 1} };
+static_assert(sizeof(gameplayPickupArt) / sizeof(*gameplayPickupArt) == PICKUP_EXTRA_LIFE + 1,
+              "Every pickup needs art");
 
 /* chance_drop.gd, normal difficulty: out of one hundred, how many rolls drop the small and the
  * large weapon energy.  The port keeps its own health roll, so the
@@ -42,12 +53,13 @@ struct Pickup
 {
 	float x, feet, vy;
 	int ticks;
-	int kind;
+	PickupKind kind;
 	bool grounded;
+	unsigned landedTick;
 };
 
 Pickup s_pickups[MAX_PICKUPS];
-unsigned s_placedTicks;
+unsigned s_pickupTick;
 uint32_t s_dropRandom = 0xA342F731u;
 
 uint32_t nextRandom()
@@ -56,21 +68,13 @@ uint32_t nextRandom()
 	return s_dropRandom;
 }
 
-const GameplayRect& pickupRect(int kind)
-{
-	if (kind >= PICKUP_WEAPON_SMALL)
-		return gameplayRects[gameplayWeaponPickupFrames[kind - PICKUP_WEAPON_SMALL][0]];
-	return gameplayRects[gameplayPickupFrames[kind][0]];
-}
-
-void spawnPickup(float x, float y, int kind)
+void spawnPickup(float x, float y, PickupKind kind)
 {
 	for (Pickup& pickup : s_pickups)
 	{
 		if (pickup.ticks != 0)
 			continue;
-		const GameplayRect& rect = pickupRect(kind);
-		pickup = { x, y + rect.h * 0.5f, 0.0f, PICKUP_LIFE, kind, false };
+		pickup = { x, y + PICKUP_SIZE[kind].h * 0.5f, 0.0f, PICKUP_LIFE, kind, false, 0 };
 		return;
 	}
 }
@@ -97,7 +101,7 @@ void spawnRisingPickup(PickupKind kind, float x, float feet, int ticks)
 		if (pickup.ticks != 0)
 			continue;
 		// ItemBase moves the pickup 15 px up, then lifts it at 80 px/s for 0.2 s.
-		pickup = { x, feet - 15.0f, -80.0f, ticks, kind, false };
+		pickup = { x, feet - 15.0f, -80.0f, ticks, kind, false, 0 };
 		return;
 	}
 }
@@ -107,7 +111,7 @@ void spawnRisingPickup(PickupKind kind, float x, float feet, int ticks)
 void pickupsReset()
 {
 	memset(s_pickups, 0, sizeof(s_pickups));
-	s_placedTicks = 0;
+	s_pickupTick = 0;
 }
 
 void pickupsSpawnPlaced(PickupKind kind, float x, float feet)
@@ -135,16 +139,34 @@ void pickupsTryDrop(float x, float y, bool fromProp)
 		pickupsTryDropPropHealth(x, y);
 	else
 	{
-		const unsigned roll = nextRandom() >> 28;
-		if (roll < 4)
-			spawnPickup(x, y, roll == 0 ? PICKUP_HEALTH_LARGE : PICKUP_HEALTH_SMALL);
+		const unsigned roll = nextRandom() >> 16;
+		const unsigned health = roll >> 12;
+		if (health < 4)
+			spawnPickup(x, y, health == 0 ? PICKUP_HEALTH_LARGE : PICKUP_HEALTH_SMALL);
+		else
+		{
+			const bool special = gameStateWeaponUsesAmmo(gameState.currentWeapon);
+			const unsigned chance = EXTRA_LIFE_CHANCE[unsigned(gameStateDifficulty())][special];
+			if (roll >= DROP_ROLL_RANGE - chance * DROP_ROLL_RANGE / 100)
+				spawnRisingPickup(PICKUP_EXTRA_LIFE, x, y, EXTRA_LIFE_TICKS);
+		}
 	}
 	tryDropWeaponEnergy(x, y);
 }
 
+void pickupsGiveHealth(Player& player, int amount)
+{
+	const int before = player.hp;
+	playerHeal(&player, amount);
+	const int recovered = player.hp - before;
+	gameview::queueHealthRefillSfx(recovered);
+	if (player.hp > 0 && gameStateStoreEtankEnergy(amount - recovered))
+		audioPlaySfx(SFX_ETANK_FILL);
+}
+
 void pickupsUpdate(Player* player, float dt)
 {
-	++s_placedTicks;
+	++s_pickupTick;
 	for (Pickup& pickup : s_pickups)
 	{
 		const bool placed = pickup.ticks == PLACED_PICKUP;
@@ -152,7 +174,7 @@ void pickupsUpdate(Player* player, float dt)
 		if (pickup.ticks == 0 || (!placed && --pickup.ticks == 0))
 			continue;
 
-		if (placed ? s_placedTicks <= PICKUP_RISE_TICKS
+		if (placed ? s_pickupTick <= PICKUP_RISE_TICKS
 		           : life && pickup.ticks >= EXTRA_LIFE_TICKS - PICKUP_RISE_TICKS)
 			pickup.feet += pickup.vy * dt;
 		else if (!pickup.grounded)
@@ -167,16 +189,17 @@ void pickupsUpdate(Player* player, float dt)
 			{
 				nextFeet = (float)worldColumnFloor(column, first);
 				pickup.grounded = true;
+				pickup.landedTick = s_pickupTick;
 				pickup.vy = 0.0f;
 			}
 			pickup.feet = nextFeet;
 		}
 
-		const GameplayRect& rect = pickupRect(life ? PICKUP_WEAPON_LARGE : pickup.kind);
+		const PickupSize& size = PICKUP_SIZE[pickup.kind];
 		if (player->hp > 0 &&
-		    enemyOverlapsPlayer({ pickup.x, pickup.feet - (life ? 7.0f : placed ? 6.0f : rect.h * 0.5f),
-		                          placed || life ? 8.0f : rect.w * 0.5f,
-		                          placed || life ? 8.0f : rect.h * 0.5f }, *player))
+		    enemyOverlapsPlayer({ pickup.x, pickup.feet - (life ? 7.0f : placed ? 6.0f : size.h * 0.5f),
+		                          placed || life ? 8.0f : size.w * 0.5f,
+		                          placed || life ? 8.0f : size.h * 0.5f }, *player))
 		{
 			if (life)
 			{
@@ -190,11 +213,27 @@ void pickupsUpdate(Player* player, float dt)
 			}
 			else
 			{
-				playerHeal(player, PICKUP_AMOUNT[pickup.kind]);
+				pickupsGiveHealth(*player, PICKUP_AMOUNT[pickup.kind]);
 			}
 			pickup.ticks = 0;
 		}
 	}
+}
+
+void pickupsDrawSprite(const C2D_Image* images, PickupKind kind, float x, float feet,
+                       bool flashing, unsigned age)
+{
+	if (kind == PICKUP_EXTRA_LIFE && gameStateIsZeroActive())
+	{
+		zeroFx::drawLifePickup(x, feet, age);
+		return;
+	}
+	const GameplayPickupArt& art = gameplayPickupArt[kind];
+	const int rect = flashing ? art.flashing[(age * art.fps / 60) % art.count] : art.opening;
+	const C2D_Image image = images[rect];
+	if (image.subtex)
+		C2D_DrawImageAt(image, roundf(x - image.subtex->width * 0.5f),
+		                roundf(feet + art.offsetY - image.subtex->height * 0.5f), 0.0f);
 }
 
 static void drawPickups(const C2D_Image* images, C2D_Image extraLife, bool placed, float offsetX, float offsetY)
@@ -203,29 +242,23 @@ static void drawPickups(const C2D_Image* images, C2D_Image extraLife, bool place
 	{
 		const bool life = pickup.kind == PICKUP_EXTRA_LIFE;
 		const int blinkTicks = life ? EXTRA_LIFE_BLINK_TICKS : PICKUP_BLINK_TICKS;
-		if ((pickup.ticks == PLACED_PICKUP || life) != placed || pickup.ticks == 0 ||
+		if ((pickup.ticks == PLACED_PICKUP) != placed || pickup.ticks == 0 ||
 		    (pickup.ticks > 0 && pickup.ticks <= blinkTicks && (pickup.ticks / 6) % 2 == 0) ||
 		    !enemyNearView(pickup.x, pickup.feet, 10.0f))
 			continue;
 
-		C2D_Image image;
-		if (life)
-			image = extraLife;
-		else if (pickup.kind >= PICKUP_WEAPON_SMALL)
+		const float x = pickup.x + offsetX, y = pickup.feet + offsetY;
+		if (life && placed && extraLife.subtex && !gameStateIsZeroActive())
 		{
-			const int frame = ((placed ? s_placedTicks : (unsigned)pickup.ticks) / 12) % 3;
-			image = images[gameplayWeaponPickupFrames[pickup.kind - PICKUP_WEAPON_SMALL][frame]];
+			C2D_DrawImageAt(extraLife, roundf(x - extraLife.subtex->width * 0.5f),
+			                roundf(y - 7.0f - extraLife.subtex->height * 0.5f), 0.0f);
 		}
 		else
 		{
-			image = images[gameplayPickupFrames[pickup.kind][(pickup.ticks / 12) % 2]];
+			const unsigned age = life ? (placed ? s_pickupTick : EXTRA_LIFE_TICKS - pickup.ticks)
+			                          : s_pickupTick - pickup.landedTick;
+			pickupsDrawSprite(images, pickup.kind, x, y, life || pickup.grounded, age);
 		}
-		if (!image.subtex)
-			continue;
-		const float y = placed ? pickup.feet - 7.0f - image.subtex->height * 0.5f
-		                       : pickup.feet - image.subtex->height;
-		C2D_DrawImageAt(image, roundf(pickup.x + offsetX - image.subtex->width * 0.5f),
-		                roundf(y + offsetY), 0.0f);
 	}
 }
 

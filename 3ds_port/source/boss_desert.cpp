@@ -118,7 +118,11 @@ void updateIntro()
 void updateDeath()
 {
 	if (bossDeathActive())
+	{
+		if (subterra.body.id == DSB_DYING_SABER)
+			advance(subterra.body);
 		return;
+	}
 	advance(subterra.body);
 	if (subterra.body.frame >= 2)
 	{
@@ -313,14 +317,8 @@ void updateDialogue()
 void update(Player& player, int checkpoint, float dt, bool worldFrozen)
 {
 	Encounter& b = subterra;
-	if (player.hp <= 0)
-	{
-		b.lowHealthTime = b.lowHealthAlpha = 0.0f;
-		clearBlast();
-		clearShots(false);
-		clearBabies(false);
+	if (player.hp <= 0 && b.phase != Phase::Fight)
 		return;
-	}
 	updateLowHealthPulse(player, dt);
 	if (bossDeathFinished() && b.phase == Phase::Dying)
 	{
@@ -415,9 +413,9 @@ void trace(BusterSweep& sweep)
 	if (hurtable())
 	{
 		const float cy = subterra.y + HURT_Y;
-		sweep.test(subterra.x - HURT_RADIUS, cy - HURT_RADIUS,
-		           subterra.x + HURT_RADIUS, cy + HURT_RADIUS,
-		           BUSTER_DESERT_BOSS, INDEX_BOSS, subterra.invuln > 0);
+		sweep.testBoss(subterra.x - HURT_RADIUS, cy - HURT_RADIUS,
+		               subterra.x + HURT_RADIUS, cy + HURT_RADIUS,
+		               BUSTER_DESERT_BOSS, INDEX_BOSS, false, subterra.invuln > 0);
 	}
 	traceBabies(sweep);
 	traceShots(sweep);
@@ -438,19 +436,7 @@ int shotDamage(int index, const PlayerShot& shot)
 		return shot.kind == SHOT_CHARGE1 || shot.kind == SHOT_CHARGE2 || shot.pierces ? 2 : 1;
 	if (index != INDEX_BOSS)
 		return shot.damage;
-	// desert_boss.gd: weakness_to_air = true (future-proof when WEAPON_AIR is implemented).
-	if (shot.weapon == WEAPON_AIR)
-		return shot.pierces ? 8 : 6;
-	// Non-weakness special weapons (WEAPON_FIRE, WEAPON_SWAMP, WEAPON_SNOW):
-	// boss_base.gd normal: standard_special_shot_damage = 2, charged_special_shot_damage = 3.
-	if (shot.weapon != WEAPON_BUSTER)
-		return shot.pierces ? 3 : 2;
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-		default: return shot.damage > 2 ? 3 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_AIR);
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -469,7 +455,7 @@ void hit(int index, int damage, WeaponId weapon)
 	if (!subterra.hp)
 	{
 		enter(Phase::Dying);
-		animPlay(subterra.body, DSB_DYING);
+		animPlay(subterra.body, weaponsApplyingSaberHit() ? DSB_DYING_SABER : DSB_DYING);
 		subterra.hurtOn = false;
 		clearBlast();
 		subterra.flashActive = false;

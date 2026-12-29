@@ -11,6 +11,7 @@
 #include "enemy_shot.h"
 #include "enemy_system.h"
 #include "game_state.h"
+#include "game_view.h"
 #include "gameplay_anims.h"
 #include "intro_enemy_internal.h"
 #include "stage.h"
@@ -102,11 +103,15 @@ void drawHunterShot(const Shot& shot, const C2D_Image* images, float ox, float o
 
 void drawMissile(const Shot& shot, const C2D_Image* images, float ox, float oy)
 {
-	if (!enemyNearView(shot.x, shot.y, 16.0f))
+	const GameplayAnimId pose = shot.targetVy > 0.0f ? CITY_STORMER_MISSILE_DOWN
+	                            : shot.targetVy < 0.0f ? CITY_STORMER_MISSILE_UP : CITY_STORMER_MISSILE;
+	const C2D_Image image = images[gameplaySteps[gameplayAnims[pose].start].rect];
+	const float left = roundf(shot.x + ox) - image.subtex->width * 0.5f;
+	const float top = roundf(shot.y + oy) - image.subtex->height * 0.5f;
+	if (left >= VIEW_RIGHT || left + image.subtex->width <= VIEW_X ||
+	    top >= VIEW_BOTTOM || top + image.subtex->height <= VIEW_Y)
 		return;
-	float angle = shot.targetVy > 0.0f ? -1.5707963f : shot.targetVy < 0.0f ? 1.5707963f : 0.0f;
-	C2D_DrawImageAtRotated(images[animationStep(shot.anim).rect], roundf(shot.x + ox),
-	                       roundf(shot.y + oy), 0.0f, angle);
+	C2D_DrawImageAt(image, left, top, 0.0f);
 }
 
 void drawDefault(const Enemy& e, const EnemyDrawCtx& ctx, bool flip)
@@ -122,10 +127,19 @@ void drawDefault(const Enemy& e, const EnemyDrawCtx& ctx, bool flip)
 	drawIntroAnimation(ctx.images, anim, ctx.x, ctx.y, flip, ctx.tint);
 }
 
+const EnemyDef INTRO_SMASHER_DEF = [] {
+	EnemyDef def = SMASHER_DEF;
+	def.init = [](Enemy& e, const Player& player) {
+		e.dir = -1;
+		SMASHER_DEF.init(e, player);
+	};
+	return def;
+}();
+
 // Indexed by EnemyType; null for the types this stage never spawns.
 const EnemyDef* const INTRO_DEFS[ENEMY_TYPE_COUNT] = {
 	&PHUNTER_DEF, &SPIKY_DEF, &TELLY_DEF, &BALL_DE_VOUX_DEF,
-	&SMASHER_DEF, &PUSHER_DEF, &CITY_STORMER_DEF, &BIRDY_DEF,
+	&INTRO_SMASHER_DEF, &PUSHER_DEF, &CITY_STORMER_DEF, &BIRDY_DEF,
 	nullptr, nullptr, nullptr, nullptr,
 };
 
@@ -135,6 +149,19 @@ const ShotDef INTRO_SHOTS[SHOT_KIND_COUNT] = {
 	/* METALL  */ {},
 	/* CANNON  */ {},
 };
+
+bool s_introRightSpawned;
+
+bool isIntroRightSpawn(const EnemySpawn& spawn)
+{
+	// intro_level.gd spawns SpawnEnemy3 when the player's origin crosses X = 70.
+	return spawn.type == ENEMY_PHUNTER && spawn.x == 320.0f && spawn.y == -24.0f;
+}
+
+bool allowIntroSpawn(const EnemySpawn& spawn)
+{
+	return !spawn.opening && (s_introRightSpawned || !isIntroRightSpawn(spawn));
+}
 
 const StageEnemySet INTRO_SET = {
 	.spawns = introEnemySpawns,
@@ -150,6 +177,7 @@ const StageEnemySet INTRO_SET = {
 	.hitSfxOnKill = true,
 	.shotsBeforeEnemies = true,
 	.flameLoop = false,
+	.spawnAllowed = allowIntroSpawn,
 };
 
 static_assert(INTRO_ENEMY_COUNT <= MAX_ENEMY_SPAWNS, "raise MAX_ENEMY_SPAWNS");
@@ -202,13 +230,30 @@ void drawIntroAnimation(const C2D_Image* images, const SpriteAnim& anim, float x
 
 void enemiesReset(bool startInIntroRoom)
 {
+	s_introRightSpawned = false;
 	enemySystemBind(INTRO_SET, startInIntroRoom);
 }
 
 void enemiesUpdate(const Player* player, float dt)
 {
-	if (introBound())
-		enemySystemUpdate(*player, dt);
+	if (!introBound())
+		return;
+	if (player->hp > 0)
+	{
+		const float originX = player->x - PLAYER_GODOT_X_OFFSET;
+		const bool opening = originX < 550.0f;
+		const bool right = !s_introRightSpawned && originX > 70.0f;
+		for (int i = 0; (opening || right) && i < INTRO_ENEMY_COUNT; ++i)
+		{
+			const auto& spawn = introEnemySpawns[i];
+			const float dx = player->x - spawn.x, dy = player->y - spawn.y;
+			if (opening && spawn.opening && dx * dx + dy * dy <= 600.0f * 600.0f)
+				enemySystemSpawnMarked(i, *player);
+			if (right && isIntroRightSpawn(spawn))
+				s_introRightSpawned = enemySystemSpawnMarked(i, *player);
+		}
+	}
+	enemySystemUpdate(*player, dt);
 }
 
 void enemiesDamagePlayer(Player* player)

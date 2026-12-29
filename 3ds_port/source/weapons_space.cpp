@@ -12,8 +12,6 @@ namespace {
 
 // Values from standard_space_shot.{tscn,gd}, standard_space_shot2.{tscn,gd}, charged_space_shot.{tscn,gd}.
 constexpr int STANDARD_DAMAGE = 6;
-constexpr int BOSS_DAMAGE = 2;
-constexpr int WEAKNESS_BOSS_DAMAGE = 6;
 constexpr int AMMO_COST = 1;
 constexpr int MAX_SHIELD_DEFLECTS = 8;
 
@@ -186,8 +184,7 @@ bool hitTarget(PlayerShot& shot, float endX, float endY, float halfW, float half
 	if (sweep.target == BUSTER_NO_TARGET)
 		return false;
 
-	const int bossDamage = sweep.target == BUSTER_AIR_BOSS ? WEAKNESS_BOSS_DAMAGE : BOSS_DAMAGE;
-	const bool boss = hitWeaponTarget(shot, sweep, bossDamage, false);
+	const bool boss = hitWeaponTarget(shot, sweep);
 	if (!sweep.armored)
 		audioPlaySfx(boss ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 	const float dx = endX - shot.x;
@@ -389,9 +386,10 @@ bool updateShield(PlayerShot& shot, const Player* player, float dt)
 		}
 	}
 	shot.landTimer += dt;
-	if (shot.landTimer >= SHIELD_AMMO_INTERVAL)
+	const float ammoInterval = gameStateDifficulty() == GameDifficulty::Easy ? 2.5f : SHIELD_AMMO_INTERVAL;
+	if (shot.landTimer >= ammoInterval)
 	{
-		shot.landTimer -= SHIELD_AMMO_INTERVAL;
+		shot.landTimer -= ammoInterval;
 		if (!gameStateSpendWeaponAmmo(WEAPON_SPACE, AMMO_COST))
 		{
 			endShield(shot);

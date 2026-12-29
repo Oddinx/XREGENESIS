@@ -2,6 +2,7 @@
 
 #include "desert_enemy_internal.h"
 #include "game_state.h"
+#include "pickups.h"
 #include "weapons.h"
 
 namespace desert { namespace enemies {
@@ -19,6 +20,7 @@ constexpr int IDLE_ATTACK_FRAME = 24, ATTACK_FIRE_FRAME = 2, ATTACK_END_FRAME = 
 constexpr int TURN_FLIP_FRAME = 3, TURN_ATTACK_FRAME = 6;
 constexpr float MUZZLE_OFFSET_X = -9.0f, MUZZLE_OFFSET_Y = 18.0f;
 constexpr float SEGMENT_DROP = 28.0f;
+constexpr float DEBRIS_BODY_SPACING = 25.0f;
 constexpr float PART_RADIUS = 12.1655245f; // CircleShape2D_6mkw8 in aspis.tscn
 constexpr float SEGMENT_Y[ASPIS_SEGMENT_COUNT] = { -16.0f, -41.0f, -66.0f, -91.0f };
 
@@ -122,6 +124,38 @@ void update(Enemy& e, const Player& player, float)
 	advance(e.anim); // AnimatedSprite2D continues to play outside the attack range.
 }
 
+void spawnFragments(float x, float y, int dir, int largeRect, int largeDir, int smallCount)
+{
+	vfxSpawnDebris(largeRect, x, y, largeDir, DEBRIS_DESERT_ENEMIES);
+	for (int i = 0; i < smallCount; ++i)
+		vfxSpawnDebris(ASPIS_SMALL_DEBRIS_RECT, x, y, i % 2 == 0 ? -dir : dir, DEBRIS_DESERT_ENEMIES);
+}
+
+void explodePart(float x, float y, int dir)
+{
+	spawnFragments(x, y, dir, ASPIS_BODY_DEBRIS_RECT, -dir, 4);
+	enemySpawnSceneExplosion(x, y);
+}
+
+DefeatResult onDefeat(Enemy& e)
+{
+	const auto& aspis = e.scratch.aspis;
+	const float x = e.x - e.dir * aspis.headX;
+	const float y = e.y + e.state * SEGMENT_DROP + aspis.headY;
+	explodePart(x, y, e.dir);
+	spawnFragments(x, y, e.dir, ASPIS_HEAD_DEBRIS_RECT, -e.dir, 4);
+	for (int i = e.state; i < ASPIS_SEGMENT_COUNT; ++i)
+	{
+		if (aspis.segmentHp[i] > 0)
+			spawnFragments(x, y + (i + 1) * DEBRIS_BODY_SPACING, e.dir,
+			               ASPIS_BODY_DEBRIS_RECT, i % 2 == 0 ? -e.dir : e.dir, 2);
+	}
+	pickupsTryDrop(x, y);
+	gameStateRecordEnemyKill();
+	enemyRetire(e);
+	return DEFEAT_DEFERRED;
+}
+
 void damageShotPart(Enemy& e, int part, int damage)
 {
 	if (part == HEAD_PART)
@@ -138,14 +172,17 @@ void damageShotPart(Enemy& e, int part, int damage)
 		return;
 	}
 
-	vfxSpawnExplosion(e.x, e.y + e.state * SEGMENT_DROP + SEGMENT_Y[segment]);
+	explodePart(e.x, e.y + e.state * SEGMENT_DROP + SEGMENT_Y[segment], e.dir);
 	// When a segment breaks, the parts below it slide up in the hitbox order
 	// as the whole enemy sinks. Keep the HP of all surviving segments.
 	for (int i = segment; i > e.state; --i)
 		hp[i] = hp[i - 1];
 	hp[e.state] = 0;
-	if (++e.state == ASPIS_SEGMENT_COUNT)
+	// Godot explodes the head before applying the final 28 px sink.
+	if (e.state == ASPIS_SEGMENT_COUNT - 1)
 		e.hp = 0;
+	else
+		++e.state;
 }
 
 void tracePart(BusterSweep& sweep, int index, int part, float x, float y)
@@ -216,7 +253,7 @@ const EnemyDef ASPIS_DEF = {
 	.hp = ASPIS_HP, .contactDamage = ASPIS_DAMAGE,
 	.init = init, .update = update, .hurtBox = hurtBox,
 	.extraContact = extraContact,
-	.debris = [](const Enemy& e) { debris(e, aspisDebris); },
+	.onDefeat = onDefeat,
 	.draw = draw, .drawMargin = 64.0f,
 	.ignoresDashShotBonus = true, .traceShotParts = traceShotParts, .damageShotPart = damageShotPart,
 };

@@ -1,5 +1,5 @@
+#include <algorithm>
 #include <citro2d.h>
-#include <string.h>
 
 #include "audio.h"
 #include "dialog.h"
@@ -13,14 +13,15 @@ constexpr float CHARS_PER_TICK = 20.0f / 60.0f;
 constexpr int TEXT_SFX_TICKS = 5;
 constexpr int ARROW_VISIBLE_TICKS = 32;
 constexpr int ARROW_CYCLE_TICKS = 44;
-constexpr int MAX_TEXT = 255;
 constexpr u8 ZERO_TICKS[5] = { 1, 7, 7, 3, 7 };
 
 C3D_Tex s_texture;
-Tex3DS_SubTexture s_sub[DLG_RECT_COUNT + 95];
+Tex3DS_SubTexture s_sub[DLG_RECT_COUNT + DIALOG_FONT_LAST - DIALOG_FONT_FIRST + 1];
 C2D_Image s_wolfPortrait[2];
 
 const DialogLine* s_lines;
+const LocDialogPage* s_page;
+unsigned s_pageIndex;
 int s_count, s_line, s_ticks, s_openTicks;
 float s_progress;
 bool s_active, s_finished;
@@ -30,15 +31,9 @@ bool opening()
 	return s_openTicks < DIALOG_FIRST_LINE_TICK;
 }
 
-int lineLength()
-{
-	int n = (int)strlen(s_lines[s_line].text);
-	return n > MAX_TEXT ? MAX_TEXT : n;
-}
-
 bool typing()
 {
-	return s_active && !opening() && (int)s_progress < lineLength();
+	return s_active && !opening() && s_page && int(s_progress) < s_page->characters;
 }
 
 C2D_Image image(int id)
@@ -144,92 +139,175 @@ void drawStretched(int id, float x, float y, float w, float h, float depth)
 	C2D_DrawImage(image(id), &params, nullptr);
 }
 
-constexpr float TEXT_WIDTH = 217.0f;
 constexpr float LINE_HEIGHT = 14.0f;
 
-int glyphAdvance(char c)
+uint32_t nextCodepoint(const char*& text)
 {
-	return c >= DIALOG_FONT_FIRST && c <= DIALOG_FONT_LAST ? DIALOG_GLYPHS[c - DIALOG_FONT_FIRST].advance : 0;
-}
-
-void drawGlyph(char c, float x, float y, u32 color)
-{
-	if (c < DIALOG_FONT_FIRST || c > DIALOG_FONT_LAST)
-		return;
-	const DialogGlyph& g = DIALOG_GLYPHS[c - DIALOG_FONT_FIRST];
-	if (!g.w)
-		return;
-	static C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, color, 1.0f);
-	C2D_DrawImageAt(image(DLG_RECT_COUNT + (c - DIALOG_FONT_FIRST)), x + g.offsetX, y + g.offsetY, 0.33f, &tint);
-}
-
-// Word-wraps the whole line (so typing never re-wraps) and draws the first `shown` characters.
-void drawText(const char* text, int shown, float x0, float y0, u32 color,
-              float portraitX, float portraitY, bool portraitLeft)
-{
-	constexpr float PORTRAIT_GAP = 5.0f;
-	const DialogRect& frame = DIALOG_RECTS[DLG_RECT_FRAME];
-	float rowLeft, rowRight, x;
-	float y = y0;
-	auto startRow = [&]() {
-		rowLeft = 0.0f;
-		rowRight = TEXT_WIDTH;
-		if (y + LINE_HEIGHT > portraitY && y < portraitY + frame.h)
-		{
-			if (portraitLeft)
-				rowLeft = portraitX + frame.w + PORTRAIT_GAP - x0;
-			else
-				rowRight = portraitX - PORTRAIT_GAP - x0;
-		}
-		x = rowLeft;
-	};
-	startRow();
-	for (int i = 0; i < shown;)
+	const auto lead = uint8_t(*text++);
+	if (lead < 0x80)
+		return lead;
+	const int bytes = lead >= 0xC2 && lead <= 0xDF ? 2 :
+	                  lead >= 0xE0 && lead <= 0xEF ? 3 :
+	                  lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+	if (!bytes)
+		return '?';
+	uint32_t code = lead & (0x7Fu >> bytes);
+	const auto* continuation = reinterpret_cast<const uint8_t*>(text);
+	for (int i = 0; i < bytes - 1; ++i)
 	{
-		if (text[i] == '\n')
+		const uint8_t byte = continuation[i];
+		if ((byte & 0xC0) != 0x80)
+			return '?';
+		code = (code << 6) | (byte & 0x3F);
+	}
+	if ((bytes == 3 && code < 0x800) || (bytes == 4 && code < 0x10000) ||
+	    (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF)
+		return '?';
+	text += bytes - 1;
+	return code;
+}
+
+constexpr bool latinGlyph(uint32_t code)
+{
+	return code >= DIALOG_FONT_FIRST && code <= DIALOG_FONT_LAST;
+}
+
+int glyphAdvance(uint32_t code)
+{
+	if (latinGlyph(code))
+		return DIALOG_GLYPHS[code - DIALOG_FONT_FIRST].advance;
+	if (code == '\n')
+		return 0;
+	const auto* glyph = locFindGlyph(code);
+	return glyph ? glyph->advance : DIALOG_GLYPHS['?' - DIALOG_FONT_FIRST].advance;
+}
+
+int drawGlyph(uint32_t code, float x, float y, u32 color, float depth = 0.33f)
+{
+	if (code == '\n')
+		return 0;
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	if (!latinGlyph(code))
+	{
+		if (const auto* glyph = locFindGlyph(code))
 		{
-			y += LINE_HEIGHT;
-			startRow();
-			++i;
-			continue;
+			Tex3DS_SubTexture rect;
+			C2D_DrawImageAt(locGlyphImage(*glyph, rect), x + glyph->offsetX, y + glyph->offsetY, depth, &tint);
+			return glyph->advance;
 		}
-		if (text[i] == ' ')
+		code = '?';
+	}
+	const unsigned index = code - DIALOG_FONT_FIRST;
+	const DialogGlyph& glyph = DIALOG_GLYPHS[index];
+	if (glyph.w)
+		C2D_DrawImageAt(image(DLG_RECT_COUNT + index), x + glyph.offsetX, y + glyph.offsetY, depth, &tint);
+	return glyph.advance;
+}
+
+// Returns one row without copying it or splitting a UTF-8 sequence.
+struct LabelRow { const char* next; int pixels, count, consumed; };
+
+LabelRow labelRow(const char* start, int limit)
+{
+	const char* end = start;
+	const char* space = nullptr;
+	int pixels = 0, count = 0, beforeSpace = 0, countBeforeSpace = 0;
+	while (*end && *end != '\n')
+	{
+		const char* next = end;
+		const uint32_t code = nextCodepoint(next);
+		if (code == ' ')
 		{
-			x += glyphAdvance(' ');
-			++i;
-			continue;
+			space = next;
+			beforeSpace = pixels;
+			countBeforeSpace = count;
 		}
-		int end = i;
-		float width = 0.0f;
-		while (text[end] && text[end] != ' ' && text[end] != '\n')
-			width += glyphAdvance(text[end++]);
-		if (x > rowLeft && x + width > rowRight)
+		const int advance = glyphAdvance(code);
+		if (pixels + advance > limit && end != start)
 		{
-			y += LINE_HEIGHT;
-			startRow();
+			if (space && countBeforeSpace > 0)
+				return { space, beforeSpace, countBeforeSpace, countBeforeSpace + 1 };
+			break;
 		}
-		for (; i < end && i < shown; ++i)
-		{
-			const int advance = glyphAdvance(text[i]);
-			if (x > rowLeft && x + advance > rowRight)
-			{
-				y += LINE_HEIGHT;
-				startRow();
-			}
-			drawGlyph(text[i], x0 + x, y, color);
-			x += advance;
-		}
+		pixels += advance;
+		++count;
+		end = next;
+	}
+	const bool newline = *end == '\n';
+	return { end + newline, pixels, count, count + newline };
+}
+
+}
+
+int dialogLabelWidth(const char* text)
+{
+	int width = 0;
+	while (*text)
+		width += glyphAdvance(nextCodepoint(text));
+	return width;
+}
+
+int dialogLabelLength(const char* text)
+{
+	int count = 0;
+	while (*text)
+	{
+		nextCodepoint(text);
+		++count;
+	}
+	return count;
+}
+
+void dialogDrawLabel(const char* text, int x, int y, float depth, u32 color, int shown)
+{
+	for (int i = 0; *text && (shown < 0 || i < shown); ++i)
+		x += drawGlyph(nextCodepoint(text), x, y, color, depth);
+}
+
+int dialogLabelRows(const char* text, int width)
+{
+	int rows = 0;
+	while (*text)
+	{
+		text = labelRow(text, width).next;
+		++rows;
+	}
+	return rows;
+}
+
+void dialogDrawParagraph(const char* text, int x, int y, int width, int stride, float depth,
+                         u32 color, bool center, int shown)
+{
+	while (*text && shown != 0)
+	{
+		const auto row = labelRow(text, width);
+		const int visible = shown < 0 ? row.count : std::min(shown, row.count);
+		dialogDrawLabel(text, x + (center ? (width - row.pixels) / 2 : 0), y, depth, color, visible);
+		if (shown > 0)
+			shown = std::max(0, shown - row.consumed);
+		text = row.next;
+		y += stride;
 	}
 }
 
+void dialogDrawAchievementPanel(int frame, int x, int y, float depth)
+{
+	const auto& range = dialogPopupFrames[frame];
+	for (int i = range.first; i < range.first + range.count; ++i)
+	{
+		const auto& piece = dialogPopupPieces[i];
+		const auto sprite = image(piece.rect);
+		C2D_DrawImageAt(sprite, x + piece.x, y + piece.y, depth, nullptr,
+		                float(piece.width) / sprite.subtex->width, 1.0f);
+	}
 }
 
 bool dialogLoad()
 {
 	if (!texLoad("romfs:/ui_dialog.t3x", s_texture, TextureMemory::Vram))
 		return false;
-	for (int i = 0; i < DLG_RECT_COUNT + 95; ++i)
+	for (unsigned i = 0; i < sizeof(s_sub) / sizeof(*s_sub); ++i)
 	{
 		const DialogRect r = i < DLG_RECT_COUNT
 			? DIALOG_RECTS[i]
@@ -254,6 +332,8 @@ void dialogReset()
 	s_active = s_finished = false;
 	s_wolfPortrait[0] = s_wolfPortrait[1] = {};
 	s_lines = nullptr;
+	s_page = nullptr;
+	s_pageIndex = 0;
 	s_count = s_line = s_ticks = 0;
 	s_progress = 0.0f;
 	s_openTicks = 0;
@@ -265,6 +345,12 @@ void dialogSetWolfPortrait(C2D_Image idle, C2D_Image talk)
 	s_wolfPortrait[1] = talk;
 }
 
+bool dialogSkipsStory()
+{
+	// GameManager.skip_dialogs() uses the active character in the story modes.
+	return gameStateIsZeroActive();
+}
+
 void dialogStart(const DialogLine* lines, int count, int delayTicks)
 {
 	dialogReset();
@@ -272,12 +358,18 @@ void dialogStart(const DialogLine* lines, int count, int delayTicks)
 		return;
 	s_lines = lines;
 	s_count = count;
+	// Godot emits dialog_ended (or pod_dialog_ended) immediately on this path.
+	s_finished = dialogSkipsStory();
+	if (s_finished)
+		return;
+	s_page = locDialogPage(s_lines[0].key, 0);
 	s_openTicks = -delayTicks;
 	s_active = true;
 }
 
 bool dialogActive() { return s_active; }
 bool dialogFinished() { return s_finished; }
+bool dialogFinished(const DialogLine* lines) { return s_finished && s_lines == lines; }
 bool dialogSpeakerTalking(int speaker)
 {
 	return typing() && s_lines && s_line < s_count && s_lines[s_line].speaker == speaker;
@@ -306,14 +398,20 @@ bool dialogInput(u32 down)
 		return true;
 	if (typing())
 	{
-		s_progress = (float)lineLength();
+		s_progress = float(s_page->characters);
 		return true;
 	}
-	if (++s_line >= s_count)
+	s_page = locDialogPage(s_lines[s_line].key, ++s_pageIndex);
+	if (!s_page)
 	{
-		s_active = false;
-		s_finished = true;
-		return true;
+		if (++s_line >= s_count)
+		{
+			s_active = false;
+			s_finished = true;
+			return true;
+		}
+		s_pageIndex = 0;
+		s_page = locDialogPage(s_lines[s_line].key, 0);
 	}
 	s_progress = 0.0f;
 	s_ticks = 0;
@@ -367,8 +465,16 @@ void dialogDraw(float viewX, float viewY, float viewWidth, float viewHeight)
 				C2D_DrawImageAt(image(layer.rect), portraitX + layer.x2 * 0.5f, portraitY + layer.y2 * 0.5f, 0.31f);
 	C2D_DrawImageAt(image(DLG_RECT_FRAME), fx, fy, 0.32f);
 
-	const int shown = (int)s_progress < lineLength() ? (int)s_progress : lineLength();
-	drawText(line.text, shown, bx + 23.0f, by + 8.0f, speakerColor(line.speaker), fx, fy, portraitLeft);
+	int shown = int(s_progress);
+	const u32 color = speakerColor(line.speaker);
+	if (s_page)
+		for (int row = 0; row < 4 && s_page->rows[row] && shown > 0; ++row)
+		{
+			float x = portraitLeft && row >= 2 ? fx + DIALOG_RECTS[DLG_RECT_FRAME].w + 5 : bx + 23;
+			const char* text = s_page->rows[row];
+			for (; *text && shown > 0; --shown)
+				x += drawGlyph(nextCodepoint(text), x, by + 8 + row * LINE_HEIGHT, color);
+		}
 
 	if (!typing() && s_ticks % ARROW_CYCLE_TICKS < ARROW_VISIBLE_TICKS)
 		C2D_DrawImageAt(image(DLG_RECT_ARROW), bx + bw * 0.5f - 3.0f, by + bh - 8.0f, 0.33f);

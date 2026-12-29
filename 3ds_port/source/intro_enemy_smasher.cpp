@@ -5,6 +5,7 @@
 #include "intro_enemy_internal.h"
 #include "stage.h"
 #include "vfx.h"
+#include "weapons.h"
 
 namespace introEnemy {
 
@@ -15,9 +16,33 @@ constexpr WalkerBody SMASHER_BODY = { 10.0f, 48, 9.0f, 19.0f };
 
 void initSmasher(Enemy& e, const Player&)
 {
-	e.dir = -1;
 	e.anim.id = SMASHER_IDLE;
 	snapWalkerOnSpawn(e, SMASHER_BODY);
+	if (e.grounded)
+		return;
+
+	const float bodyX = e.x - SMASHER_BODY.backwardOffset * e.dir;
+	if (!enemyWalkerSolid(bodyX, e.y + SMASHER_BODY.feetOffset, SMASHER_BODY))
+		return;
+
+	// Godot's move_and_slide recovers from wall overlap at the authored markers.
+	// Find the nearest clear position over solid ground with the facing already set.
+	const int sides[] = { e.dir, -e.dir };
+	for (int distance = 1; distance <= 2 * SMASHER_BODY.halfW; ++distance)
+	{
+		for (int side : sides)
+		{
+			const float x = e.x + distance * side;
+			float y = e.y;
+			enemySnapWalker(x, y, e.grounded, e.dir, SMASHER_BODY);
+			if (e.grounded)
+			{
+				e.x = x;
+				e.y = y;
+				return;
+			}
+		}
+	}
 }
 
 EnemyHurtBox smasherHurtBox(const Enemy& e)
@@ -68,9 +93,9 @@ bool smasherHit(Enemy& e)
 {
 	if (e.hp <= 0)
 	{
-		play(e.anim, SMASHER_DYING);
+		play(e.anim, weaponsApplyingSaberHit() ? SMASHER_DYING_SABER : SMASHER_DYING);
 		e.deathTimer = 78;
-		vfxSpawnExplosion(e.x, e.y - 27.0f);
+		enemySpawnExplosion(e.x, e.y - 27.0f);
 	}
 	else if (e.anim.id == SMASHER_IDLE)
 		play(e.anim, SMASHER_ATTACK);
@@ -108,8 +133,8 @@ void updateSmasherDying(Enemy& enemy, float dt)
 		vfxSpawnDebris(smasherClawRects[dir < 0], enemy.x + 35.0f * dir, enemy.y - 40.0f, dir);
 	}
 	if (enemy.deathTimer % 18 == 0)
-		vfxSpawnExplosion(enemy.x + 18.0f * ((enemy.deathTimer % 36 == 0) ? 1 : -1),
-		                  enemy.y - 27.0f);
+		enemySpawnExplosion(enemy.x + 18.0f * ((enemy.deathTimer % 36 == 0) ? 1 : -1),
+		                    enemy.y - 27.0f);
 }
 
 void updateSmasher(Enemy& enemy, const Player& player, float dt)
@@ -145,7 +170,9 @@ const EnemyDef SMASHER_DEF = {
 	.init = initSmasher, .update = updateSmasher, .updateDying = updateSmasherDying,
 	.hurtBox = smasherHurtBox, .armorBox = smasherArmorBox, .extraContact = smasherExtraContact,
 	.onHit = smasherHit, .onArmorHit = smasherArmorHit, .debris = smasherDebrisFn, .adjustDraw = smasherOffset,
-	.drawMargin = 76.0f, .blinkWhenDying = true
+	.drawMargin = 76.0f, .blinkWhenDying = true,
+	// Godot's Damage area receives the saber. ProtectedArea only monitors bodies.
+	.armorIgnoresSaber = true
 };
 
 } // namespace introEnemy

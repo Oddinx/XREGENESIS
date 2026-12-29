@@ -87,6 +87,7 @@ ANIMATIONS = {
         "idle": "VICTOROID_IDLE", "idleHurt": "VICTOROID_HURT",
         "shootStraight": "VICTOROID_STRAIGHT", "shootDown": "VICTOROID_DOWN",
         "shootStraightHurt": "VICTOROID_STRAIGHT_HURT", "shootDownHurt": "VICTOROID_DOWN_HURT",
+        "saber": "VICTOROID_DYING_SABER",
     },
     "scenes/Enemies/jelly_fish.tscn": {
         "default": "JELLY_RISE", "fall": "JELLY_FALL",

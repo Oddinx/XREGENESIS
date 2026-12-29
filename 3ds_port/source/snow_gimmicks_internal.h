@@ -45,7 +45,7 @@ struct Pillar
 	int spawn;
 	float x, y;
 	int hp, flash, dying, smokeA, smokeB;
-	SpriteAnim light;
+	SpriteAnim light, cut;
 };
 struct Platform
 {

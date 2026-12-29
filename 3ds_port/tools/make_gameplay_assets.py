@@ -12,7 +12,7 @@ from PIL import Image
 import audit_godot_stage as godot
 from ambient_palette import bake_ambient
 from make_stage_assets import find_devkitpro, find_tex3ds
-from sprite_lighting import bake_sprite_frames, scene_light
+from sprite_lighting import bake_broken_part_frames, bake_sprite_frames, scene_light
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +28,7 @@ EXISTING_ENEMIES = {"ENEMY_PHUNTER", "ENEMY_SPIKY", "ENEMY_TELLY"}
 ANIMATIONS = {
     "scenes/Enemies/phunter.tscn": {
         "idle": "PHUNTER_IDLE", "run": "PHUNTER_RUN",
-        "shoot": "PHUNTER_SHOOT", "dying": "PHUNTER_HURT",
+        "shoot": "PHUNTER_SHOOT", "dying": "PHUNTER_HURT", "dyingSaber": "PHUNTER_DYING_SABER",
     },
     "scenes/Enemies/spiky.tscn": {"default": "SPIKY_ROLL", "dying": "SPIKY_DYING"},
     "scenes/Enemies/telly.tscn": {"idle": "TELLY_FLY"},
@@ -43,7 +43,7 @@ EXTRA_ANIMATIONS = {
     "scenes/Enemies/pusher.tscn": {"idle": "PUSHER_WALK"},
     "scenes/Enemies/smasher.tscn": {
         "idle": "SMASHER_IDLE", "smashing": "SMASHER_ATTACK",
-        "vulnerable": "SMASHER_VULNERABLE", "dying": "SMASHER_DYING",
+        "vulnerable": "SMASHER_VULNERABLE", "dying": "SMASHER_DYING", "dyingSaber": "SMASHER_DYING_SABER",
     },
     "scenes/Enemies/city_stormer.tscn": {
         "idle": "CITY_STORMER_IDLE", "straightLowShot": "CITY_STORMER_LOW_SHOT",
@@ -288,13 +288,28 @@ def extract_progression(scene_sections):
     return zones, highway_zone, kill_rects
 
 
-def pack_debris(atlas, enemies, rect_offset=0):
+def enemy_base_debris():
     base = (SOURCE / "scripts/Enemies/enemy_base.gd").read_text(encoding="utf-8")
     burst = base.split("func _create_broken_parts():", 1)[1].split("\nfunc ", 1)[0]
-    parts = re.findall(
+    return re.findall(
         r'_create_broken_part\(global_position \+ Vector2\((-?\d+), (-?\d+)\) '
         r'\+ adjustment_pos, (-?1), (broken_part\d+|"res://[^"]+")\)', burst,
     )
+
+
+def pack_standard_debris(atlas):
+    rows = []
+    for x, y, direction, texture in enemy_base_debris():
+        if texture.startswith('"res://'):
+            with Image.open(SOURCE / texture[7:-1]) as image:
+                rect = atlas.add(image.convert("RGBA"))
+            rows.append((rect, int(x), int(y), int(direction)))
+    assert len(rows) == 6
+    return rows
+
+
+def pack_debris(atlas, enemies, rect_offset=0):
+    parts = [part for part in enemy_base_debris() if part[3].startswith("broken_part")]
     sheets = {}
     for enemy in enemies:
         script = (SOURCE / f"scripts/Enemies/{enemy}.gd").read_text(encoding="utf-8")
@@ -304,7 +319,7 @@ def pack_debris(atlas, enemies, rect_offset=0):
 
         rows = []
         for x, y, direction, source in parts:
-            asset = source[7:-1] if source.startswith('"res://') else textures.get(source)
+            asset = textures.get(source)
             if asset:
                 with Image.open(SOURCE / asset) as image:
                     rect = atlas.add(image.convert("RGBA"))
@@ -334,45 +349,28 @@ def table_rows(rows):
 
 
 def pack_pickup_frames(atlas):
-    small = (
-        "..####..",
-        ".#====#.",
-        "#=o++o=#",
-        "#=++++=#",
-        "#=o++o=#",
-        ".#====#.",
-        "..####..",
-    )
-    large = (
-        "...####...",
-        ".##====##.",
-        "#=oooooo=#",
-        "#=oo++oo=#",
-        "#=++++++=#",
-        "#=oo++oo=#",
-        "#=oooooo=#",
-        ".##====##.",
-        "...####...",
-    )
-    frames = []
-    for rows, shell, core in (
-        (small, (105, 193, 214), (39, 97, 133)),
-        (large, (153, 219, 126), (52, 119, 94)),
-    ):
-        variants = []
-        for glow in ((240, 252, 255), (250, 225, 120)):
-            palette = {
-                ".": (0, 0, 0, 0),
-                "#": (24, 31, 44, 255),
-                "=": (*shell, 255),
-                "o": (*core, 255),
-                "+": (*glow, 255),
-            }
-            image = Image.new("RGBA", (len(rows[0]), len(rows)))
-            image.putdata([palette[pixel] for row in rows for pixel in row])
-            variants.append(atlas.add(image))
-        frames.append(variants)
-    return frames
+    # Same order as PickupKind. Zero's life is already in zero_fx.t3x.
+    rows = []
+    for name in ("small_energy", "large_energy", "weapon_small_energy",
+                 "weapon_large_energy", "extra_life"):
+        path = f"scenes/Items/{name}.tscn"
+        _, _, nodes = godot.parse(SOURCE / path)
+        sprite = nodes["AnimatedSprite2D"]
+        resource = sprite.props["sprite_frames"].split('"')[1]
+        clips = {(resource, "flashing"): "flashing"}
+        if name != "extra_life":
+            clips[(resource, "opening")] = "opening"
+        steps, animations = pack_animations(atlas, {path: clips})
+        frames = {clip: [step[0] for step in steps[start:start + count]]
+                  for clip, start, count, _ in animations}
+        flashing = frames["flashing"]
+        assert len(flashing) in (2, 3) and all(step[0] >= 0 for step in steps), path
+        opening, = frames.get("opening", flashing[:1])
+        scene = (SOURCE / path).read_text(encoding="utf-8")
+        fps = int(float(re.search(r'"name": &"flashing",\s*"speed": ([\d.]+)', scene)[1]))
+        _, y = godot.vec(sprite, "position")
+        rows.append((opening, flashing, fps, round(y)))
+    return rows
 
 
 def pack_item_frames(atlas):
@@ -386,18 +384,6 @@ def pack_item_frames(atlas):
         sheet = src.convert("RGBA")
     # etank.tscn: two 20x19 "flashing" frames.
     rows.append([atlas.add(sheet.crop((i * 20, 0, i * 20 + 20, 19))) for i in range(2)])
-    return rows
-
-
-def pack_weapon_energy_frames(atlas):
-    """Weapon energy pickups (weapon_small_energy.tscn, weapon_large_energy.tscn): the three
-    frames of the "flashing" animation of the small 8x8 capsule and of the large 16x16 one."""
-    rows = []
-    for name, size in (("smallWeaponEnergy", 8), ("largeWeaponEnergy", 16)):
-        with Image.open(SOURCE / f"assets/sprites/Items/{name}.png") as src:
-            sheet = src.convert("RGBA")
-        rows.append([atlas.add(sheet.crop((i * size, 0, i * size + size, size)))
-                     for i in (1, 2, 3)])
     return rows
 
 
@@ -476,9 +462,7 @@ def pack_hud_extras(atlas, steps, animations, hud_frames):
     return pips, digits
 
 
-def intro_ball_lights():
-    """Read Intro's ambient and the Ball De Voux lights that reach its sprite."""
-    exts, _, nodes = godot.parse(SOURCE / "scenes/Enemies/ball_de_voux.tscn")
+def intro_ambient():
     _, _, intro = godot.parse(SOURCE / "scenes/Levels/intro_level.tscn")
     ambient = intro["AmbientLight"]
     assert ambient.props["blend_mode"] == "1"
@@ -487,6 +471,17 @@ def intro_ball_lights():
     ambient_level, = set(map(float, re.findall(
         r'GameManager\.ambient_level = ([\d.]+)\s+TransitionScreen\.transition\("res://scenes/Levels/intro_level\.tscn"',
         menu)))
+    return darkening, ambient_level
+
+
+def intro_ball_lights():
+    """Read Intro's ambient and the Ball De Voux lights that reach its sprite."""
+    darkening, ambient_level = intro_ambient()
+    return (1 - darkening, *ball_lights(ambient_level))
+
+
+def ball_lights(ambient_level):
+    exts, _, nodes = godot.parse(SOURCE / "scenes/Enemies/ball_de_voux.tscn")
     sprite = nodes["AnimatedSprite2D"]
     sprite_mask = int(sprite.props["light_mask"])
     lights = []
@@ -501,10 +496,10 @@ def intro_ball_lights():
         r, g, b, a = map(float, node.props.get("color", "Color(1, 1, 1, 1)")[6:-1].split(","))
         energy = (float(node.props["energy"]) + ambient_level) * a
         lights.append((x, y, scale, gradient, (r * energy, g * energy, b * energy), node.name == "GlowLight"))
-    return 1 - darkening, godot.vec(sprite, "position"), lights
+    return godot.vec(sprite, "position"), lights
 
 
-def light_intro_ball_frame(frame, cx2, cy2, flipped, ambient, sprite_origin, lights):
+def light_ball_frame(frame, cx2, cy2, flipped, ambient, sprite_origin, lights):
     """Keep the frame unflipped so the existing animation renderer can mirror it."""
     width, height = frame.size
     side = -1 if flipped else 1
@@ -542,7 +537,7 @@ def append_intro_ball_appearance(extra, boxes, frames, steps, animations):
             for rect, ticks, cx2, cy2 in steps[start:start + count]:
                 frame = extra.image.crop(boxes[rect])
                 steps.append((len(frames), ticks, cx2, cy2))
-                frames.append(light_intro_ball_frame(frame, cx2, cy2, flip, ambient, sprite_origin, lights))
+                frames.append(light_ball_frame(frame, cx2, cy2, flip, ambient, sprite_origin, lights))
 
 
 def append_train_bomb_appearance(extra, boxes, frames, steps, animations):
@@ -592,9 +587,19 @@ def append_train_bomb_frames(extra, boxes, frames, steps, animations, bomb, phas
             frames.append(lit)
 
 
-def pack_extra_appearance(extra, steps, animations):
+def apply_intro_fragment_light(baked, atlas, fragment_rects, ambient_energy, ambient_level):
+    rects = sorted(fragment_rects)
+    boxes = [(x, y, x + w, y + h) for x, y, w, h in (atlas.rects[i] for i in rects)]
+    frames = bake_broken_part_frames(SOURCE, (atlas.image.crop(box) for box in boxes),
+                                     ambient_energy=ambient_energy, ambient_level=ambient_level)
+    for box, frame in zip(boxes, frames, strict=True):
+        baked.paste(frame, box[:2])
+
+
+def pack_extra_appearance(extra, steps, animations, fragment_rects, ambient_energy, ambient_level):
     # Preserve the original logical indices and colors of the existing extra sprites.
     baked = bake_ambient(extra.image)
+    apply_intro_fragment_light(baked, extra, fragment_rects, ambient_energy, ambient_level)
     boxes = [(x, y, x + w, y + h) for x, y, w, h in extra.rects]
     frames = [baked.crop(box) for box in boxes]
     append_intro_ball_appearance(extra, boxes, frames, steps, animations)
@@ -614,25 +619,38 @@ def main():
     steps, anims = pack_animations(atlas, ANIMATIONS)
     hud_frames = pack_health_frames(atlas, steps, anims)
     pickup_frames = pack_pickup_frames(atlas)
-    weapon_pickup_frames = pack_weapon_energy_frames(atlas)
     heart_frames, chip_frames, etank_frames = pack_item_frames(atlas)
     weapon_bar, weapon_ammo, weapon_icons = pack_weapon_bar(atlas)
     hud_pips, life_digits = pack_hud_extras(atlas, steps, anims, hud_frames)
     debris = pack_debris(atlas, ("phunter", "spiky"))
+    main_fragment_rects = {rect for table in debris.values() for rect, *_ in table}
+    standard_debris = pack_standard_debris(atlas)
+    debris["standardEnemy"] = standard_debris
     extra = Atlas()
     extra_rect_start = len(atlas.rects)
     extra_steps, extra_anims = pack_animations(extra, EXTRA_ANIMATIONS, trim=True)
     missile = SOURCE / "assets/sprites/Enemies/ganseki_carrier/missle.png"
     with Image.open(missile) as image:
-        extra_anims.append(("CITY_STORMER_MISSILE", len(extra_steps), 1, 1))
-        extra_steps.append((extra.add(image.convert("RGBA")), 1, 0, 0))
+        horizontal = image.convert("RGBA")
+        for name, frame in (
+            ("CITY_STORMER_MISSILE", horizontal),
+            ("CITY_STORMER_MISSILE_DOWN", horizontal.transpose(Image.Transpose.ROTATE_90)),
+            ("CITY_STORMER_MISSILE_UP", horizontal.transpose(Image.Transpose.ROTATE_270)),
+        ):
+            extra_anims.append((name, len(extra_steps), 1, 1))
+            extra_steps.append((extra.add(frame), 1, 0, 0))
     extra_enemies = ("ball_de_voux", "pusher", "smasher", "city_stormer", "birdy")
-    debris.update(pack_debris(extra, extra_enemies, extra_rect_start))
+    extra_debris = pack_debris(extra, extra_enemies, extra_rect_start)
+    debris.update(extra_debris)
     smasher_claws = []
     for part in (7, 8):
         with Image.open(SOURCE / f"assets/sprites/Enemies/smasher/BrokenPart{part}.png") as image:
             smasher_claws.append(extra.add(image.convert("RGBA")) + extra_rect_start)
-    bomb_flash_ticks, bomb_fast_ticks = pack_extra_appearance(extra, extra_steps, extra_anims)
+    extra_fragment_rects = {rect - extra_rect_start for table in extra_debris.values() for rect, *_ in table}
+    extra_fragment_rects.update(rect - extra_rect_start for rect in smasher_claws)
+    ambient_energy, ambient_level = intro_ambient()
+    bomb_flash_ticks, bomb_fast_ticks = pack_extra_appearance(
+        extra, extra_steps, extra_anims, extra_fragment_rects, ambient_energy, ambient_level)
     anims.extend((name, start + len(steps), count, loop) for name, start, count, loop in extra_anims)
     steps.extend((i + extra_rect_start if i >= 0 else -1, ticks, x2, y2)
                  for i, ticks, x2, y2 in extra_steps)
@@ -649,7 +667,8 @@ def main():
     # HUD and collectible sprites skip the Intro ambient darkening.
     hud_rects = {rect for row in hud_frames for rect in row}
     hud_rects.update(heart_frames + chip_frames + etank_frames + hud_pips + life_digits)
-    hud_rects.update(weapon_pickup_frames[0] + weapon_pickup_frames[1])
+    for opening, flashing, _, _ in pickup_frames:
+        hud_rects.update([opening, *flashing])
     hud_rects.update(rect for rect in [weapon_bar] + weapon_icons + [r for row in weapon_ammo for r in row]
                      if rect >= 0)
     for name, start, count, _ in anims:
@@ -662,7 +681,8 @@ def main():
             png = Path(directory) / f"{target.stem}.png"
             image = bake_ambient(sheet.image) if sheet is atlas else sheet.image
             if sheet is atlas:
-                for index in hud_rects:
+                apply_intro_fragment_light(image, atlas, main_fragment_rects, ambient_energy, ambient_level)
+                for index in hud_rects | {rect for rect, *_ in standard_debris}:
                     x, y, w, h = atlas.rects[index]
                     image.paste(atlas.image.crop((x, y, x + w, y + h)), (x, y))
             image.save(png)
@@ -673,6 +693,10 @@ def main():
     debris_tables = "\n\n".join(
         f"static const GameplayDebrisPart {name}Debris[] =\n{{\n{table_rows(rows)}\n}};"
         for name, rows in debris.items()
+    )
+    pickup_rows = "\n".join(
+        f"    {{ {opening}, {len(flashing)}, {fps}, {y}, {{ {', '.join(map(str, flashing))} }} }},"
+        for opening, flashing, fps, y in pickup_frames
     )
     (generated / "gameplay_anims.h").write_text(f"""// Generated by tools/make_gameplay_assets.py.
 #pragma once
@@ -717,15 +741,10 @@ static const int gameplayHealthFrames[][{HUD_MAX_HP + 1}] =
 {table_rows(hud_frames)}
 }};
 
-static const int gameplayPickupFrames[][2] =
+struct GameplayPickupArt {{ int opening, count, fps, offsetY, flashing[3]; }};
+static constexpr GameplayPickupArt gameplayPickupArt[] =
 {{
-{table_rows(pickup_frames)}
-}};
-
-// Weapon energy pickups, small and large: 3 flashing frames each.
-static const int gameplayWeaponPickupFrames[][3] =
-{{
-{table_rows(weapon_pickup_frames)}
+{pickup_rows}
 }};
 
 // The weapon bar of the HUD (weapon_bar.tscn): the empty tube, the four frames of an energy pip

@@ -11,6 +11,8 @@ from cutscene_tiles import read_tiles
 from godot_timeline import numbers, read_tracks
 from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import sections, table_rows
+from make_loc_assets import LANGUAGES, LATIN_LANGUAGES, bitmap_advances, read_catalogue, wrap_localized
+from loc_font_assets import LocaleFont
 from make_sigma_boss_assets import floats, resource, scene_resources
 from make_stage_assets import find_devkitpro, find_tex3ds
 from make_swamp_stage_assets import cpp_float
@@ -179,6 +181,7 @@ def make_labels(atlas, exts, nodes, resources):
     raw = (SOURCE / SCENE).read_text(encoding='utf-8')
     labels, parts, body_lines = [], [], {}
     artwork_styles = {}
+    localized_scroll = ''
     for section, values in sections(raw):
         node = re.match(r'node name="([^"]+)" type="Label" parent="(EndingDialog[^\"]*)"', section)
         if not node:
@@ -224,19 +227,37 @@ def make_labels(atlas, exts, nodes, resources):
                     assert not body[slot].strip(), (item, slot)
                     y = body_height * slot
             parts.append(label_line(atlas, font, line, color, shadow, local_x, y, width if centered else 0, han_font))
-        labels.append((group, first, len(parts)))
+        key = 'endingScroll' if path == SCROLL else title_keys.get(item)
+        if path == SCROLL:
+            localized_scroll = scroll_rows(width, (len(lines) - 1) * height)
+        rgba = int.from_bytes(bytes(color), 'little')
+        caption = ("LocKey::" + (key or 'Count'), round(local_x), parts[first][2], width,
+                   'true' if centered else 'false', f'0x{rgba:08X}u')
+        labels.append((group, first, len(parts), caption))
     first = len(parts)
     font, width, _, shadow = artwork_styles['credits6/Title']
     parts.append(label_line(atlas, font, '- 3DS PORT -', (244, 119, 184, 255), shadow, 0, 0, width))
     font, width, _, shadow = artwork_styles['credits6/Name']
     parts.append(label_line(atlas, font, '-Oddinx-', (255, 255, 255, 255), shadow, 0, 32, width))
-    labels.append((PORT_CREDIT, first, len(parts)))
+    labels.append((PORT_CREDIT, first, len(parts), ('LocKey::Count', 0, 0, 0, 'false', 0)))
     dialog = (SOURCE / 'scripts/Cutscenes/Dialogs/Credits/credits_zero.tres').read_text(encoding='utf-8')
-    lines = [('DLG_ZERO', json.dumps(translations[key], ensure_ascii=False)) for key in re.findall(r'text = "([^\"]+)"', dialog)]
+    lines = [('DLG_ZERO', f"LocKey::{key}") for key in re.findall(r'text = "([^\"]+)"', dialog)]
     bottoms = {}
-    for group, first, last in labels:
+    for group, first, last, _ in labels:
         bottoms[group] = max(bottoms.get(group, 0), *(y + atlas.images[rect].height for rect, _, y in parts[first:last]))
-    return table('EndingTile endingText[]', parts) + table('DialogLine endingZeroDialog[]', lines), labels, bottoms
+    art = table('EndingTile endingText[]', parts) + table('DialogLine endingZeroDialog[]', lines)
+    return art + localized_scroll, labels, bottoms
+
+
+def scroll_rows(width, height):
+    rows, ranges = [], []
+    for lang, text in zip(LANGUAGES, read_catalogue()['endingScroll']):
+        font = bitmap_advances() if lang in LATIN_LANGUAGES else LocaleFont(lang)
+        wrapped = wrap_localized(text, lang, font, (width,))
+        ranges.append((len(rows), len(rows) + len(wrapped)))
+        rows.extend((json.dumps(line), round(index * height / max(1, len(wrapped) - 1)))
+                    for index, line in enumerate(wrapped))
+    return table('EndingScrollRow endingScrollRows[]', rows) + table('EndingScrollRange endingScrollRanges[]', ranges)
 
 
 def timelines(tracks, events, labels, bottoms):
@@ -285,13 +306,14 @@ def timelines(tracks, events, labels, bottoms):
                     zip(teleport.times, teleport.values) if t < teleport.times[-1]))
     output += table('EndingKey endingValleyTint[]', (map(cpp_float, (t, value[0], value[3], ease)) for t, value, ease in
         zip(tracks['../Valley:modulate'].times, tracks['../Valley:modulate'].values, tracks['../Valley:modulate'].transitions)))
-    groups = sorted(set(group for group, _, _ in labels))
+    groups = sorted(set(group for group, _, _, _ in labels))
     for group in groups:
         output += motion('ending_' + group, '../EndingDialog/' + group + ':position')
     output += table('EndingLabel endingLabels[]', ((f'ending_{group}', f'endingCount(ending_{group})', first, last,
-                                                    'true' if group == 'credits9' else 'false') for group, first, last in labels))
+                                                    *caption) for group, first, last, caption in labels))
     for method, name in (('_play_music', 'endingMusic'), ('_fade_music', 'endingMusicOut'),
                          ('_stop_explosion_sfx', 'endingBlast'),
+                         ('_check_purist_achievement', 'endingPurist'),
                          ('_play_kneel_anim', 'endingKneel'), ('_start_zero_run', 'endingZeroRun'), ('_zero_message', 'endingFinish')):
         time, = [t for t, m in events if m == method]
         output += f'constexpr int {name} = {round(time * 60)};\n'

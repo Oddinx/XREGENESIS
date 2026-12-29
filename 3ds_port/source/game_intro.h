@@ -4,7 +4,7 @@
 
 namespace gameIntro {
 
-bool load();
+bool load(C3D_RenderTarget* bottom);
 void unload();
 void update(u32 down, float dt);
 bool draw(C3D_RenderTarget* target);

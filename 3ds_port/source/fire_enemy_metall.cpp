@@ -123,10 +123,8 @@ bool metallProtected(const Enemy& e)
 	return !vuln;
 }
 
-void exposeSwampMetall(Enemy& e, BusterCharge charge)
+void exposeMetall(Enemy& e)
 {
-	if (charge == BusterCharge::None)
-		return;
 	if (!e.state)
 	{
 		const int smoke = vfxFindAnim("dashSmoke");
@@ -154,15 +152,20 @@ const EnemyDef METALL_DEF = {
 	.init = [](Enemy& e, const Player&) { initMetall(e, METALL_BODY); },
 	.update = [](Enemy& e, const Player& player, float dt) { updateMetall(e, player, dt, METALL_BODY); },
 	.hurtBox = metallHurtBox,
-	.bodyArmored = metallProtected, .debris = metallDebris, .draw = drawMetall,
-	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -10.0f
+	.bodyArmored = metallProtected,
+	.onArmorHit = [](Enemy& e, BusterCharge charge) {
+		if (charge != BusterCharge::None)
+			exposeMetall(e);
+	},
+	.debris = metallDebris, .draw = drawMetall,
+	.drawMargin = FIRE_DRAW_MARGIN, .explosionDy = -10.0f,
+	.onSaberGuard = exposeMetall,
 };
 
 const EnemyDef SWAMP_METALL_DEF = [] {
 	EnemyDef def = METALL_DEF;
 	def.init = [](Enemy& e, const Player&) { initMetall(e, SWAMP_METALL_BODY); };
 	def.update = [](Enemy& e, const Player& player, float dt) { updateMetall(e, player, dt, SWAMP_METALL_BODY); };
-	def.onArmorHit = exposeSwampMetall;
 	def.debris = [](const Enemy& e) {
 		if (enemyNearView(e.x, e.y, 32.0f))
 			enemySpawnDebrisParts(e.x, e.y, feMetallDebris, DEBRIS_FIRE_ENTITIES);

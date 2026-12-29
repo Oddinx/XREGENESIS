@@ -4,7 +4,7 @@
 
 namespace mainMenu {
 
-enum class Event { None, Play, Options, Slots, Quit };
+enum class Event { None, Play, Options, Achievements, Slots, Quit };
 
 bool load(bool continuing);
 void resume();

@@ -13,6 +13,7 @@
 #include "swamp_enemies.h"
 #include "swamp_gimmicks.h"
 #include "swamp_progression.h"
+#include "stage_intro_dialog.h"
 
 namespace swamp {
 namespace {
@@ -33,8 +34,7 @@ struct Door
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
 SpriteAnim s_lifeAnim;
-int s_introDelay;
-bool s_introSeen;
+StageIntroDialog s_introDialog(swampIntroLines);
 bool s_corridorWallActive;
 unsigned s_rainTicks;
 
@@ -71,7 +71,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(swampCameraZones, sizeof(swampCameraZones) / sizeof(swampCameraZones[0]));
-	s_introSeen = false;
+	s_introDialog.reset();
 	setupDraw();
 }
 
@@ -107,7 +107,7 @@ void afterReset(int checkpoint)
 		pickupsSpawnPlaced(pickup.kind, pickup.x, pickup.y);
 	s_lifeAnim = { SWAMP_LIFE_FLASHING, 0, 0 };
 	s_rainTicks = 0;
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_SWAMP) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_SWAMP), INTRO_DELAY_TICKS);
 	audioSetBgm(BGM_TRACK);
 }
 
@@ -118,7 +118,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -128,12 +128,9 @@ bool doorActive(int* direction, bool* walking)
 
 void updatePrePlayer(Player& player, float dt, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(swampIntroLines, sizeof(swampIntroLines) / sizeof(swampIntroLines[0]));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (dialogFinished())
-		s_introSeen = true;
 
 	gimmicks::stepBodies(player, dt);
 	for (int i = 0; i < DOOR_COUNT; ++i)

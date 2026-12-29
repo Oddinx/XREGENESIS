@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Export the Snow Stage traversal, artwork and progression from the Godot scene."""
 
-import csv
 import json
 import math
 import re
@@ -13,11 +12,12 @@ from PIL import Image
 import audit_godot_stage as godot
 from box_assets import pack_box_hit_clip
 import make_stage_assets as stage
-from make_fire_entities_assets import FitAtlas
+from make_fire_boss_assets import BossAtlas
 from make_gameplay_assets import Atlas, pack_animations, sections, table_rows
 from make_swamp_stage_assets import (blocked_spawn, centered_rect, cpp_float, float_row, modulation,
                                      row, rows, sub_id)
-from ride_armor_assets import RIDE_ARMOR_CLIPS, RIDE_ARMOR_SCENE
+from ride_armor_assets import RIDE_ARMOR_CLIPS, RIDE_ARMOR_SCENE, pack_ride_pilot
+from sprite_lighting import bake_sprite_frames, scene_light, terrain_light_header
 
 RES = stage.RESOURCES
 SCENE = RES / "scenes/Levels/snow_level.tscn"
@@ -34,6 +34,9 @@ LAYERS = ("Back2", "Back", "Mid", "Front2", "Front")
 PLAYER_ORIGIN_X = 19  # Godot's standing shape is 19 pixels right of the node.
 PARALLAX = ("Background3", "Background2", "Background1", "Foreground")
 HEART_SPAWN, ETANK_SPAWN = "SpawnPoints/SpawnPoint63", "SpawnPoints/SpawnPoint62"
+# The port applies these local lights as a uniform tint across each body.
+# Reduce their averaged contribution while retaining Snow's ambient light.
+BODY_LIGHT_STRENGTH = 0.5
 
 
 def rect_sizes(path):
@@ -60,7 +63,55 @@ def export_texture(tex3ds, name, canvas):
     print(f"Snow {name}: {canvas.width}x{canvas.height}, {canvas.width * canvas.height * 2 // 1024} KiB RGBA5551")
 
 
-def build_tiles(tex3ds, nodes):
+def entry_ambient():
+    selection = (RES / "scripts/Menu/stage_select.gd").read_text(encoding="utf-8")
+    energy, = re.findall(r'ambient_level = ([\d.]+)\s+if GameManager\.snow_level_complete:', selection)
+    return float(energy)
+
+
+def player_brightness(base):
+    """Average each character's SelfLight over the standing body for a sprite tint."""
+    energy = entry_ambient()
+    brightness = []
+    for filename in ("player.tscn", "player_zero.tscn"):
+        path = RES / "scenes/Player" / filename
+        exts, _, nodes = godot.parse(path)
+        mask, (lx, ly), sample = scene_light(
+            RES, exts, nodes, "PlayerSprite/SelfLight", energy_offset=energy)
+        assert mask & int(nodes["PlayerSprite"].props["light_mask"])
+        body = nodes["CollisionShape2D"]
+        x, y = godot.world_pos(body, nodes)
+        width, height = rect_sizes(path)[sub_id(body.props["shape"])]
+        _, feet = godot.world_pos(nodes["CollisionPolygon2D"], nodes)
+        polygon = nodes["CollisionPolygon2D"].props["polygon"]
+        coordinates = polygon.removeprefix("PackedVector2Array(").removesuffix(")").split(",")
+        bottom = feet + max(map(float, coordinates[1::2]))
+        top = y - height / 2
+        grid = tuple((i + 0.5) / 5 for i in range(5))
+        average = sum(sample(x + width * (u - 0.5) - lx, top + (bottom - top) * v - ly)[0]
+                      for u in grid for v in grid) / len(grid)**2
+        brightness.append(min(255, round(base + average * BODY_LIGHT_STRENGTH)))
+    return brightness
+
+
+def export_tile_lighting(exts, nodes, cells, report):
+    ambient = nodes["AmbientLight"].props
+    assert ambient["blend_mode"] == "1"
+    base = round(255 * (1 - float(ambient["energy"])))
+    masks = {name: int(nodes[f"Tileset/{name}"].props.get("light_mask", 1)) for name in LAYERS}
+    lights = (
+        (light, RES / godot.res_path(light.props["texture"], exts), godot.world_pos(light, nodes))
+        for light in nodes.values()
+        if light.parent == "FX" and light.type == "PointLight2D"
+        and light.props.get("enabled") != "false" and light.props.get("visible") != "false"
+    )
+    header = terrain_light_header("snow", base, masks, lights, nodes, cells, report, stage.TILE_SIZE)
+    x, zero = player_brightness(base)
+    write_header("tile_lights", header + f"\nconstexpr unsigned char SNOW_X_BRIGHTNESS = {x};\n"
+                 f"constexpr unsigned char SNOW_ZERO_BRIGHTNESS = {zero};\n")
+
+
+def build_tiles(tex3ds, exts, nodes):
     tileset = stage.Tileset(RES / "resources/Tilesets/snow_level_tileset.tres")
     text = (RES / "resources/Tilesets/snow_level_tileset.tres").read_text(encoding="utf-8")
     source, = re.findall(r"^sources/(\d+) =", text, re.M)
@@ -104,6 +155,7 @@ constexpr StageTileAnimation snowTileAnimations[] = {{
 ''')
     print(f"Snow map: {report['width']}x{report['height']}, {len(pictures)} tiles, "
           f"{report['shapes']} collision shapes, {len(animations)} animation slots")
+    export_tile_lighting(exts, nodes, cells, report)
     return data, report, spawn
 
 
@@ -454,6 +506,7 @@ GIMMICK_SCENES = {
     "scenes/Objects/breaking_ice.tscn": {"default": "ICE_BREAK"},
     "scenes/Enemies/ice_pillar.tscn": {("SpriteFrames_je88h", "default"): "PILLAR",
                                        ("SpriteFrames_je88h", "damaged"): "PILLAR_DAMAGED",
+                                       ("SpriteFrames_je88h", "damagedSaber"): "PILLAR_DAMAGED_SABER",
                                        ("SpriteFrames_gslv2", "default"): "PILLAR_LIGHT"},
     "scenes/Enemies/ice_spike_platform.tscn": {"default": "PLATFORM"},
     "scenes/Objects/large_box.tscn": {"default": "BOX"},
@@ -543,14 +596,12 @@ def export_dialog():
     path = RES / "scripts/Cutscenes/Dialogs/Snow_Level/level_intro.tres"
     blocks = dict(sections(path.read_text(encoding="utf-8")))
     ids = re.search(r"^lines = \[(.+)\]$", blocks["resource"], re.M)[1]
-    with (RES / "translations/translations.csv").open(encoding="utf-8-sig", newline="") as source:
-        translations = {line[0]: line[1] for line in csv.reader(source) if len(line) > 1}
     lines = []
     for id_ in re.findall(r'SubResource\("([^"]+)"\)', ids):
         body = blocks[f'sub_resource type="Resource" id="{id_}"']
         speaker = re.search(r'^speaker = "([^"]+)"', body, re.M)[1]
         key = re.search(r'^text = "([^"]+)"', body, re.M)[1]
-        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], json.dumps(translations[key])]))
+        lines.append(row([{"zero": "DLG_ZERO", "x": "DLG_X"}[speaker], f"LocKey::{key}"]))
     write_header("dialog", f'''#include "../source/dialog.h"
 
 constexpr DialogLine snowIntroLines[] = {{
@@ -595,7 +646,7 @@ SNOW_ENEMY_SCENES = {
     "scenes/Enemies/ice_jumper.tscn": {"idle": "ICE_JUMPER_IDLE", "land": "ICE_JUMPER_LAND",
                                        "startJump": "ICE_JUMPER_START"},
     "scenes/Enemies/wolf.tscn": {"idle": "WOLF_IDLE", "roar": "WOLF_ROAR", "throw": "WOLF_THROW",
-                                 "dying": "WOLF_DYING"},
+                                 "dying": "WOLF_DYING", "dyingSaber": "WOLF_DYING_SABER"},
     "scenes/Enemies/stork.tscn": {("SpriteFrames_uith3", "default"): "STORK_BODY",
                                   ("SpriteFrames_j5ufl", "default"): "STORK_JETS"},
     "scenes/Enemies/frost_raven.tscn": {"default": "RAVEN_FLY", "shooting": "RAVEN_SHOOT"},
@@ -610,13 +661,57 @@ SNOW_ENEMY_SCENES = {
 SNOW_DEBRIS_SCRIPTS = (("ice_jumper", "ice_jumper"), ("wolf", "wolf"), ("stork", "stork"),
                        ("frost_raven", "frost_raven"), ("frost_hoganmer", "flame_hoganmer"))
 
-def export_enemy_atlas(tex3ds):
-    atlas = FitAtlas(511, 1023)
+def ride_armor_tint(ambient, entry):
+    path = RES / RIDE_ARMOR_SCENE
+    exts, _, nodes = godot.parse(path)
+    lights = [scene_light(RES, exts, nodes, name, energy_offset=entry) for name in ("SelfLight", "GlowLight")]
+    body = nodes["CollisionShape2D"]
+    x, y = godot.world_pos(body, nodes)
+    shape_id = sub_id(body.props["shape"])
+    shape_text, = (body for name, body in sections(path.read_text(encoding="utf-8"))
+                   if name.startswith('sub_resource type="CapsuleShape2D"') and f'id="{shape_id}"' in name)
+    shape = dict(re.findall(r"^(radius|height) = ([\d.]+)$", shape_text, re.M))
+    width, height = 2 * float(shape["radius"]), float(shape["height"])
+    grid = tuple((i + 0.5) / 5 - 0.5 for i in range(5))
+    samples = [sample(x + width * u - lx, y + height * v - ly)
+               for _, (lx, ly), sample in lights for u in grid for v in grid]
+    base = 255 * (1 - ambient)
+    averages = [sum(rgb[channel] for rgb in samples) / len(grid)**2 for channel in range(3)]
+    return [min(255, round(base + average * BODY_LIGHT_STRENGTH)) for average in averages]
+
+
+def export_enemy_atlas(tex3ds, snow_nodes):
+    atlas = BossAtlas(512, 1024)
     steps, clips = pack_animations(atlas, SNOW_ENEMY_SCENES, trim=True)
-    ride_steps = [(start, count) for name, start, count, _ in clips if name in RIDE_ARMOR_CLIPS.values()]
-    ride_step_start = ride_steps[0][0]
-    ride_step_end = ride_steps[-1][0] + ride_steps[-1][1]
-    assert ride_step_end - ride_step_start == sum(count for _, count in ride_steps)
+    wolf_scene = "scenes/Enemies/wolf.tscn"
+    wolf_clips = SNOW_ENEMY_SCENES[wolf_scene]
+    _, _, fortress = godot.parse(RES / "scenes/Levels/sigma2_level.tscn")
+    fortress_ambient = float(fortress["AmbientLight"].props["energy"])
+    snow_ambient = float(snow_nodes["AmbientLight"].props["energy"])
+    snow_entry = entry_ambient()
+    exts, _, wolf = godot.parse(RES / wolf_scene)
+    wolf_start = next(start for name, start, _, _ in clips if name in wolf_clips.values())
+
+    def pack_lit_wolf(ambient, entry):
+        # EnemyBase adds the entry ambient. Wolf applies its own offsets after super._ready().
+        lights = (
+            scene_light(RES, exts, wolf, "SelfLight", energy_offset=entry + max(entry - 0.1, 0)),
+            scene_light(RES, exts, wolf, "GlowLight", energy_offset=2 * entry),
+        )
+
+        def light_wolf(_scene, _key, _index, frame):
+            return next(bake_sprite_frames((frame,), wolf, "AnimatedSprite2D", lights, ambient_energy=ambient))
+
+        lit_steps, lit_clips = pack_animations(atlas, {wolf_scene: wolf_clips}, trim=True, transform=light_wolf)
+        for name, start, count, loop in lit_clips:
+            assert (name, start + wolf_start, count, loop) in clips
+        assert [step[1:] for step in lit_steps] == [step[1:] for step in steps[wolf_start:wolf_start + len(lit_steps)]]
+        return ", ".join(str(step[0]) for step in lit_steps)
+
+    sigma2_wolf = pack_lit_wolf(fortress_ambient, fortress_ambient)
+    snow_wolf = pack_lit_wolf(snow_ambient, snow_entry)
+    ride_pilot = pack_ride_pilot(atlas, RES, RIDE_ARMOR_SCENE, RIDE_ARMOR_CLIPS, clips)
+    ride_tint = ride_armor_tint(snow_ambient, snow_entry)
 
     def sprite(path):
         with Image.open(RES / path) as src:
@@ -627,6 +722,13 @@ def export_enemy_atlas(tex3ds):
         script = (RES / f"scripts/Enemies/{script_name}.gd").read_text(encoding="utf-8")
         parts = re.findall(r'broken_part\d+ = "res://([^"]+)"', script)
         data.append((name, [(sprite(path), 0, -10, 1 if i % 2 == 0 else -1) for i, path in enumerate(parts)]))
+    ride_script = (RES / "scripts/Player/ride_armor.gd").read_text(encoding="utf-8")
+    ride_parts = re.findall(
+        r'create_broken_parts\.create_broken_parts\(global_position \+ Vector2\((-?\d+), (-?\d+)\), '
+        r'(-?\d+), "res://([^"]+)"\)', ride_script)
+    assert len(ride_parts) == 9
+    data.append(("rideArmor", [(sprite(path), int(x), int(y), int(direction))
+                               for x, y, direction, path in ride_parts]))
     block_parts = [sprite(f"assets/sprites/Enemies/wolf/wolfIceBlockBrokenPart{i}.png") for i in (1, 2, 3)]
     with Image.open(RES / "assets/sprites/Enemies/frost_hoganmer/frostParticle.png") as sheet:
         sheet = sheet.convert("RGBA")
@@ -635,16 +737,18 @@ def export_enemy_atlas(tex3ds):
         ride_bar = atlas.add(bar.convert("RGBA"))
     with Image.open(RES / "assets/sprites/Menus/HealthBars/oneHealthAnimated.png") as pip:
         ride_pip = atlas.add(pip.convert("RGBA").crop((0, 0, 8, 3)))
-    atlas.layout()
+    atlas.layout(bounds=(511, 1023), padding=1)
     width = max(64, 1 << max(x + w for x, _, w, _ in atlas.rects).bit_length())
     height = max(64, 1 << max(y + h for _, y, _, h in atlas.rects).bit_length())
     if width > 512 or height > 1024:
-        raise ValueError(f"Snow enemy atlas exceeds 512x512 with padding: {width}x{height}")
+        raise ValueError(f"Snow enemy atlas exceeds 512x1024 with padding: {width}x{height}")
     assert all(0 <= x < x + w < width and 0 <= y < y + h < height for x, y, w, h in atlas.rects)
     export_texture(tex3ds, "enemies", atlas.image.crop((0, 0, width, height)))
     debris = chr(10).join(f"constexpr SnowEnemyPart {name}Debris[] = {{{chr(10)}{table_rows(parts)}{chr(10)}}};"
                           for name, parts in data)
-    write_header("enemy_art", f'''namespace snow {{ namespace enemies {{
+    write_header("enemy_art", f'''#include "../source/ride_armor.h"
+
+namespace snow {{ namespace enemies {{
 
 enum Clip {{
 {rows(name for name, *_ in clips)}
@@ -668,7 +772,11 @@ constexpr int frostParticles[] = {{ {", ".join(map(str, particles))} }};
 constexpr int FROST_PARTICLE_COUNT = {len(particles)};
 constexpr int rideBarRect = {ride_bar};
 constexpr int ridePipRect = {ride_pip};
-constexpr int rideArmorStepStart = {ride_step_start};
+{ride_pilot}
+constexpr int wolfStepStart = {wolf_start};
+constexpr int sigma2WolfRects[] = {{ {sigma2_wolf} }};
+constexpr int snowWolfRects[] = {{ {snow_wolf} }};
+constexpr unsigned char snowRideArmorTint[] = {{ {", ".join(map(str, ride_tint))} }};
 {debris}
 
 }} }} // namespace snow::enemies
@@ -679,13 +787,13 @@ def main():
     for folder in (stage.BUILD_DIR, stage.ROMFS_DIR, GENERATED):
         folder.mkdir(exist_ok=True)
     exts, _, nodes = godot.parse(SCENE)
-    data, report, spawn = build_tiles(tex3ds, nodes)
+    data, report, spawn = build_tiles(tex3ds, exts, nodes)
     export_progression(exts, nodes, data, report, spawn)
     pack_backgrounds(tex3ds, exts, nodes)
     pack_gimmicks(tex3ds, exts, nodes)
     export_dialog()
     export_enemy_spawns(nodes)
-    export_enemy_atlas(tex3ds)
+    export_enemy_atlas(tex3ds, nodes)
 
 
 if __name__ == "__main__":

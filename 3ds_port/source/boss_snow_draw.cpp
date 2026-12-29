@@ -139,6 +139,7 @@ void drawLights(float ox, float oy, C2D_Image radialLight)
 				on = true;
 				break;
 			case SNB_DYING:
+			case SNB_DYING_SABER:
 				on = f <= 2;
 				break;
 			case SNB_STRAIGHT_SHOT:

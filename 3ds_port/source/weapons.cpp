@@ -7,6 +7,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "achievements.h"
 #include "audio.h"
 #include "ladder.h"
 #include "snow_gimmicks.h"
@@ -25,6 +26,7 @@
 #include "boss_beeblader.h"
 #include "weapons.h"
 #include "weapons_internal.h"
+#include "weapons_zero.h"
 #include "fire_entities.h"
 #include "boss_intro.h"
 #include "boss_vile.h"
@@ -43,12 +45,16 @@
 #include "camera.h"
 #include "enemies.h"
 #include "enemy_system.h"
+#include "game_view.h"
 #include "props.h"
 #include "stage.h"
 #include "vfx.h"
+#include "zero_fx.h"
 
 // Default Normal difficulty values from GameManager.
 constexpr int LEMON_DAMAGE = 2;
+constexpr int RICOCHET_DELAY = 18; // StandardShot.deflectedTimer (0.3 s)
+constexpr float RICOCHET_GRAVITY = 1200.0f;
 constexpr int MID_CHARGE_DAMAGE = 4;
 constexpr int FULL_CHARGE_DAMAGE = 8;
 constexpr int HADOUKEN_ENEMY_DAMAGE = 99; // enemy_base.gd: HadoukenShot -> 99
@@ -69,6 +75,58 @@ static bool isBossTarget(BusterTarget kind, int slot)
 {
 	return (BOSS_TARGETS & (1ull << kind)) &&
 	       (kind == BUSTER_BEE_BLADER || kind == BUSTER_VILE || kind == BUSTER_VELGUARDER_BOSS || slot == 0);
+}
+
+int weaponsBusterBaseDamage(ShotKind kind)
+{
+	const auto difficulty = gameStateDifficulty();
+	if (kind == SHOT_LEMON)
+		return difficulty == GameDifficulty::Easy ? 4 : difficulty == GameDifficulty::Hard ? 1 : LEMON_DAMAGE;
+	if (kind == SHOT_CHARGE1)
+		return difficulty == GameDifficulty::Easy ? 8 : difficulty == GameDifficulty::Hard ? 3 : MID_CHARGE_DAMAGE;
+	return difficulty == GameDifficulty::Easy ? 12 : difficulty == GameDifficulty::Hard ? 6 : FULL_CHARGE_DAMAGE;
+}
+
+bool weaponsBusterDashBonus(const PlayerShot& shot)
+{
+	return shot.kind == SHOT_LEMON && shot.damage > weaponsBusterBaseDamage(SHOT_LEMON);
+}
+
+int weaponsSpecialEnemyDamage(int baseDamage)
+{
+	const auto difficulty = gameStateDifficulty();
+	return difficulty == GameDifficulty::Easy ? 2 * baseDamage :
+	       difficulty == GameDifficulty::Hard ? baseDamage / 2 : baseDamage;
+}
+
+int weaponsBossShotDamage(const PlayerShot& shot, WeaponId weakness)
+{
+	if (shot.kind == SHOT_NONE)
+		return shot.damage;
+	if (shot.kind == SHOT_HADOUKEN)
+		return HADOUKEN_BOSS_DAMAGE;
+	const auto difficulty = gameStateDifficulty();
+	const bool hard = difficulty == GameDifficulty::Hard;
+	if (shot.weapon == WEAPON_BUSTER)
+	{
+		switch (shot.kind)
+		{
+			case SHOT_CHARGE1: return hard ? 2 : 3;
+			case SHOT_CHARGE2: return hard ? 3 : 4;
+			case SHOT_CHARGE_BEAM: return hard ? 4 : 5;
+			default: return (hard ? 1 : 2) + int(weaponsBusterDashBonus(shot));
+		}
+	}
+	// Wind Tornado pierces in both forms, so piercing alone does not identify a charge.
+	const bool charged = shot.kind == SHOT_FIRE_CHARGED || shot.kind == SHOT_SNOW_CHARGED ||
+	                     shot.kind == SHOT_SWAMP_SHIELD || shot.kind == SHOT_DESERT_CHARGED ||
+	                     shot.kind == SHOT_AIR_CHARGED || shot.kind == SHOT_TRAIN_CHARGED ||
+	                     shot.kind == SHOT_WATER_CHARGED || shot.kind == SHOT_SPACE_SHIELD;
+	if (shot.weapon != weakness)
+		return (charged ? 3 : 2) - int(hard);
+	if (hard)
+		return charged ? 4 : 3;
+	return charged ? (difficulty == GameDifficulty::Easy ? 10 : 8) : 6;
 }
 
 namespace weapons {
@@ -237,11 +295,17 @@ static const Muzzle muzzle_table[] =
  * game only lets a shot leave the barrel while one of the pictures of
  * shooting is shown.  The copy of X lies on the stack, so nothing is
  * allocated while the game runs. */
-static int s_xFrame = 0;
-
-void weaponsSetPlayerFrame(int frame)
+static struct
 {
-	s_xFrame = frame;
+	int animation;
+	int frame;
+	float frameMs;
+	float elapsedMs;
+} s_xAnimation;
+
+void weaponsSetPlayerAnimation(int animation, int frame, float frameMs, float elapsedMs)
+{
+	s_xAnimation = { animation, frame, frameMs, elapsedMs };
 }
 
 /* The jump moves the tip frame by frame in the original game
@@ -273,10 +337,11 @@ void muzzlePosition(const Player* p, int* dx, int* dy, int* behind)
 		*dx = muzzle_table[i].dx;
 		*dy = muzzle_table[i].dy;
 		*behind = muzzle_table[i].behind;
-		if (strcmp(animation, "jumpWhileShooting") == 0 && s_xFrame >= 0 && s_xFrame < 3)
+		const int frame = s_xAnimation.frame;
+		if (strcmp(animation, "jumpWhileShooting") == 0 && frame >= 0 && frame < 3)
 		{
-			*dx += jump_frame_table[s_xFrame].dx;
-			*dy += jump_frame_table[s_xFrame].dy;
+			*dx += jump_frame_table[frame].dx;
+			*dy += jump_frame_table[frame].dy;
 		}
 		break;
 	}
@@ -398,7 +463,7 @@ int weaponsShotAgeTicks(const PlayerShot& shot)
 
 int weaponsChargeLevel(void)
 {
-	return s_chargeLevel;
+	return gameStateIsZeroActive() ? weaponsZero::chargeLevel() : s_chargeLevel;
 }
 
 float weaponsChargeProgress(void)
@@ -411,7 +476,7 @@ float weaponsChargeProgress(void)
 }
 
 void BusterSweep::test(float left, float top, float right, float bottom,
-                       BusterTarget kind, int slot, bool armor, int hitPart)
+                       BusterTarget kind, int slot, bool armor, int hitPart, bool saberGuard)
 {
 	if (homing)
 	{
@@ -434,6 +499,20 @@ void BusterSweep::test(float left, float top, float right, float bottom,
 		}
 		return;
 	}
+	if (saber)
+	{
+		const uint32_t id = (uint32_t(kind) << 24) | uint32_t(slot);
+		for (int i = 0; i < saber->touchedCount; ++i)
+			if (saber->touched[i] == id)
+				return;
+		if (saber->waveCenter)
+		{
+			const float x = saber->waveCenter[0], base = saber->waveCenter[1] + 1.0f;
+			const float width = 46.0f * (fminf(bottom, base) - (base - 28.0f)) / 28.0f;
+			if (width <= 0.0f || top >= base || right <= x - width || left >= x + width)
+				return;
+		}
+	}
 	left -= halfW;
 	right += halfW;
 	if (y + halfH <= top || y - halfH >= bottom ||
@@ -446,13 +525,31 @@ void BusterSweep::test(float left, float top, float right, float bottom,
 	}
 	bool movingRight = toX >= fromX;
 	float entry = movingRight ? fmaxf(fromX, left) : fminf(fromX, right);
-	if (target != BUSTER_NO_TARGET && (movingRight ? entry >= impactX : entry <= impactX))
+	// The charged Boulder can touch a separate armor shape and a damage area at once.
+	const bool shieldTouchesBody = shotKind == SHOT_SWAMP_SHIELD && kind == target &&
+	                               slot == index && armored && !armor && entry == impactX;
+	if (target != BUSTER_NO_TARGET && !shieldTouchesBody && (movingRight ? entry >= impactX : entry <= impactX))
 		return;
 	impactX = entry;
 	target = kind;
 	index = slot;
 	armored = armor;
 	part = hitPart;
+	saberAgainstGuard = saberGuard;
+	if (saber)
+	{
+		saberX = (fmaxf(left + halfW, fminf(fromX, toX) - halfW) +
+		          fminf(right - halfW, fmaxf(fromX, toX) + halfW)) * 0.5f;
+		saberY = (fmaxf(top, y - halfH) + fminf(bottom, y + halfH)) * 0.5f;
+	}
+}
+
+void BusterSweep::testBoss(float left, float top, float right, float bottom,
+                           BusterTarget kind, int slot, bool guard, bool invulnerable)
+{
+	const bool passGuard = guard && saber && saber->passGuard;
+	test(left, top, right, bottom, kind, slot,
+	     (guard && !passGuard) || (invulnerable && !saberFollowup(kind, slot)), 0, passGuard);
 }
 
 namespace weapons {
@@ -482,14 +579,38 @@ struct BusterTargetOps
 	bool (*apply)(const BusterSweep& sweep, int damage, WeaponId weapon);
 	void (*armor)(int index, BusterCharge charge);
 	int (*damage)(int index, const PlayerShot& shot);
-	bool useDamageForSpecialHits;
+	bool useDamageForMeleeHits;
 };
 
 static int beeBladerHpAt(int) { return beeBladerBusterHp(); }
 static bool beeBladerApplyAt(const BusterSweep&, int damage, WeaponId weapon) { beeBladerApplyBuster(damage, weapon); return false; }
 static int vileHpAt(int) { return vileBusterHp(); }
 static bool vileApplyAt(const BusterSweep&, int damage, WeaponId weapon) { vileApplyBuster(damage, weapon); return false; }
-static bool introBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { introBossApplyBuster(s.index, damage, weapon); return false; }
+static bool introBossApplyAt(const BusterSweep& s, int damage, WeaponId)
+{
+	introBossApplyBuster(s.index, damage);
+	return false;
+}
+static int introBossShotDamageAt(int index, const PlayerShot& shot)
+{
+	// The tower and its guns use intro_boss.gd's own shot table. Trucks use normal damage.
+	if (index >= 4)
+		return shot.damage;
+	switch (shot.kind)
+	{
+		case SHOT_LEMON: return 3;
+		case SHOT_CHARGE1: case SHOT_CHARGE_BEAM: return 6;
+		case SHOT_CHARGE2: return 8;
+		case SHOT_AIR: case SHOT_DESERT: return 6;
+		case SHOT_WATER: case SHOT_TRAIN_CHARGED: case SHOT_AIR_CHARGED: case SHOT_SWAMP_SHIELD: return 8;
+		case SHOT_FIRE_CHARGED: case SHOT_SNOW_CHARGED: return 7;
+		case SHOT_DESERT_CHARGED: return 11;
+		case SHOT_WATER_CHARGED: return 12;
+		case SHOT_HADOUKEN: return HADOUKEN_BOSS_DAMAGE;
+		case SHOT_NONE: return shot.damage;
+		default: return 5;
+	}
+}
 static bool propsApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { propsApplyBuster(s.index, damage, weapon); return false; }
 static bool feApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { feApplyBuster(s.index, damage, weapon); return false; }
 static bool fireBossApplyAt(const BusterSweep& s, int damage, WeaponId weapon) { fireBossApplyBuster(s.index, damage, weapon); return false; }
@@ -514,8 +635,17 @@ static bool vileOnFootBossApplyAt(const BusterSweep& s, int damage, WeaponId wea
 static int enemyShotDamageAt(int index, const PlayerShot& shot)
 {
 	if (shot.kind == SHOT_LEMON && enemyDef(enemyPool[index]).ignoresDashShotBonus)
-		return LEMON_DAMAGE;
-	return shot.damage;
+		return weaponsBusterBaseDamage(SHOT_LEMON);
+	return shot.weapon == WEAPON_BUSTER ? shot.damage : weaponsSpecialEnemyDamage(shot.damage);
+}
+
+static int fireBossShotDamageAt(int index, const PlayerShot& shot)
+{
+	if (index == 0)
+		return weaponsBossShotDamage(shot, WEAPON_WATER);
+	if (shot.weapon == WEAPON_BUSTER)
+		return shot.damage;
+	return weaponsSpecialEnemyDamage(shot.damage) * (shot.weapon == WEAPON_WATER ? 2 : 1);
 }
 
 static const BusterTargetOps BUSTER_TARGETS[] = {
@@ -524,9 +654,9 @@ static const BusterTargetOps BUSTER_TARGETS[] = {
 	/* BUSTER_PROP        */ { propsTraceBuster, propsBusterHp, propsApplyAt, nullptr, nullptr },
 	/* BUSTER_BEE_BLADER  */ { beeBladerTraceBuster, beeBladerHpAt, beeBladerApplyAt, nullptr, nullptr },
 	/* BUSTER_VILE        */ { vileTraceBuster, vileHpAt, vileApplyAt, nullptr, nullptr },
-	/* BUSTER_INTRO_BOSS  */ { introBossTraceBuster, introBossBusterHp, introBossApplyAt, nullptr, nullptr },
+	/* BUSTER_INTRO_BOSS  */ { introBossTraceBuster, introBossBusterHp, introBossApplyAt, nullptr, introBossShotDamageAt },
 	/* BUSTER_FIRE_ENTITY */ { feTraceBuster, feBusterHp, feApplyAt, nullptr, nullptr },
-	/* BUSTER_FIRE_BOSS   */ { fireBossTraceBuster, fireBossBusterHp, fireBossApplyAt, nullptr, nullptr },
+	/* BUSTER_FIRE_BOSS   */ { fireBossTraceBuster, fireBossBusterHp, fireBossApplyAt, nullptr, fireBossShotDamageAt },
 	/* BUSTER_SWAMP_GIMMICK */ { swamp::gimmicks::trace, swamp::gimmicks::hp, swampApplyAt, nullptr, nullptr },
 	/* BUSTER_SWAMP_BOSS  */ { swamp::boss::trace, swamp::boss::hp, swampBossApplyAt, nullptr, swamp::boss::shotDamage },
 	/* BUSTER_SNOW_GIMMICK */ { snow::gimmicks::trace, snow::gimmicks::hp, snowApplyAt, nullptr, nullptr },
@@ -590,14 +720,13 @@ static int applyTargetHit(const BusterTargetOps& hit, const BusterSweep& sweep, 
 	const int damage = hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
 	if (hit.apply(sweep, damage, shot.weapon))
 		feRefreshSolids();
-	if (sweep.target == BUSTER_SWAMP_GIMMICK)
+	if (sweep.target == BUSTER_SWAMP_GIMMICK && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.swampHits |= (uint8_t)(1u << sweep.index);
-	if (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
-	    sweep.target == BUSTER_AIR_GIMMICK ||
-	    ((sweep.target == BUSTER_WATER_GIMMICK || sweep.target == BUSTER_SPACE_GIMMICK ||
-	      sweep.target == BUSTER_SIGMA1_GIMMICK || sweep.target == BUSTER_SIGMA2_GIMMICK ||
-	      sweep.target == BUSTER_SIGMA3_GIMMICK) &&
-	     shot.kind != SHOT_SWAMP_SHIELD))
+	if (shot.kind != SHOT_SWAMP_SHIELD &&
+	    (sweep.target == BUSTER_DESERT_GIMMICK || sweep.target == BUSTER_TRAIN_GIMMICK ||
+	     sweep.target == BUSTER_AIR_GIMMICK || sweep.target == BUSTER_WATER_GIMMICK ||
+	     sweep.target == BUSTER_SPACE_GIMMICK || sweep.target == BUSTER_SIGMA1_GIMMICK ||
+	     sweep.target == BUSTER_SIGMA2_GIMMICK || sweep.target == BUSTER_SIGMA3_GIMMICK))
 		shot.desertHits[sweep.index / 32] |= 1u << (sweep.index % 32);
 	if (sweep.target == BUSTER_TRAIN_BOSS && shot.kind != SHOT_SWAMP_SHIELD)
 		shot.trainBossHits |= 1u << sweep.index;
@@ -624,7 +753,7 @@ void traceWeaponTargets(BusterSweep& sweep)
 	traceTargets(sweep);
 }
 
-bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossDamage, bool useTargetBossDamage)
+bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int meleeBossDamage)
 {
 	if (sweep.armored)
 	{
@@ -633,9 +762,7 @@ bool hitWeaponTarget(const PlayerShot& shot, const BusterSweep& sweep, int bossD
 	}
 	const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
 	const bool boss = isBossTarget(sweep.target, sweep.index);
-	const bool sigma4Boss = sweep.target == BUSTER_VELGUARDER_BOSS || sweep.target == BUSTER_SIGMA_BOSS ||
-	                        sweep.target == BUSTER_SIGMAWOLF_BOSS;
-	const int damage = boss && !sigma4Boss && !(useTargetBossDamage && hit.useDamageForSpecialHits) ? bossDamage :
+	const int damage = meleeBossDamage > 0 && boss && !hit.useDamageForMeleeHits ? meleeBossDamage :
 	                   hit.damage ? hit.damage(sweep.index, shot) : shot.damage;
 	if (hit.apply(sweep, damage, shot.weapon))
 		feRefreshSolids();
@@ -653,7 +780,12 @@ static BusterCharge busterCharge(ShotKind kind)
 	}
 }
 
-bool hitTargets(PlayerShot& shot, float fromX, float toX)
+bool isRicochetLemon(const PlayerShot& shot)
+{
+	return shot.kind == SHOT_LEMON && !shot.zeroBuster;
+}
+
+bool hitTargets(PlayerShot& shot, float fromX, float toX, float verticalTravel)
 {
 	if (!s_targetsEnabled)
 		return false;
@@ -662,11 +794,18 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 	BusterTarget skipTarget[MAX_SHOT_HITS];
 	int skipIndex[MAX_SHOT_HITS];
 	int skipCount = 0;
+	const bool ricochet = shot.deflected && isRicochetLemon(shot);
+	if (ricochet)
+	{
+		// The reflected sweep can still overlap the hitbox it is moving away from.
+		skipTarget[skipCount] = shot.ricochetSurface;
+		skipIndex[skipCount++] = shot.ricochetSurfaceIndex;
+	}
 
 	for (;;)
 	{
-		BusterSweep sweep = { fromX, toX, shot.y + shot.hitOffsetY, shot.hitW * 0.5f,
-		                      shot.hitH * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
+		BusterSweep sweep = { fromX, toX, shot.y - verticalTravel * 0.5f + shot.hitOffsetY, shot.hitW * 0.5f,
+		                      (shot.hitH + fabsf(verticalTravel)) * 0.5f, toX >= fromX ? 1.0e9f : -1.0e9f,
 		                      BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits,
 		                      shot.multipartEnemyHits, 0, shot.trainBossHits, nullptr, shot.airBossHit, shot.waterBossHit,
 		                      shot.kind, shot.spaceBossHits };
@@ -707,7 +846,9 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 					audioPlaySfx(SFX_SWAMP_SMASH);
 				return true;
 			}
-			if (sweep.target == BUSTER_SIGMA_BOSS &&
+			if (hit.armor)
+				hit.armor(sweep.index, busterCharge(shot.kind));
+			if ((sweep.target == BUSTER_SIGMA_BOSS || shot.zeroBuster) &&
 			    (shot.kind == SHOT_CHARGE1 || shot.kind == SHOT_CHARGE2))
 			{
 				shot.hitAnim = vfxFindAnim(shot.kind == SHOT_CHARGE1 ? "charge1ProtectedHit" : "charge2ProtectedHit");
@@ -715,12 +856,22 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 				audioPlaySfx(SFX_DEFLECT);
 				return true;
 			}
-			if (hit.armor)
-				hit.armor(sweep.index, busterCharge(shot.kind));
 			shot.x = sweep.impactX;
 			shot.deflected = true;
-			shot.vx = -shot.vx * 0.7f;
-			shot.vy = -fabsf(shot.vx) * 0.8f;
+			if (isRicochetLemon(shot))
+			{
+				shot.vx = -shot.vx;
+				shot.vy = -SHOT_SPEED * (weaponsBusterDashBonus(shot) ? 0.6f : 0.5f);
+				if (!ricochet)
+					shot.ricochetDelay = RICOCHET_DELAY;
+				shot.ricochetSurface = sweep.target;
+				shot.ricochetSurfaceIndex = sweep.index;
+			}
+			else
+			{
+				shot.vx = -shot.vx * 0.7f;
+				shot.vy = -fabsf(shot.vx) * 0.8f;
+			}
 			shot.flip = shot.vx < 0.0f;
 			vfxSpawn(s_wallSparkAnim, shot.x, shot.y, 0.0f, -40.0f, 0, 0.35f);
 			audioPlaySfx(SFX_DEFLECT);
@@ -729,6 +880,9 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 
 		const int hp = hit.hp(sweep.index);
 		const int damage = applyTargetHit(hit, sweep, shot);
+		// Telly and other reactions that leave enemy health intact do not earn Bank Shot.
+		if (ricochet && !shot.ricochetDelay && sweep.target == BUSTER_ENEMY && hit.hp(sweep.index) < hp)
+			achievementsUnlock(AchievementId::Ricochet);
 		if (shot.weapon == WEAPON_SNOW)
 		{
 			snowImpact(shot, sweep.impactX);
@@ -780,9 +934,17 @@ bool hitTargets(PlayerShot& shot, float fromX, float toX)
 
 void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 {
-	const float x = shot.x + 1.0f; // Rotated Area2D and child offset in charged_swamp_shot.tscn.
-	BusterSweep sweep = { x, x, shot.y, shot.hitW * 0.5f, shot.hitH * 0.5f,
-	                      x, BUSTER_NO_TARGET, -1, false, {}, {}, 0, shot.swampHits, shot.weapon, shot.desertHits, 0, 0, 0 };
+	if (!s_targetsEnabled)
+		return;
+	BusterSweep sweep = {};
+	sweep.fromX = sweep.toX = shot.x;
+	sweep.y = shot.y;
+	sweep.halfW = shot.hitW * 0.5f;
+	sweep.halfH = shot.hitH * 0.5f;
+	sweep.weapon = shot.weapon;
+	sweep.shotKind = shot.kind;
+	sweep.desertHits = shot.desertHits;
+	unsigned damaged = 0;
 	while (sweep.skipCount < MAX_SHOT_HITS)
 	{
 		sweep.target = BUSTER_NO_TARGET;
@@ -791,20 +953,34 @@ void hitSwampShieldTargets(PlayerShot& shot, ShieldContacts& contacts)
 			break;
 
 		bool alreadyTouching = false;
+		bool alreadyDamaged = false;
 		for (int i = 0; i < contacts.count; ++i)
-			alreadyTouching |= contacts.targets[i] == sweep.target && contacts.indices[i] == sweep.index;
-		if (!alreadyTouching)
+		{
+			if (contacts.targets[i] == sweep.target && contacts.indices[i] == sweep.index)
+			{
+				alreadyTouching = true;
+				alreadyDamaged = (contacts.damaged & (1u << i)) != 0;
+				break;
+			}
+		}
+		if (sweep.armored && !alreadyTouching)
+			audioPlaySfx(SFX_DEFLECT);
+		if (!sweep.armored && !alreadyDamaged)
 		{
 			const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
-			if (sweep.armored)
-				audioPlaySfx(SFX_DEFLECT);
-			else
-				applyTargetHit(hit, sweep, shot);
+			const int hp = hit.hp(sweep.index);
+			applyTargetHit(hit, sweep, shot);
+			alreadyDamaged = true;
+			if (hit.hp(sweep.index) < hp)
+				audioPlaySfx(isBossTarget(sweep.target, sweep.index) ? SFX_BIG_HIT : SFX_ENEMY_HIT);
 		}
+		if (alreadyDamaged)
+			damaged |= 1u << sweep.skipCount;
 		sweep.skipTarget[sweep.skipCount] = sweep.target;
 		sweep.skipIndex[sweep.skipCount++] = sweep.index;
 	}
 	contacts.count = sweep.skipCount;
+	contacts.damaged = damaged;
 	for (int i = 0; i < contacts.count; ++i)
 	{
 		contacts.targets[i] = sweep.skipTarget[i];
@@ -874,65 +1050,92 @@ SpaceShotHit weaponsHitSpaceArmorShot(float fromX, float toX, float y, float hal
 	}
 }
 
-static void busterShoot(Player* p, const PlayerInput*, int charge)
+static const BusterSweep* s_saberImpact;
+
+bool weaponsApplyingSaberHit() { return s_saberImpact != nullptr; }
+
+bool weaponsSaberFollowup()
 {
-	if (charge == 3)
+	return s_saberImpact && s_saberImpact->saberFollowup(s_saberImpact->target, s_saberImpact->index);
+}
+
+bool weaponsSaberThroughGuard()
+{
+	return s_saberImpact && s_saberImpact->saberAgainstGuard;
+}
+
+SaberHit weaponsHitSaber(const BusterSweep& sweep, bool rising)
+{
+	if (sweep.target == BUSTER_NO_TARGET)
+		return SaberHit::Miss;
+	const BusterTargetOps& hit = BUSTER_TARGETS[sweep.target];
+	const int hp = hit.hp(sweep.index);
+	if (hp <= 0)
+		return sweep.armored ? SaberHit::Guarded : SaberHit::Miss;
+	if (rising && sweep.target == BUSTER_DESERT_GIMMICK && sweep.armored)
 	{
-		chargeBeamShoot(p);
-		return;
+		// The wall's saber_up_break and Spin Blade clear the same solid slot.
+		desert::gimmicks::hit(sweep.index, hp, WEAPON_SPACE);
+		return SaberHit::Damaged;
 	}
-	const ShotKind kind = charge == 0 ? SHOT_LEMON : charge == 2 ? SHOT_CHARGE2 : SHOT_CHARGE1;
-	int dir;
-	int travel;
-	int side;
-	int muzzleDx;
-	int muzzleDy;
-	int behind;
+	if (sweep.armored)
+	{
+		if (sweep.target == BUSTER_ENEMY)
+			enemiesSaberGuard(sweep.index);
+		return SaberHit::Guarded;
+	}
+	const bool introPart = sweep.target == BUSTER_INTRO_BOSS && sweep.index < 3;
+	const bool boss = isBossTarget(sweep.target, sweep.index) || introPart;
+	const bool hard = gameStateDifficulty() == GameDifficulty::Hard;
+	int damage = 6; // GameManager.SABER_DAMAGE.
+	if (introPart)
+		damage *= 2;
+	else if (boss)
+		damage = (sweep.saberFollowup(sweep.target, sweep.index) ||
+		          (sweep.saberAgainstGuard && gameStateDifficulty() == GameDifficulty::Normal) ? 2 : 3) - int(hard);
+	s_saberImpact = &sweep;
+	const bool refresh = hit.apply(sweep, damage, WEAPON_BUSTER);
+	s_saberImpact = nullptr;
+	if (refresh)
+		feRefreshSolids();
+	// A multipart hit or a launched Telly can react without changing the enemy's main HP.
+	const bool enemyReacted = sweep.target == BUSTER_ENEMY &&
+		(enemyPool[sweep.index].launchTimer > 0 ||
+		 (sweep.part && enemyDef(enemyPool[sweep.index]).damageShotPart));
+	if (hit.hp(sweep.index) == hp && !enemyReacted)
+		return SaberHit::Guarded;
+	return boss ? SaberHit::Boss : SaberHit::Damaged;
+}
 
-	/* the original game lets three shots live at the same time */
-	if (weaponsShotCount() >= weaponsShotLimit())
-		return;
-
-	PlayerShot* s = allocateShot();
+static bool spawnBuster(Player* p, int charge, float x, float y, int travel, int limit, bool zero)
+{
+	if (weaponsShotCount() >= limit)
+		return false;
+	// Show X's muzzle cel at the spawn position before advancing the shot.
+	PlayerShot* s = zero ? allocateShot() : allocateShotNextFrame();
 	if (!s)
-		return;
+		return false;
 
-	/* the shot flies in the direction X looks at.  While X slides down a
-	 * wall the shot goes the other way, the original game turns it around
-	 * so it leaves the barrel on the side of the wall. */
-	dir = p->facing;
-	if (dir == 0)
-		dir = 1;
-	travel = p->wallSliding ? -dir : dir;
-
-	/* the shot leaves the tip of the cannon, which moves with the picture
-	 * of X */
-	muzzlePosition(p, &muzzleDx, &muzzleDy, &behind);
-	side = behind ? -dir : dir;
-
+	const ShotKind kind = charge == 0 ? SHOT_LEMON : charge == 2 ? SHOT_CHARGE2 : SHOT_CHARGE1;
 	s->kind = kind;
 	s->weapon = WEAPON_BUSTER;
+	s->zeroBuster = zero;
 	s->counted = true;
-	s->x = p->x + (float)(side * muzzleDx);
-	s->y = p->y + (float)muzzleDy;
-	if (kind != SHOT_LEMON)
-	{
-		/* The charged shot sits five pixels behind the lemon shot, see
-		 * _create_charge_lvl1_shot() in shots.gd. */
-		s->x -= 3.0f;
-	}
-	s->vx = (float)travel * SHOT_SPEED;
+	s->x = x;
+	s->y = y;
+	s->vx = (float)travel * (charge && !zero ? fabsf(p->vx) : SHOT_SPEED);
 	s->vy = 0.0f;
 	s->flip = (travel < 0);
+	s->damage = weaponsBusterBaseDamage(kind);
 
 	switch (kind)
 	{
 		case SHOT_CHARGE1:
 			audioPlaySfx(SFX_CHARGE_MID);
-			s->damage = MID_CHARGE_DAMAGE;
-			s->startAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE1]);
-			s->flyAnim = s->startAnim;
+			s->flyAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE1]);
 			s->hitAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE1_HIT]);
+			// charge_shot_lvl1.tscn autoplays shotHit until startOfShotTimer expires.
+			s->startAnim = zero ? s->flyAnim : s->hitAnim;
 			s->delay = 0.06f;
 			s->life = 0.8f;
 			s->hitW = 26.0f;
@@ -941,9 +1144,10 @@ static void busterShoot(Player* p, const PlayerInput*, int charge)
 
 		case SHOT_CHARGE2:
 			audioPlaySfx(SFX_CHARGE_FULL);
-			s->damage = FULL_CHARGE_DAMAGE;
-			s->startAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE2_START]);
-			s->flyAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE2]);
+			s->startAnim = zero ? zeroFx::animation(zeroFx::Fx::ChargeStart)
+			                    : vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE2_START]);
+			s->flyAnim = zero ? zeroFx::animation(zeroFx::Fx::ChargeFly)
+			                  : vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE2]);
 			s->hitAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_CHARGE2_HIT]);
 			s->delay = 0.06f;
 			s->life = 0.8f;
@@ -954,7 +1158,8 @@ static void busterShoot(Player* p, const PlayerInput*, int charge)
 		case SHOT_LEMON:
 		default:
 			audioPlaySfx(SFX_LEMON);
-			s->damage = LEMON_DAMAGE * ((p->dashing || p->dashJump) ? 2 : 1);
+			if (p->dashing || p->dashJump)
+				s->damage *= 2;
 			s->startAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_LEMON_START]);
 			s->flyAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_LEMON]);
 			s->hitAnim = vfxFindAnim(SHOT_NAMES[SHOT_ANIM_LEMON_HIT]);
@@ -970,6 +1175,87 @@ static void busterShoot(Player* p, const PlayerInput*, int charge)
 	s->frameTimer = 0.0f;
 
 	armShot(p, s);
+	return true;
+}
+
+// shots.gd::_get_x_barrel_pos, indexed by the frame of the shooting pose.
+struct BusterBarrelOffset { int8_t x, y; };
+static constexpr struct
+{
+	const char* animation;
+	int8_t count;
+	BusterBarrelOffset offsets[10];
+} BUSTER_BARRELS[] = {
+	{ "shooting",                  2, { { 11, 14 }, { 10, 14 } } },
+	{ "runWhileShooting",          10, { { 17, 12 }, { 17, 11 }, { 17, 11 }, { 17, 11 }, { 17, 12 },
+	                                    { 17, 12 }, { 17, 11 }, { 17, 11 }, { 17, 12 }, { 17, 12 } } },
+	{ "startStopRunWhileShooting", 1, { { 16, 12 } } },
+	{ "jumpWhileShooting",         3, { { 18, 9 }, { 16, 3 }, { 16, 6 } } },
+	{ "fallWhileShooting",         2, { { 16, 3 }, { 16, 11 } } },
+	{ "inAirJumpWhileShooting",    1, { { 16, 2 } } },
+	{ "jumpOffWallWhileShooting",  2, { { 8, 5 }, { 13, 6 } } },
+	{ "landingWhileShooting",      2, { { 17, 7 }, { 17, 13 } } },
+	{ "climbLadderWhileShooting",  1, { { 14, 13 } } },
+	{ "startDashWhileShooting",    2, { { 22, 14 }, { 26, 18 } } },
+	{ "endDashingWhileShooting",   2, { { 26, 18 }, { 22, 14 } } },
+	{ "wallDragWhileShooting",     3, { { 13, 8 }, { -17, 10 }, { -25, 14 } } },
+	{ "midWallDragWhileShooting",  1, { { -25, 10 } } },
+};
+
+static void busterShoot(Player* p, const PlayerInput*, int charge)
+{
+	if (charge == 3)
+	{
+		chargeBeamShoot(p);
+		return;
+	}
+	Player shooting = *p;
+	shooting.shooting = 1;
+	const char* pose = playerAnimationName(&shooting);
+	auto playback = s_xAnimation;
+	const bool ladderIdle = p->ladder && p->ladderPose == LADDER_CLIMB && p->vy == 0.0f;
+	gameview::advanceAnimation(gameview::animIndexOf(pose), ladderIdle ? 0.0f : playback.elapsedMs,
+	                           playback.animation, playback.frame, playback.frameMs);
+	BusterBarrelOffset barrel = { 11, 14 };
+	for (const auto& entry : BUSTER_BARRELS)
+	{
+		if (strcmp(entry.animation, pose) == 0)
+		{
+			const int frame = playback.frame < entry.count ? playback.frame : entry.count - 1;
+			barrel = entry.offsets[frame];
+			break;
+		}
+	}
+
+	const int dir = p->facing < 0 ? -1 : 1;
+	const bool wallContactPose = p->wallSliding && playback.frame == 0 &&
+	                             strcmp(pose, "wallDragWhileShooting") == 0;
+	const int travel = p->wallSliding && !wallContactPose ? -dir : dir;
+	// Godot's end-dash second cel uses an absolute x offset.
+	const bool endDash = playback.frame > 0 && strcmp(pose, "endDashingWhileShooting") == 0;
+	const float barrelX = p->x - PLAYER_GODOT_X_OFFSET + barrel.x * (endDash ? 1 : dir);
+	const float barrelY = p->y + barrel.y;
+	if (charge == 0)
+	{
+		// shots.gd (22, -33), standard_shot.gd +/-4, sprite position (-2, 0).
+		const int spawnFlip = wallContactPose ? -dir : dir;
+		spawnBuster(p, charge, barrelX + 20.0f + spawnFlip * 4.0f, barrelY - 33.0f,
+		            travel, weaponsShotLimit(), false);
+	}
+	else
+	{
+		// shots.gd (17, -14), charge-shot _ready offsets and sprite y of -20.
+		const float readyX = charge == 1 ? (travel > 0 ? 7.0f : 0.0f) : (travel > 0 ? 11.0f : -7.0f);
+		spawnBuster(p, charge, barrelX + 17.0f + readyX, barrelY - 34.0f,
+		            travel, weaponsShotLimit(), false);
+	}
+}
+
+bool weaponsShootZeroBuster(Player& player, int charge, float x, float y, int direction)
+{
+	// shots.gd caps charged shots at three and player_zero.gd allows four tap shots.
+	const int limit = charge ? 3 : 4;
+	return spawnBuster(&player, charge, x, y, direction, limit, true);
 }
 
 static bool hadoukenUpdateShot(PlayerShot& shot, float dt)
@@ -1129,6 +1415,8 @@ static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 			{
 				shot.delay = 0.0f;
 				shot.flying = 1;
+				if (!shot.zeroBuster && shot.kind != SHOT_LEMON)
+					shot.vx = shot.flip ? -SHOT_SPEED : SHOT_SPEED;
 				if (shot.anim != shot.flyAnim)
 				{
 					shot.anim = shot.flyAnim;
@@ -1144,9 +1432,12 @@ static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 		}
 	}
 
-	const float fromX = shot.x;
-	if (shot.flying)
+	const float fromX = shot.x, fromY = shot.y;
+	const bool chargeLaunch = !shot.zeroBuster && !shot.hit && shot.kind != SHOT_LEMON;
+	if (shot.flying || chargeLaunch)
 	{
+		if (shot.deflected && isRicochetLemon(shot) && weaponsBusterDashBonus(shot))
+			shot.vy += RICOCHET_GRAVITY * dt;
 		shot.x += shot.vx * dt;
 		shot.y += shot.vy * dt;
 	}
@@ -1162,7 +1453,18 @@ static bool busterUpdateShot(PlayerShot& shot, const Player*, float dt)
 
 	// Godot PlayerShotBase has collision_mask = 0 (shots pass through static stage walls).
 	if (shot.flying && !shot.deflected)
+	{
+		if (shot.flyAnim == zeroFx::animation(zeroFx::Fx::ChargeFly) &&
+		    (++shot.iteration % 4) == 0 && gameStateOptions().environmentParticles)
+			zeroFx::shotParticle(fromX, shot.y, unsigned(shot.iteration / 4));
 		hitTargets(shot, fromX, shot.x);
+	}
+	else if (shot.flying && isRicochetLemon(shot))
+	{
+		if (shot.ricochetDelay > 0)
+			--shot.ricochetDelay;
+		hitTargets(shot, fromX, shot.x, shot.y - fromY);
+	}
 	return true;
 }
 
@@ -1182,6 +1484,8 @@ static void updateShots(float dt, const Player* player = nullptr)
 void weaponsAdvanceShots(const Player* player, float dt)
 {
 	++s_frame;
+	if (s_muzzleFlash.ticks > 0)
+		--s_muzzleFlash.ticks;
 	updateShots(dt, player);
 }
 
@@ -1205,22 +1509,23 @@ static void shootWeapon(Player* p, const PlayerInput* input, int charge)
 		shoot(p, input, charge);
 }
 
-/* The button is held: the shot is charged. */
-static void holdShot(void)
+static void tickCharge(bool shotHeld, bool sceneLocked)
 {
-	const auto canCharge = WEAPON_OPS[gameState.currentWeapon].canCharge;
-	const bool testSpecialWeapon = gameState.debugAllWeapons && gameStateWeaponUsesAmmo(gameState.currentWeapon);
-	if (!testSpecialWeapon && !(canCharge ? canCharge() : (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0))
-		return;
 	if (s_chargeLevel == 0)
 	{
+		// SceneLocked never starts a new timer. A pending timer checks Y at timeout.
+		if (sceneLocked && s_chargeTimer == 0)
+			return;
 		s_chargeTimer++;
 		const int level1Frames = busterUpgraded() ? UPGRADED_CHARGE_LEVEL1 : CHARGE_LEVEL1_FRAMES;
 		if (s_chargeTimer >= level1Frames)
 		{
+			s_chargeTimer = 0;
+			if (!shotHeld)
+				return;
 			s_chargeLevel = 1;
 			s_chargeTimer2 = 0;
-			audioPlaySfx(SFX_CHARGE_START);
+			audioPlayChargeStart(busterUpgraded());
 		}
 	}
 	else if (s_chargeLevel == 1)
@@ -1233,13 +1538,40 @@ static void holdShot(void)
 		}
 	}
 	else if (s_chargeLevel == 2 && gameState.currentWeapon == WEAPON_BUSTER &&
-	         (gameState.upgradesUnlocked & UPGRADE_BUSTER2) && ++s_chargeTimer3 >= chargeLevel3Frames())
+	         (gameState.upgradesUnlocked & UPGRADE_BUSTER2) &&
+	         (!sceneLocked || s_chargeTimer3 > 0) && ++s_chargeTimer3 >= chargeLevel3Frames())
 	{
 		s_chargeLevel = 3;
+		// player.gd restarts the same loop when shotChargeTimer3 expires.
+		audioSetChargeLoop(true, true);
 	}
 }
 
-void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsLocked)
+/* The button is held: start or advance the weapon's charge. */
+static void holdShot()
+{
+	const auto canCharge = WEAPON_OPS[gameState.currentWeapon].canCharge;
+	const bool testSpecialWeapon = gameState.debugAllWeapons && gameStateWeaponUsesAmmo(gameState.currentWeapon);
+	if (testSpecialWeapon || (canCharge ? canCharge() : (gameState.upgradesUnlocked & UPGRADE_HELMET) != 0))
+		tickCharge(true, false);
+}
+
+void weaponsAdvanceSceneCharge(const Player& player, bool shotHeld)
+{
+	if (gameStateIsZeroActive())
+	{
+		weaponsZero::advanceSceneCharge(player, shotHeld);
+		return;
+	}
+	if (gameState.currentWeapon != WEAPON_BUSTER)
+		return;
+	if (player.hp <= 0 || player.hurtTimer > 0 || player.state == PLAYER_HURT)
+		cancelCharge();
+	else
+		tickCharge(shotHeld, true);
+}
+
+void weaponsUpdate(Player* p, const PlayerInput* input, float dt, WeaponControls controls)
 {
 	++s_frame;
 	if (s_muzzleFlash.ticks > 0)
@@ -1251,16 +1583,19 @@ void weaponsUpdate(Player* p, const PlayerInput* input, float dt, bool controlsL
 	if (s_airCooldown > 0)
 		s_airCooldown--;
 
-	if (controlsLocked)
+	if (controls == WeaponControls::Disabled || p->state == PLAYER_HURT || p->state == PLAYER_DEAD)
 	{
 		cancelCharge();
 		updateShots(dt, p);
 		return;
 	}
 
-	if (p->state == PLAYER_HURT || p->state == PLAYER_DEAD)
+	if (controls == WeaponControls::SceneLocked)
 	{
-		cancelCharge();
+		if (gameState.currentWeapon == WEAPON_BUSTER)
+			weaponsAdvanceSceneCharge(*p, input->shotHeld);
+		else
+			cancelCharge();
 		updateShots(dt, p);
 		return;
 	}
@@ -1310,7 +1645,17 @@ void weaponsCycleWeapon(int direction)
 
 void weaponsCancelCharge(void)
 {
+	if (gameStateIsZeroActive())
+		weaponsZero::cancelCharge();
+	else
+		cancelCharge();
+}
+
+void weaponsResetForSwap()
+{
 	cancelCharge();
+	s_muzzleFlash = {};
+	s_cooldown = s_specialCooldown = s_airCooldown = 0;
 }
 
 void weaponsDemoReset(WeaponDemoCollision solid, WeaponDemoCollision target, WeaponDemoSeek seek)

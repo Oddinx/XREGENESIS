@@ -17,6 +17,7 @@
 #include "train_art.h"
 #include "train_dialog.h"
 #include "train_progression.h"
+#include "stage_intro_dialog.h"
 
 namespace train {
 namespace {
@@ -35,8 +36,7 @@ struct Door
 
 Door s_doors[DOOR_COUNT];
 BossDoorCrossing s_crossing;
-bool s_introSeen;
-int s_introDelay;
+StageIntroDialog s_introDialog(trainIntroLines);
 int s_shakeTimer;
 
 void syncDoorSolids()
@@ -60,7 +60,7 @@ void start()
 {
 	cameraSetEncounterZone(nullptr, -1);
 	cameraSetZones(trainCameraZones, 3);
-	s_introSeen = false;
+	s_introDialog.reset();
 }
 
 void reset(Player& player, int checkpoint)
@@ -84,7 +84,7 @@ void afterReset(int checkpoint)
 	collectiblesSetStage(nullptr);
 	for (const TrainChip& chip : trainChips)
 		collectiblesSpawn(COLLECTIBLE_CHIP, chip.id, chip.x, chip.y);
-	s_introDelay = checkpoint == 0 && !s_introSeen && !gameStateBossDefeated(MAV_TRAIN) ? INTRO_DELAY_TICKS : 0;
+	s_introDialog.schedule(checkpoint == 0 && !gameStateBossDefeated(MAV_TRAIN), INTRO_DELAY_TICKS);
 	s_shakeTimer = TRAIN_SHAKE_TICKS;
 	audioSetBgm(TRAIN_BGM_TRACK);
 }
@@ -96,7 +96,7 @@ bool reachedCheckpoint(const Player& player, int checkpoint)
 
 bool freezePlayer()
 {
-	return s_introDelay > 0 || dialogActive();
+	return s_introDialog.waiting() || dialogActive();
 }
 
 bool doorActive(int* direction, bool* walking)
@@ -118,12 +118,9 @@ void closeArena()
 
 void updatePrePlayer(Player& player, bool worldFrozen)
 {
-	if (s_introDelay > 0 && --s_introDelay == 0)
-		dialogStart(trainIntroLines, sizeof(trainIntroLines) / sizeof(trainIntroLines[0]));
+	s_introDialog.update();
 	if (worldFrozen)
 		return;
-	if (dialogFinished())
-		s_introSeen = true;
 
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{

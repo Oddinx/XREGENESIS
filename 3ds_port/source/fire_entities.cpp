@@ -12,6 +12,7 @@
 #include "collectibles.h"
 #include "fire_enemies.h"
 #include "fire_entity_internal.h"
+#include "game_view.h"
 #include "gameplay_anims.h"
 #include "stage.h"
 #include "tex_loader.h"
@@ -34,6 +35,7 @@ Box s_boxes[BOX_COUNT];
 Box s_platforms[PLATFORM_COUNT];
 Door s_doors[DOOR_COUNT];
 bool s_pickupTaken[PICKUP_COUNT];
+float s_pickupY[PICKUP_COUNT];
 BossDoorCrossing s_doorCrossing;
 unsigned s_tick;
 float s_focusX, s_focusY;
@@ -303,7 +305,6 @@ bool feLoad()
 	feExit();
 	if (!feLoadAtlas(TextureMemory::Vram))
 		return false;
-	memset(s_pickupTaken, 0, sizeof(s_pickupTaken));
 	s_loaded = true;
 	feReset();
 	return true;
@@ -330,12 +331,25 @@ C2D_Image feImage(int rect)
 void feReset(const Player* player)
 {
 	audioSetLoop(SFX_FIRE_LOOP, false);
+	// Godot reloads the scene on death, recreating its placed pickups.
+	memset(s_pickupTaken, 0, sizeof(s_pickupTaken));
 	initEntities();
 	static const CollectibleStage stage = { feItemColumnFloor, feItemCovered };
 	collectiblesSetStage(&stage);
 	spawnCollectibles();
 	s_tick = 0;
 	resetWalls();
+	for (int i = 0; i < PICKUP_COUNT; ++i)
+	{
+		const auto& pickup = fePickups[i];
+		s_pickupY[i] = pickup.y;
+		if (pickup.a == 1)
+			continue;
+		// The extra life's Godot body settles with its origin at the floor.
+		const int floor = stageColumnFloor((int)floorf(pickup.x), (int)ceilf(pickup.y));
+		if (floor != STAGE_NO_ROW)
+			s_pickupY[i] = (float)floor;
+	}
 	s_focusX = s_focusY = 0.0f;
 	s_solidCount = 0;
 	if (s_loaded)
@@ -545,6 +559,8 @@ void feDraw(const C2D_Image* images, float ox, float oy)
 {
 	if (!s_loaded)
 		return;
+	// fire_level.tscn overrides the moving walls to z=4. X and Zero are z=5.
+	drawWalls(ox, oy);
 	drawGimmicksFront(images, ox, oy);
 	feEnemiesDraw(images, ox, oy);
 }
@@ -554,7 +570,6 @@ void feDrawDoors(float ox, float oy)
 	if (!s_loaded)
 		return;
 	drawDoors(ox, oy);
-	drawWalls(ox, oy);
 }
 
 // Flame Hoganmer flameParticles: FlameHoganmer z_index 4 + child z_index 7 = 11 (above Front z=9).
@@ -565,24 +580,8 @@ void feDrawFlames(float ox, float oy)
 	feEnemiesDrawFlames(ox, oy);
 }
 
-// Additive highlights for the animated wall fixtures.
-void feDrawLights(float ox, float oy, C2D_Image radialLight)
+float feWallLightEnergy()
 {
-	if (!s_loaded)
-		return;
-	auto drawGlow = [&](float wx, float wy, float radius, u32 color)
-	{
-		if (!inView(wx - radius, wy - radius, wx + radius, wy + radius, 0.0f))
-			return;
-		C2D_ImageTint tint;
-		C2D_PlainImageTint(&tint, color, 1.0f);
-		float s = 2.0f * radius / radialLight.subtex->width;
-		C2D_DrawImageAt(radialLight, wx + ox - radius, wy + oy - radius, 0.0f, &tint, s, s);
-	};
-	constexpr int WALL_LIGHT_COUNT = (int)(sizeof(feWallLights) / sizeof(feWallLights[0]));
-	for (int i = 0; i < WALL_LIGHT_COUNT; ++i)
-	{
-		float x = feWallLights[i].x, y = feWallLights[i].y;
-		drawGlow(x, y, 28.0f, C2D_Color32(255, 195, 180, 75));
-	}
+	constexpr unsigned cycle = sizeof(feWallLightEnergies) / sizeof(*feWallLightEnergies);
+	return feWallLightEnergies[gameview::fireBgTicks % cycle];
 }

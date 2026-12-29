@@ -13,6 +13,7 @@ LitClip phunterClip(int id)
 		case PHUNTER_RUN: return LIT_PHUNTER_RUN;
 		case PHUNTER_SHOOT: return LIT_PHUNTER_SHOOT;
 		case PHUNTER_HURT: return LIT_PHUNTER_HURT;
+		case PHUNTER_DYING_SABER: return LIT_PHUNTER_DYING_SABER;
 		default: return LIT_PHUNTER_IDLE;
 	}
 }

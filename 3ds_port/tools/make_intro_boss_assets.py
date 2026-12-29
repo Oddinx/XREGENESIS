@@ -7,12 +7,14 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from ambient_palette import bake_ambient
+import audit_godot_stage as godot
+from ambient_palette import bake_ambient, bake_luminance_curve
 from make_beeblader_assets import numbers, rect
 from make_gameplay_assets import (
     ATLAS_SIZE, ROOT, SOURCE, Atlas, sections, table_rows,
 )
 from make_stage_assets import find_devkitpro, find_tex3ds
+from sprite_lighting import bake_sprite_frames, scene_light
 
 SPRITES = SOURCE / "assets/sprites/Enemies/intro_boss"
 
@@ -69,6 +71,18 @@ def encounter_metadata():
     lines = [f"constexpr float IB_{k} = {v:.6f}f;" for k, v in consts.items()]
     lines.append(f"constexpr CameraZone IB_ARENA_ZONE = {{ {zone_rect('activation_rect')}, "
                  f"{zone_rect('limit_rect')} }};")
+    boss_scene = sections((SOURCE / "scenes/Enemies/intro_boss.tscn").read_text(encoding="utf-8"))
+    body_rects = []
+    for name in ("CollisionShape2D", "CollisionShape2D2"):
+        body = next(props for heading, props in boss_scene
+                    if heading.startswith(f'node name="{name}" ') and 'parent="."' in heading)
+        x, y = numbers(body, "position")
+        shape_id = re.search(r'shape = SubResource\("([^"]+)"\)', body)[1]
+        shape = next(props for heading, props in boss_scene
+                     if heading == f'sub_resource type="RectangleShape2D" id="{shape_id}"')
+        w, h = numbers(shape, "size")
+        body_rects.append(rect(x - w * 0.5, y - h * 0.5, w, h))
+    lines.append("constexpr WorldRect IB_BODY_SOLIDS[] = { " + ", ".join(body_rects) + " };")
     return "\n".join(lines)
 
 
@@ -85,6 +99,13 @@ def main():
     atlas = Atlas()
     frames, animations = [], []
 
+    _, _, level_nodes = godot.parse(SOURCE / "scenes/Levels/intro_level.tscn")
+    ambient = float(level_nodes["AmbientLight"].props["energy"])
+    textures, _, boss_nodes = godot.parse(SOURCE / "scenes/Enemies/intro_boss.tscn")
+    local_lights = [scene_light(SOURCE, textures, boss_nodes, name) for name in (
+        "FaceLight", "FaceLight2", "FaceLight3", "BodyLight1", "BodyLight2", "FullBodyLight", "OrbLight",
+    )]
+
     specs = []
     trimmed = {}
 
@@ -100,22 +121,27 @@ def main():
                 trimmed[key] = (image.crop(bounds), left + right - w, top + bottom - h)
         return trimmed[key]
 
-    def clip(name, images, ticks, loop):
+    def clip(name, images, ticks, loop, sprite=None):
         if not isinstance(ticks, list):
             ticks = [ticks] * len(images)
-        specs.append((name, [trim(image) for image in images], ticks, loop))
+        if sprite is not None:
+            lit = bake_sprite_frames(images, boss_nodes, sprite, local_lights, ambient_energy=ambient)
+            images = [bake_luminance_curve(image) for image in lit]
+        specs.append((name, [trim(image) for image in images], ticks, loop, sprite is not None))
 
-    clip("IB_BODY", [load("bossBody")], 600, False)
-    clip("IB_BIGGUN", cells(load("IntroBossBigGun"), 22, 37, [(0, 0), (22, 0), (0, 37), (0, 0)]), 6, False)
-    clip("IB_ORB", cells(load("IntroBossOrb"), 28, 28, [(0, 0), (28, 0), (0, 28), (0, 28), (28, 0)]), 4, True)
+    clip("IB_BODY", [load("bossBody")], 600, False, "MainSprite")
+    clip("IB_BIGGUN", cells(load("IntroBossBigGun"), 22, 37, [(0, 0), (22, 0), (0, 37), (0, 0)]),
+         6, False, "BigGunSprite")
+    clip("IB_ORB", cells(load("IntroBossOrb"), 28, 28, [(0, 0), (28, 0), (0, 28), (0, 28), (28, 0)]),
+         4, True, "Orb")
     wheels = cells(load("IntroBossWheels"), 109, 30, [(x, y) for y in (0, 30) for x in (0, 109, 218)])
-    clip("IB_WHEELS_FWD", wheels, 3, True)
-    clip("IB_WHEELS_BWD", wheels[::-1], 3, True)
+    clip("IB_WHEELS_FWD", wheels, 3, True, "Wheels")
+    clip("IB_WHEELS_BWD", wheels[::-1], 3, True, "Wheels")
     gun = load("IntroBossGun")
-    clip("IB_GUN", cells(gun, 63, 30, [(0, 0), (63, 0), (0, 30), (0, 0)]), 6, False)
-    clip("IB_GUN_DEAD", cells(gun, 63, 30, [(63, 30)]), 600, False)
+    clip("IB_GUN", cells(gun, 63, 30, [(0, 0), (63, 0), (0, 30), (0, 0)]), 6, False, "Gun")
+    clip("IB_GUN_DEAD", cells(gun, 63, 30, [(63, 30)]), 600, False, "Gun")
     clip("IB_FACE", cells(load("IntroBossHead"), 56, 109, [(0, 0), (56, 0), (0, 109), (56, 0)]),
-         [34, 9, 9, 9], True)
+         [34, 9, 9, 9], True, "Face")
     clip("IB_SPARKS", cells(load("damageSparksYellow"), 64, 64, [(i * 64, 0) for i in range(6)]), 4, True)
     clip("IB_SHOT", cells(load("introBossShot"), 31, 25,
                           [(31, 0), (0, 0), (31, 0), (0, 25), (31, 0), (31, 25)]), [3, 3, 3, 3, 3, 1], True)
@@ -136,10 +162,14 @@ def main():
             atlas.add(image)
         except ValueError:
             print('FAIL', image.size, atlas.x, atlas.y, atlas.row_height); raise
-    for name, entries, ticks, loop in specs:
+    lit_rects = set()
+    for name, entries, ticks, loop, lit in specs:
         start = len(frames)
         for (image, cx, cy), tick in zip(entries, ticks):
-            frames.append((atlas.add(image), tick, cx, cy))
+            index = atlas.add(image)
+            frames.append((index, tick, cx, cy))
+            if lit:
+                lit_rects.add(index)
         animations.append((name, start, len(entries), int(loop)))
     debris = {key: atlas.add(image) for key, image in debris_images.items()}
 
@@ -162,8 +192,8 @@ def main():
         frames.append((len(atlas.rects) - 1, 600, 0, 0))
     animations.append(("IB_TRUCK", truck_start, 4, 0))
 
-    # Keep the HUD colours independent of stage lighting.
-    raw = {bar_rect, pip_rect}
+    # Preserve the per-sprite lighting and keep the HUD independent of it.
+    raw = lit_rects | {bar_rect, pip_rect}
 
     output = ROOT / "romfs/boss_intro.t3x"
     header = ROOT / "generated/boss_intro_data.h"

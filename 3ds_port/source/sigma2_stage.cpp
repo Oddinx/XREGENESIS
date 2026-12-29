@@ -119,7 +119,8 @@ void playerLight(const Player& player, float (&rgb)[3])
 {
 	const auto& self = SIGMA2_PLAYER_SELF_LIGHT;
 	const float base = ambientGain() + self.energy;
-	const auto beam = lighting::waterBeamColor(player.x, player.y + self.y, self.mask);
+	const float y = player.y + (gameStateIsZeroActive() ? sigmaLighting::ZERO_SELF_LIGHT_Y : self.y);
+	const auto beam = lighting::waterBeamColor(player.x, y, self.mask);
 	for (int i = 0; i < 3; ++i)
 		rgb[i] = base + beam.rgb[i];
 }
@@ -127,10 +128,11 @@ void playerLight(const Player& player, float (&rgb)[3])
 u32 terrainVertex(int layer, int tileX, int tileY, float ambient, const StageLayer& map)
 {
 	const auto beam = lighting::waterBeamVertex(tileX, tileY, sigma2TerrainMasks[layer]);
-	constexpr float divisor = 255.0f * lighting::WATER_TERRAIN_TINT_SCALE;
-	const u32 r = shadeByte((ambient + beam.rgb[0]) * map.red / divisor);
-	const u32 g = shadeByte((ambient + beam.rgb[1]) * map.green / divisor);
-	const u32 b = shadeByte((ambient + beam.rgb[2]) * map.blue / divisor);
+	constexpr float gain = sigmaLighting::DISPLAY_GAIN / (255.0f * lighting::WATER_TERRAIN_TINT_SCALE);
+	constexpr float point = sigmaLighting::TERRAIN_POINT_GAIN;
+	const u32 r = shadeByte((ambient + beam.rgb[0] * point) * map.red * gain);
+	const u32 g = shadeByte((ambient + beam.rgb[1] * point) * map.green * gain);
+	const u32 b = shadeByte((ambient + beam.rgb[2] * point) * map.blue * gain);
 	return (r << 16) | (g << 8) | b;
 }
 
@@ -275,8 +277,8 @@ float ambientGain()
 
 u32 scaledLightTint(float red, float green, float blue)
 {
-	constexpr float scale = lighting::WATER_TERRAIN_TINT_SCALE;
-	return C2D_Color32(shadeByte(red / scale), shadeByte(green / scale), shadeByte(blue / scale), 255);
+	constexpr float gain = sigmaLighting::DISPLAY_GAIN / lighting::WATER_TERRAIN_TINT_SCALE;
+	return C2D_Color32(shadeByte(red * gain), shadeByte(green * gain), shadeByte(blue * gain), 255);
 }
 
 void setCameraZoneEnabled(int zoneId, bool enabled)
@@ -516,24 +518,46 @@ void updateWaterEffects(const Player& player, const water::Contact& previous, co
 
 void drawDoors(float offsetX, float offsetY)
 {
+	const bool lit = lighting::waterLightsActive();
+	if (lit)
+	{
+		lighting::beginWaterScaledTint();
+		C2D_SetTintMode(C2D_TintMult);
+	}
+	const float ambient = ambientGain();
+	const auto drawDoor = [&](C2D_Image image, float x, float y, float angle, float selfEnergy)
+	{
+		if (!image.subtex)
+			return;
+		C2D_ImageTint tint;
+		if (lit)
+		{
+			const auto beam = lighting::waterBeamColor(x, y, 2u);
+			const float base = ambient + selfEnergy;
+			C2D_PlainImageTint(&tint, scaledLightTint(base + beam.rgb[0], base + beam.rgb[1],
+			                                         base + beam.rgb[2]), 1.0f);
+		}
+		C2D_DrawImageAtRotated(image, std::round(x + offsetX), std::round(y + offsetY), 0.0f,
+		                       angle, lit ? &tint : nullptr);
+	};
 	for (int i = 0; i < DOOR_COUNT; ++i)
 	{
 		const auto& door = sigma2Doors[i];
 		if (!enemyNearView(door.x, door.y, 40.0f))
 			continue;
-		const C2D_Image image = animImage(s_doors[i].anim);
-		if (image.subtex)
-			C2D_DrawImageAtRotated(image, std::round(door.x + offsetX), std::round(door.y + offsetY), 0.0f, door.angle);
+		drawDoor(animImage(s_doors[i].anim), door.x, door.y, door.angle, SIGMA2_DOOR_SELF_ENERGY);
 	}
 	for (int i = 0; i < TALL_DOOR_COUNT; ++i)
 	{
 		const auto& door = sigma2TallDoors[i];
 		if (!enemyNearView(door.centerX, door.centerY, 48.0f))
 			continue;
-		const C2D_Image image = animImage(s_tallDoors[i].anim);
-		if (image.subtex)
-			C2D_DrawImageAtRotated(image, std::round(door.centerX + offsetX), std::round(door.centerY + offsetY),
-			                       0.0f, door.angle);
+		drawDoor(animImage(s_tallDoors[i].anim), door.centerX, door.centerY, door.angle, SIGMA2_TALL_DOOR_SELF_ENERGY);
+	}
+	if (lit)
+	{
+		lighting::endWaterScaledTint();
+		C2D_SetTintMode(C2D_TintSolid);
 	}
 }
 
@@ -725,7 +749,7 @@ u8 playerShade(const Player& player)
 		return 0;
 	float rgb[3];
 	playerLight(player, rgb);
-	return shadeByte(1.0f - (rgb[0] + rgb[1] + rgb[2]) / 3.0f);
+	return shadeByte(1.0f - (rgb[0] + rgb[1] + rgb[2]) * (sigmaLighting::DISPLAY_GAIN / 3.0f));
 }
 
 void clearExtraSolids()

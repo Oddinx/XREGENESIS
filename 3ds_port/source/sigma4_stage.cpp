@@ -32,6 +32,8 @@ constexpr int WALL_FIRST_SLOT = 1;
 constexpr int CAMERA_ZONES = sizeof(sigma4CameraZones) / sizeof(*sigma4CameraZones);
 constexpr int WALL_COUNT = sizeof(sigma4NoClimbWalls) / sizeof(*sigma4NoClimbWalls);
 constexpr float DOOR_WALK_SPEED = 20.0f;
+// LCD calibration for the two surfaces highlighted in the corridor before the arena.
+constexpr float CORRIDOR_FIXTURE_GAIN = 0.72f;
 constexpr unsigned BACK_MASK = 4, FLOOR_MASK = 16, PLAYER_MASK = 2;
 constexpr int LIGHT_COLUMNS = VIEW_WIDTH / STAGE_TILE_SIZE + 2;
 constexpr int LIGHT_ROWS = (VIEW_HEIGHT + STAGE_TILE_SIZE - 1) / STAGE_TILE_SIZE + 2;
@@ -85,6 +87,12 @@ void submit(const Sigma4Light& light)
 	constexpr int size = SIGMA4_LIGHT_SIZE;
 	lighting::addWaterLight(light.x, light.y, light.rx, light.ry, light.angle,
 	                        light.rgb, light.mask, sigma4LightSamples[light.profile], size, size);
+}
+
+lighting::BeamColor playerLight(const Player& player)
+{
+	const float offsetY = gameStateIsZeroActive() ? sigmaLighting::ZERO_SELF_LIGHT_Y : SIGMA4_PLAYER_LIGHT_Y;
+	return lighting::waterBeamColor(player.x, player.y + offsetY, PLAYER_MASK);
 }
 
 void updateLightFade(float dt)
@@ -233,8 +241,8 @@ float ambientGain()
 
 u32 scaledTint(float red, float green, float blue)
 {
-	constexpr float scale = lighting::WATER_TERRAIN_TINT_SCALE;
-	return C2D_Color32(shadeByte(red / scale), shadeByte(green / scale), shadeByte(blue / scale), 255);
+	constexpr float gain = sigmaLighting::DISPLAY_GAIN / lighting::WATER_TERRAIN_TINT_SCALE;
+	return C2D_Color32(shadeByte(red * gain), shadeByte(green * gain), shadeByte(blue * gain), 255);
 }
 
 void drawDoors(float ox, float oy)
@@ -242,28 +250,69 @@ void drawDoors(float ox, float oy)
 	if (s_finalArena)
 		return;
 	const float x = sigma4DoorPosition[0], y = sigma4DoorPosition[1];
-	const bool lit = gameState.lightsEnabled;
+	const bool showFx = !s_doorOpen && !s_doorPassed;
+	if (!gameState.lightsEnabled)
+	{
+		drawProp(s_doorAnim, x + ox, y + oy);
+		if (showFx)
+		{
+			drawProp(s_doorFx[0], x + ox, y + oy - 18.0f);
+			drawProp(s_doorFx[1], x + ox, y + oy + 18.0f, nullptr, 3.14159265359f);
+		}
+		return;
+	}
+
+	const C2D_Image image = propImage(s_doorAnim);
+	if (!image.subtex)
+		return;
+	const Tex3DS_SubTexture& uv = *image.subtex;
+	const float left = std::round(x + ox - uv.width * 0.5f);
+	const float top = std::round(y + oy - uv.height * 0.5f);
+	if (left + uv.width <= VIEW_X || left >= VIEW_RIGHT || top + uv.height <= VIEW_Y || top >= VIEW_BOTTOM)
+		return;
+
+	const auto beam = lighting::waterBeamColor(x, y, PLAYER_MASK);
+	const float ambient = ambientGain();
+	const auto tintAt = [&](u8 sample) {
+		const float gain = ambient + sample / 255.0f;
+		return scaledTint((gain + beam.rgb[0]) * CORRIDOR_FIXTURE_GAIN,
+		                  (gain + beam.rgb[1]) * CORRIDOR_FIXTURE_GAIN,
+		                  (gain + beam.rgb[2]) * CORRIDOR_FIXTURE_GAIN);
+	};
+	constexpr int patch = SIGMA4_DOOR_LIGHT_PATCH;
+	constexpr int rows = sizeof(sigma4DoorLightSamples) / sizeof(*sigma4DoorLightSamples) - 1;
+	constexpr int columns = sizeof(sigma4DoorLightSamples[0]) - 1;
+	const float du = (uv.right - uv.left) / columns, dv = (uv.top - uv.bottom) / rows;
+	u32 colors[rows + 1][columns + 1];
+	for (int row = 0; row <= rows; ++row)
+		for (int column = 0; column <= columns; ++column)
+			colors[row][column] = tintAt(sigma4DoorLightSamples[row][column]);
+
+	lighting::beginWaterScaledTint();
+	C2D_SetTintMode(C2D_TintMult);
 	C2D_ImageTint tint;
-	if (lit)
+	for (int row = 0; row < rows; ++row)
+		for (int column = 0; column < columns; ++column)
+		{
+			const Tex3DS_SubTexture part = {
+				patch, patch, uv.left + column * du, uv.top - row * dv,
+				uv.left + (column + 1) * du, uv.top - (row + 1) * dv,
+			};
+			C2D_SetImageTint(&tint, C2D_TopLeft, colors[row][column], 1.0f);
+			C2D_SetImageTint(&tint, C2D_TopRight, colors[row][column + 1], 1.0f);
+			C2D_SetImageTint(&tint, C2D_BotLeft, colors[row + 1][column], 1.0f);
+			C2D_SetImageTint(&tint, C2D_BotRight, colors[row + 1][column + 1], 1.0f);
+			C2D_DrawImageAt({ image.tex, &part }, left + column * patch, top + row * patch, 0.0f, &tint);
+		}
+	if (showFx)
 	{
-		const auto beam = lighting::waterBeamColor(x, y, PLAYER_MASK);
-		const float base = ambientGain() + SIGMA4_DOOR_SELF_ENERGY;
-		C2D_PlainImageTint(&tint, scaledTint(base + beam.rgb[0], base + beam.rgb[1], base + beam.rgb[2]), 1.0f);
-		lighting::beginWaterScaledTint();
-		C2D_SetTintMode(C2D_TintMult);
+		C2D_PlainImageTint(&tint, tintAt(sigma4DoorFxLightSamples[0]), 1.0f);
+		drawProp(s_doorFx[0], x + ox, y + oy - 18.0f, &tint);
+		C2D_PlainImageTint(&tint, tintAt(sigma4DoorFxLightSamples[1]), 1.0f);
+		drawProp(s_doorFx[1], x + ox, y + oy + 18.0f, &tint, 3.14159265359f);
 	}
-	const C2D_ImageTint* shade = lit ? &tint : nullptr;
-	drawProp(s_doorAnim, x + ox, y + oy, shade);
-	if (!s_doorOpen && !s_doorPassed)
-	{
-		drawProp(s_doorFx[0], x + ox, y + oy - 18.0f, shade);
-		drawProp(s_doorFx[1], x + ox, y + oy + 18.0f, shade, 3.14159265359f);
-	}
-	if (lit)
-	{
-		lighting::endWaterScaledTint();
-		C2D_SetTintMode(C2D_TintSolid);
-	}
+	lighting::endWaterScaledTint();
+	C2D_SetTintMode(C2D_TintSolid);
 }
 
 void drawPickups(const C2D_Image* images, float ox, float oy)
@@ -283,7 +332,8 @@ void submitLights(const Player& player)
 	submit(swing);
 	const float energy = SIGMA4_ENTRY_AMBIENT;
 	const float radius = SIGMA4_PLAYER_BACK_RADIUS;
-	submit({ player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, radius, radius, 0.0f,
+	const float backY = gameStateIsZeroActive() ? sigmaLighting::ZERO_BACK_LIGHT_Y : SIGMA4_PLAYER_LIGHT_Y;
+	submit({ player.x, player.y + backY, radius, radius, 0.0f,
 	         { energy, energy, energy }, BACK_MASK, 0 });
 	for (const auto& light : sigma4Lights)
 		submit(light);
@@ -296,7 +346,9 @@ void submitLights(const Player& player)
 			for (int i = 0; i < LIGHT_COLUMNS; ++i)
 			{
 				const auto beam = lighting::waterBeamVertex(s_tileX + i, s_tileY + j, m ? FLOOR_MASK : BACK_MASK);
-				s_terrainLight[m][j][i] = scaledTint(ambient + beam.rgb[0], ambient + beam.rgb[1], ambient + beam.rgb[2]);
+				constexpr float point = sigmaLighting::TERRAIN_POINT_GAIN;
+				s_terrainLight[m][j][i] = scaledTint(ambient + beam.rgb[0] * point,
+				                                    ambient + beam.rgb[1] * point, ambient + beam.rgb[2] * point);
 			}
 }
 
@@ -304,16 +356,31 @@ void terrainLightTile(int layer, int tileX, int tileY, u32 (&corners)[4])
 {
 	const int x = tileX - s_tileX, y = tileY - s_tileY;
 	const auto& grid = s_terrainLight[sigma4TerrainMasks[layer] == FLOOR_MASK];
+	// Godot's two-tile fixture below WallLight18 has a cap on Mid and a hanging section on Front.
+	const bool fixture = tileX >= 47 && tileX <= 48 &&
+	                     ((layer == SIGMA4_MID_LAYER && tileY >= -55 && tileY <= -49) ||
+	                      (layer == SIGMA4_FRONT_LAYER && tileY >= -49 && tileY <= -42));
 	// drawStageLayers stores the light corners as 0xRRGGBB.
 	const u32 rgba[] = { grid[y][x], grid[y][x + 1], grid[y + 1][x], grid[y + 1][x + 1] };
 	for (int i = 0; i < 4; ++i)
-		corners[i] = ((rgba[i] & 255u) << 16) | (rgba[i] & 0xff00u) | ((rgba[i] >> 16) & 255u);
+	{
+		u32 red = rgba[i] & 255u;
+		u32 green = (rgba[i] >> 8) & 255u;
+		u32 blue = (rgba[i] >> 16) & 255u;
+		if (fixture)
+		{
+			red = static_cast<u32>(red * CORRIDOR_FIXTURE_GAIN + 0.5f);
+			green = static_cast<u32>(green * CORRIDOR_FIXTURE_GAIN + 0.5f);
+			blue = static_cast<u32>(blue * CORRIDOR_FIXTURE_GAIN + 0.5f);
+		}
+		corners[i] = (red << 16) | (green << 8) | blue;
+	}
 }
 
 u32 playerLightTint(const Player& player)
 {
 	const float base = ambientGain() + SIGMA4_ENTRY_AMBIENT;
-	const auto beam = lighting::waterBeamColor(player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, PLAYER_MASK);
+	const auto beam = playerLight(player);
 	return scaledTint(base + beam.rgb[0], base + beam.rgb[1], base + beam.rgb[2]);
 }
 
@@ -321,8 +388,9 @@ u8 playerShade(const Player& player)
 {
 	if (!gameState.lightsEnabled)
 		return 0;
-	const auto beam = lighting::waterBeamColor(player.x, player.y + SIGMA4_PLAYER_LIGHT_Y, PLAYER_MASK);
-	return shadeByte(1.0f - ambientGain() - SIGMA4_ENTRY_AMBIENT - (beam.rgb[0] + beam.rgb[1] + beam.rgb[2]) / 3.0f);
+	const auto beam = playerLight(player);
+	const float gain = ambientGain() + SIGMA4_ENTRY_AMBIENT + (beam.rgb[0] + beam.rgb[1] + beam.rgb[2]) / 3.0f;
+	return shadeByte(1.0f - gain * sigmaLighting::DISPLAY_GAIN);
 }
 
 } // namespace sigma4

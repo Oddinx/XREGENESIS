@@ -4,6 +4,7 @@
 #include "enemy_system.h"
 #include "water_enemies.h"
 #include "water_enemy_internal.h"
+#include "weapons.h"
 
 namespace water::enemies {
 namespace {
@@ -89,6 +90,8 @@ bool onHit(Enemy& e)
 void updateDying(Enemy& e, float dt)
 {
 	fall(e, dt);
+	if (e.anim.id == VICTOROID_DYING_SABER)
+		advance(e.anim);
 	if (e.deathTimer % EXPLOSION_INTERVAL == 0)
 	{
 		const int pulse = e.deathTimer / EXPLOSION_INTERVAL;
@@ -126,6 +129,8 @@ const EnemyDef VICTOROID_DEF = {
 	},
 	.onHit = onHit,
 	.onDefeat = [](Enemy& e) {
+		if (weaponsApplyingSaberHit())
+			animPlay(e.anim, VICTOROID_DYING_SABER);
 		e.deathTimer = DEATH_TICKS;
 		spawnDefeatExplosion(e.x, e.y, false);
 		return DEFEAT_DEFERRED;

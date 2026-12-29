@@ -1,6 +1,5 @@
 """Export Vile on-foot boss (Sigma 3 final boss) sprites, curves, projectiles, and dialogue."""
 
-import csv
 import re
 import subprocess
 from copy import copy
@@ -24,7 +23,6 @@ FIRE_TRAIL = "scenes/Enemies/Vile_Boss/fire_trail.tscn"
 ENEMY_SHOT = "scenes/FX/vile_enemy_shot.tscn"
 SHOT_FLASH = "scenes/Enemies/Space_Boss/space_boss_shot_flash.tscn"
 DIALOG_TRES = "scripts/Cutscenes/Dialogs/Sigma3_Level/sigma3_vile.tres"
-TRANSLATIONS_CSV = "translations/translations.csv"
 TICK_UNITS = 10_000
 AMBIENT = 0.4  # Sigma 3 AmbientLight and stage_select.gd entry ambient level.
 FLASH_COLOR = (0.88, 0.723, 1.0, 1.0)
@@ -515,17 +513,10 @@ def export_dialog():
     entries = re.findall(r'speaker = "([^"]+)"\s+text = "([^"]+)"', tres)
     assert len(entries) == 5, entries
 
-    english = {}
-    with (SOURCE / TRANSLATIONS_CSV).open("r", encoding="utf-8", newline="") as fh:
-        for row in csv.reader(fh):
-            if len(row) >= 2:
-                english[row[0]] = row[1]
-
     speaker_map = {"vile": "DLG_VILE", "x": "DLG_X"}
     lines = []
     for sp, key in entries:
-        text = english[key].replace("\\", "\\\\").replace('"', '\\"')
-        lines.append(f'    {{ {speaker_map[sp]}, "{text}" }},')
+        lines.append(f"    {{ {speaker_map[sp]}, LocKey::{key} }},")
     return "\n".join(lines)
 
 

@@ -158,13 +158,17 @@ def intro_bridge_light(node):
         node.type == "PointLight2D" and (node.parent or "").startswith(f"{INTRO_BRIDGE_BEAM_GROUP}/"))
 
 
+def intro_baked_light(node):
+    return node.parent in ("FX/SpotLight", "FX/RedLights", "FX/GreenLights", "FX/OrangeLights")
+
+
 def collect(level):
     exts, nodes, by_path = godot.parse(LEVELS / f"{level}_level.tscn")
     ambient = None
     lights = []
     skipped = 0
     for node in nodes:
-        if hidden(node, by_path) or (level == "intro" and intro_bridge_light(node)):
+        if hidden(node, by_path) or (level == "intro" and (intro_bridge_light(node) or intro_baked_light(node))):
             continue
         if level == "fire" and node.parent == FIRE_SPIKE_LIGHT_GROUP:
             continue  # The spike glow is packed with the tiles its mask affects.
@@ -230,9 +234,83 @@ def write_header(data):
             out.append("\t{ 0, 0, 0, 0, 0, 0, 0, 0.0f },")
         out.append("};")
         out.append("")
+    out.extend(intro_projectile_lights())
+    out.extend(fire_scene_lights())
     out.append("} // namespace lightdata")
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     HEADER.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def intro_projectile_lights():
+    from intro_bridge_lights import intro_entry_ambient
+    from make_stage_assets import STAGE_LAYERS
+
+    _, _, intro = godot.parse(LEVELS / "intro_level.tscn")
+    entry_ambient = intro_entry_ambient(RESOURCES)
+    masks = [intro[f"TileMap/{name}"].props["light_mask"] for name, *_ in STAGE_LAYERS]
+    out = [f"constexpr float INTRO_SHOT_AMBIENT = {entry_ambient}f;",
+           "constexpr unsigned introTileMasks[] = { " + ", ".join(masks) + " };",
+           f'constexpr unsigned INTRO_DECORATION_MASK = {intro["TileMap/Back2"].props["light_mask"]};',
+           "struct IntroEnemyShotLight { float x, y, radius, energy; unsigned mask; };",
+           "constexpr IntroEnemyShotLight introEnemyShotLights[] = {"]
+    for name in ("hunter_shot", "carrier_missle"):
+        exts, _, nodes = godot.parse(RESOURCES / f"scenes/FX/{name}.tscn")
+        light = nodes["WorldLight"]
+        texture = godot.res_path(light.props["texture"], exts)
+        assert Path(texture).stem == "roundGradient" and color(light) == (1, 1, 1)
+        x, y = godot.vec(light, "position")
+        radius = ROUND_TEXTURES["roundGradient"] * number(light, "texture_scale", 1.0) * 0.5
+        energy = number(light, "energy", 1.0) + entry_ambient
+        out.append(f'    {{ {x:g}, {y:g}, {radius:g}, {energy:.6f}f, {light.props["range_item_cull_mask"]} }},')
+    out.extend(["};", ""])
+
+    _, _, teleport = godot.parse(RESOURCES / "scenes/FX/teleport.tscn")
+    back_light = teleport["Sprite2D/BackLight"]
+    script = (RESOURCES / "scripts/FX/teleport.gd").read_text(encoding="utf-8")
+    zero_color = tuple(float(channel) for channel in
+                       re.search(r"back_light\.color = Color\(([^)]+)\)", script)[1].split(",")[:3])
+    radius = ROUND_TEXTURES["roundGradient"] * number(back_light, "texture_scale", 1.0) * 0.5
+    energy = number(back_light, "energy", 1.0) + entry_ambient
+    out.extend([f'constexpr unsigned INTRO_TELEPORT_LIGHT_MASK = {back_light.props["range_item_cull_mask"]};',
+                f"constexpr float INTRO_TELEPORT_LIGHT_RADIUS = {radius:.6f}f;",
+                "constexpr float introTeleportLightRgb[][3] = {"])
+    for rgb in (color(back_light), zero_color):
+        out.append("    { " + ", ".join(f"{channel * energy:.6f}f" for channel in rgb) + " },")
+    return out + ["};", ""]
+
+
+def fire_scene_lights():
+    from make_fire_stage_assets import FIRE_LAYERS
+
+    exts, _, nodes = godot.parse(LEVELS / "fire_level.tscn")
+    masks = [str(nodes[f"Tileset/{name}"].props.get("light_mask", 1)) for name in FIRE_LAYERS]
+    fixture_scene = "res://scenes/FX/fire_level/wall_light.tscn"
+    _, _, fixture_nodes = godot.parse(RESOURCES / fixture_scene.removeprefix("res://"))
+    rows = []
+    for node in nodes.values():
+        if hidden(node, nodes):
+            continue
+        fixture = godot.instance_path(node, exts) == fixture_scene
+        if node.parent in ("FX/WorldLights", "FX/TankLight", "FX/BlueWallLights"):
+            light = node
+            size = ROUND_TEXTURES["roundGradient"]
+        elif fixture:
+            light = fixture_nodes["LargeLight"]
+            size = ROUND_TEXTURES["roundMediumGradient"]
+        else:
+            continue
+        x, y = godot.world_pos(node, nodes)
+        sx, sy = godot.vec(light, "scale", (1, 1))
+        radius = size * number(light, "texture_scale", 1.0) * 0.5
+        energy = 1.0 if fixture else number(light, "energy", 1.0)
+        rgb = ", ".join(f"{c * energy:.6f}f" for c in color(light))
+        rows.append(f'    {{ {x:.4f}f, {y:.4f}f, {radius * sx:.4f}f, {radius * sy:.4f}f, '
+                    f'{{ {rgb} }}, {light.props["range_item_cull_mask"]}, {int(fixture)} }},')
+    return [
+        "constexpr unsigned fireTileMasks[] = { " + ", ".join(masks) + " };",
+        "struct FireSceneLight { float x, y, rx, ry; float rgb[3]; unsigned mask; bool flickers; };",
+        "constexpr FireSceneLight fireSceneLights[] = {", *rows, "};", "",
+    ]
 
 
 def write_radial(tex3ds):

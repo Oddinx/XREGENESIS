@@ -10,6 +10,7 @@
 
 #include "audio.h"
 #include "camera.h"
+#include "character_swap.h"
 #include "dialog.h"
 #include "game_state.h"
 #include "ride_armor.h"
@@ -26,6 +27,7 @@ const rideArmor::StageHooks SNOW_HOOKS = {
 		snow::gimmicks::punch(left, top, right, bottom, hits[0], damage);
 	},
 	nullptr,
+	nullptr,
 };
 const rideArmor::StageHooks* s_stage = &SNOW_HOOKS;
 
@@ -34,6 +36,43 @@ const rideArmor::StageHooks* s_stage = &SNOW_HOOKS;
 void rideArmor::bindStage(const StageHooks* hooks)
 {
 	s_stage = hooks ? hooks : &SNOW_HOOKS;
+}
+
+bool rideArmor::canBoard(const Player& player, bool overlaps, bool& showHint, bool allowWalking)
+{
+	// Godot keeps its normal walking player in the "idle" gameplay state.
+	const bool ready = overlaps && (player.state == PLAYER_IDLE ||
+	                               (allowWalking && player.state == PLAYER_RUN && player.onGround));
+	const bool zero = gameStateIsZeroActive();
+	if (!showHint && ready && zero)
+		audioPlaySfx(SFX_INTRO_DATA_SCREEN);
+	showHint = ready && zero;
+	return ready && !zero;
+}
+
+void rideArmor::drawCel(C2D_Image image, const Cel& cel, float x, float y, bool flip,
+                        const C2D_ImageTint* tint)
+{
+	if (!image.subtex)
+		return;
+	const float side = flip ? -1.0f : 1.0f;
+	const float left = roundf(x) + (cel.centerX2 * side - image.subtex->width) * 0.5f;
+	const float top = roundf(y) + (cel.centerY2 - image.subtex->height) * 0.5f;
+	C2D_DrawImageAt(image, roundf(left), roundf(top), 0.0f, tint, side, 1.0f);
+}
+
+void rideArmor::drawPilot(const Cel (&layers)[PILOT_LAYERS], C2D_Image (*image)(int),
+                          float x, float y, bool flip, const C2D_ImageTint* tint)
+{
+	// Child sprite order of RideArmorSprite in both Godot scenes.
+	constexpr u32 upgrades[] = { UPGRADE_HELMET, UPGRADE_ARM, UPGRADE_CHEST,
+	                             UPGRADE_CHEST2, UPGRADE_HADOUKEN };
+	for (int i = 0; i < PILOT_LAYERS; ++i)
+	{
+		const Cel& cel = layers[i];
+		if (cel.rect >= 0 && (gameState.upgradesUnlocked & upgrades[i]))
+			drawCel(image(cel.rect), cel, x, y, flip, tint);
+	}
 }
 
 namespace snow { namespace enemies {
@@ -68,7 +107,7 @@ constexpr PunchBox PUNCH_BOXES[3][3] = {
 
 struct Ride
 {
-	bool boarded, dying, flip, dashing, dashJump, jumping, punching;
+	bool boarded, dying, flip, dashing, dashJump, jumping, punching, showHint;
 	bool dashPossible, jumpPossible, releaseRequired, blocked;
 	int dir, health, invuln, dyingTicks, cooldown, dashTimer, upAge, jumpAge, smokeTick, stepFrame;
 	float dashStartX, jumpStartY, playerX;
@@ -371,7 +410,7 @@ void board(Enemy& e, Player& player)
 	player.ladder = 0;
 }
 
-void stepOut(Enemy& e, Player& player)
+void stepOut(Enemy& e, Player& player, bool voluntary = true)
 {
 	Ride& r = s_ride;
 	r.boarded = false;
@@ -392,24 +431,25 @@ void stepOut(Enemy& e, Player& player)
 	player.state = PLAYER_JUMP;
 	r.cooldown = REBOARD_TICKS;
 	animPlay(e.anim, RIDE_ARMOR_SIT_DOWN);
-	audioPlaySfx(SFX_RIDE_ARMOR_DEACTIVATE);
+	if (voluntary)
+		audioPlaySfx(SFX_RIDE_ARMOR_DEACTIVATE);
 	gameStateSetWeapon(WEAPON_BUSTER);
+}
+
+void destroyArmor(Enemy& e, Player& player)
+{
+	if (s_ride.boarded)
+		stepOut(e, player, false);
+	enemyKill(e, false);
 }
 
 void updateDying(Enemy& e, Player& player)
 {
-	Ride& r = s_ride;
-	if (r.dyingTicks % 18 == 0)
-	{
-		vfxSpawnExplosion(e.x + (float)((r.dyingTicks * 7) % 31 - 15), e.y - 33.0f + (float)((r.dyingTicks * 11) % 41 - 20));
-		audioPlaySfx(SFX_ENEMY_EXPLOSION);
-	}
-	if (++r.dyingTicks >= DYING_TICKS)
-	{
-		if (r.boarded)
-			stepOut(e, player);
-		enemyKill(e);
-	}
+	const int elapsed = ++s_ride.dyingTicks;
+	if (elapsed >= DYING_TICKS)
+		destroyArmor(e, player);
+	else if (elapsed % ENEMY_DEATH_BURST_TICKS == 0)
+		enemySpawnDeathBursts(e.x - CENTER_X, e.y, 25, 20);
 }
 
 } // namespace
@@ -425,27 +465,48 @@ const EnemyDef RIDE_ARMOR_DEF = {
 	},
 	.update = [](Enemy&, const Player&, float) {},
 	.hurtBox = hiddenBox,
-	.debris = [](const Enemy&) {},
+	.debris = [](const Enemy& e) {
+		enemySpawnDebrisParts(e.x - CENTER_X, e.y, rideArmorDebris, DEBRIS_SNOW_ENEMIES);
+	},
 	.draw = [](const Enemy& e, const EnemyDrawCtx& c) {
 		C2D_ImageTint blink;
 		const C2D_ImageTint* tint = c.tint;
 		const int phase = s_ride.dying ? s_ride.dyingTicks : s_ride.invuln;
-		if ((s_ride.dying || s_ride.invuln > 0) && (phase / 2) % 2 == 0)
+		const bool blinking = (s_ride.dying || s_ride.invuln > 0) && (phase / 2) % 2 == 0;
+		const bool snowLight = s_stage == &SNOW_HOOKS && gameState.lightsEnabled;
+		if (snowLight)
+		{
+			C2D_Flush();
+			C2D_SetTintMode(C2D_TintMult);
+			C2D_PlainImageTint(&blink, C2D_Color32(snowRideArmorTint[0], snowRideArmorTint[1],
+			                                      snowRideArmorTint[2], blinking ? 76 : 255), 1.0f);
+			tint = &blink;
+		}
+		else if (blinking)
 		{
 			C2D_AlphaImageTint(&blink, 0.3f);
 			tint = &blink;
 		}
 		C2D_Image litFrame = {};
+		const int step = clips[e.anim.id].start + e.anim.frame - rideArmorStepStart;
 		if (s_stage->litFrame && gameState.lightsEnabled)
-		{
-			const int step = clips[e.anim.id].start + e.anim.frame - rideArmorStepStart;
 			litFrame = s_stage->litFrame(step, s_ride.flip);
+		const float y = c.y - 32.0f;
+		drawClip(e.anim, c.x, y, s_ride.flip, tint, litFrame);
+		if (s_ride.boarded)
+			rideArmor::drawPilot(rideArmorPilot[step], image, c.x, y, s_ride.flip, tint);
+		if (snowLight)
+		{
+			C2D_Flush();
+			C2D_SetTintMode(C2D_TintSolid);
 		}
-		drawClip(e.anim, c.x, c.y - 32.0f, s_ride.flip, tint, litFrame);
+		if (!s_ride.boarded && s_ride.showHint && gameStateIsZeroActive())
+			rideArmor::drawCel(image(rideArmorHint.rect), rideArmorHint, c.x, y, false);
 	},
 	// ride_armor.gd only frees itself from _physics_process, which never runs while it is parked off screen.
 	.stayInRange = [](const Enemy&) { return true; },
 	.drawMargin = 80.0f, .fixedFacing = true, .clearsSpawn = true, .noDrop = true,
+	.customDeathDebris = true,
 };
 
 void rideReset()
@@ -515,17 +576,27 @@ void rideUpdate(Player& player)
 		const float slow = r.dying ? fmaxf(r.dyingTicks / 60.0f, 1.0f) : 1.0f;
 		tickControls(*e, in, slow);
 	}
-	else if (!r.dying && r.cooldown == 0 && !dialogActive() && !door && player.hurtTimer == 0 && !player.ladder)
+	else if (!r.dying && r.cooldown == 0 && !dialogActive() && !door &&
+	         !characterSwap::active() && player.hurtTimer == 0 && !player.ladder)
 	{
 		const float zoneX = e->x + (r.flip ? 17.0f : -17.0f);
-		if (enemyOverlapsPlayer({ zoneX, e->y - 22.0f, 7.0f, 22.0f }, player))
+		const bool overlaps = enemyOverlapsPlayer({ zoneX, e->y - 22.0f, 7.0f, 22.0f }, player);
+		if (rideArmor::canBoard(player, overlaps, r.showHint, s_stage == &SNOW_HOOKS))
 			board(*e, player);
 	}
 	else
+	{
+		r.showHint = false;
 		e->vx = 0.0f;
+	}
 
 	r.blocked = enemyMoveWalker(e->x, e->y, e->vy, e->grounded, r.flip ? -1 : 1, e->vx, STEP_DT, BODY,
 	                            false, true, GRAVITY, MAX_FALL);
+	if (s_stage->touchesLethalTerrain && s_stage->touchesLethalTerrain(e->x, e->y, BODY.halfW, BODY.height))
+	{
+		destroyArmor(*e, player);
+		return;
+	}
 	advance(e->anim);
 	if (r.dying)
 		updateDying(*e, player);

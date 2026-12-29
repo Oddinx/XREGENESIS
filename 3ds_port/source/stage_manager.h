@@ -48,6 +48,10 @@ enum StageId : int
  * stays loaded and false is returned. */
 bool stageManagerLoad(StageId id);
 
+/* Load on stage entry, or when the pause menu enables the test swap. */
+bool stageManagerLoadZeroAssets();
+bool stageManagerZeroAssetsLoaded();
+
 /* Frees every stage texture.  Safe to call when nothing is loaded. */
 void stageManagerUnload();
 

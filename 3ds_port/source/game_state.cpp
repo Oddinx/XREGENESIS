@@ -2,6 +2,7 @@
 #include <cstring>
 #include <atomic>
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cerrno>
 #include <sys/stat.h>
@@ -9,7 +10,9 @@
 
 #include <3ds.h>
 
+#include "achievements.h"
 #include "game_state.h"
+#include "loc.h"
 #include "stage_manager.h"
 
 GameState gameState;
@@ -20,7 +23,10 @@ namespace {
 constexpr char SAVE_DIR[] = "sdmc:/3ds/XRegenesis";
 constexpr char LEGACY_VERSION[] = "XRG3P001";
 constexpr char SLOT_VERSION[] = "XRG3P002";
-constexpr char SAVE_VERSION[] = "XRG3P003";
+constexpr char VISUAL_OPTIONS_VERSION[] = "XRG3P003";
+constexpr char CHARACTER_SAVE_VERSION[] = "XRG3P004";
+constexpr char SAVE_VERSION[] = "XRG3P005";
+constexpr int UNKNOWN_DEATH_COUNT = -1;
 constexpr int COLLECTIBLE_CHIPS = 160;
 constexpr uint32_t ARMOR_UPGRADES =
 	UPGRADE_HELMET | UPGRADE_BUSTER | UPGRADE_LEG2 | UPGRADE_CHEST |
@@ -33,10 +39,20 @@ struct SlotSettings
 	GameMode mode;
 	bool introCleared;
 	uint8_t visualOptions;
+	bool activeZero;
 };
 
 struct SlotSnapshot { GameState progress; SlotSettings settings; };
 struct SlotPaths { char save[48], temp[48], backup[48]; };
+constexpr SlotPaths ACHIEVEMENT_PATHS = {
+	"sdmc:/3ds/XRegenesis/achievements.bin", "sdmc:/3ds/XRegenesis/achievements.tmp",
+	"sdmc:/3ds/XRegenesis/achievements.bak"
+};
+constexpr char ACHIEVEMENT_VERSION[] = "XRGA001";
+constexpr SlotPaths LANGUAGE_PATHS = {
+	"sdmc:/3ds/XRegenesis/language.cfg", "sdmc:/3ds/XRegenesis/language.tmp",
+	"sdmc:/3ds/XRegenesis/language.bak"
+};
 struct StageClearFlags
 {
 	uint8_t bosses, weapons;
@@ -51,6 +67,7 @@ struct SaveRequest
 };
 
 int s_activeSlot;
+WeaponId s_weaponBeforeZero;
 int s_debugWeaponAmmo[WEAPON_COUNT];
 bool s_stageActive;
 StageClearFlags s_stageStart;
@@ -59,18 +76,19 @@ Thread s_saveWorker;
 LightLock s_saveLock;
 LightEvent s_saveWork, s_saveDone;
 SaveRequest s_pendingSave;
+uint32_t s_pendingAchievements;
+std::atomic<uint32_t> s_savedAchievements;
 uint32_t s_lastRequest, s_lastCompleted;
 bool s_lastSaveOk, s_stopSaving;
 std::atomic<uint32_t> s_saveRevision;
 enum OptionBit : uint8_t { ENVIRONMENT = 1, DISPLAY_FPS = 2, LOW_HEALTH_PULSE = 4 };
 constexpr uint8_t DEFAULT_VISUAL_OPTIONS = ENVIRONMENT | DISPLAY_FPS | LOW_HEALTH_PULSE;
-constexpr SlotSettings DEFAULT_SETTINGS = { GameDifficulty::Normal, GameMode::Standard, false, DEFAULT_VISUAL_OPTIONS };
+constexpr SlotSettings DEFAULT_SETTINGS = { GameDifficulty::Normal, GameMode::Standard, false, DEFAULT_VISUAL_OPTIONS, false };
 SlotSettings s_settings = DEFAULT_SETTINGS;
 
 bool weaponGranted(const GameState& state, WeaponId weapon)
 {
 	return weapon == WEAPON_BUSTER || state.debugAllWeapons ||
-	       (weapon == WEAPON_SWAMP && state.debugSwampWeapon) ||
 	       (state.weaponsUnlocked & (1u << (weapon - 1)));
 }
 
@@ -114,7 +132,7 @@ void applyStageClear(StageId stage, GameState& state, SlotSettings& settings)
 void clearDebug(GameState& state)
 {
 	state.debugInvincible = state.debugInfJump = state.debugAllWeapons = false;
-	state.debugSwampWeapon = state.debugAllChips = false;
+	state.debugZeroSwap = state.debugAllChips = false;
 	if (!weaponGranted(state, state.currentWeapon))
 		state.currentWeapon = WEAPON_BUSTER;
 }
@@ -151,6 +169,12 @@ GameState newProgress()
 	return state;
 }
 
+int etankCapacity(GameDifficulty difficulty)
+{
+	// GameManager.STANDARD_MAX_ETANK_HEALTH / HARD_MAX_ETANK_HEALTH.
+	return difficulty == GameDifficulty::Hard ? 8 : 16;
+}
+
 SlotPaths slotPaths(int slot)
 {
 	SlotPaths paths;
@@ -173,24 +197,50 @@ GameSlotStatus readSnapshot(const char* path, SlotSnapshot& snapshot)
 	const bool header = std::fread(version, sizeof(version), 1, file) == 1;
 	const bool legacy = header && std::memcmp(version, LEGACY_VERSION, sizeof(version)) == 0;
 	const bool previous = header && std::memcmp(version, SLOT_VERSION, sizeof(version)) == 0;
+	const bool withOptions = header && std::memcmp(version, VISUAL_OPTIONS_VERSION, sizeof(version)) == 0;
+	const bool withCharacter = header && std::memcmp(version, CHARACTER_SAVE_VERSION, sizeof(version)) == 0;
 	const bool current = header && std::memcmp(version, SAVE_VERSION, sizeof(version)) == 0;
 	GameState& progress = snapshot.progress;
+	progress = newProgress();
+	const int settingsBytes = legacy ? 0 : (current || withCharacter) ? 5 : withOptions ? 4 : 3;
+	// The original save ended at lightsEnabled, with two bytes of ARM alignment padding.
+	constexpr size_t oldProgressSize = offsetof(GameState, totalDeaths);
+	constexpr size_t oldDataSize = offsetof(GameState, sigma_level_1_complete);
+	const bool sized = std::fseek(file, 0, SEEK_END) == 0;
+	const long size = sized ? std::ftell(file) : -1;
+	const bool oldProgress = !current && !withCharacter &&
+	                         size == long(sizeof(version) + oldProgressSize + settingsBytes);
+	const size_t progressSize = current ? sizeof(progress) : offsetof(GameState, etankEnergy);
+	const bool knownSize = size == long(sizeof(version) + progressSize + settingsBytes) || oldProgress;
+	const size_t bytes = oldProgress ? oldDataSize : progressSize;
 	int visualOptions = DEFAULT_VISUAL_OPTIONS;
-	const bool read = (legacy || previous || current) && std::fread(&progress, sizeof(progress), 1, file) == 1 &&
+	int activeZero = 0;
+	const bool read = (legacy || previous || withOptions || withCharacter || current) && knownSize &&
+	                  std::fseek(file, sizeof(version), SEEK_SET) == 0 &&
+	                  std::fread(&progress, bytes, 1, file) == 1 &&
+	                  (!oldProgress || std::fseek(file, oldProgressSize - oldDataSize, SEEK_CUR) == 0) &&
 	                  (legacy || std::fread(settings, sizeof(settings), 1, file) == 1) &&
-	                  (!current || (visualOptions = std::fgetc(file)) != EOF) &&
+	                  (!(withOptions || withCharacter || current) || (visualOptions = std::fgetc(file)) != EOF) &&
+	                  (!(withCharacter || current) || (activeZero = std::fgetc(file)) != EOF) &&
 	                  std::fgetc(file) == EOF && !std::ferror(file);
 	std::fclose(file);
 	if (!read || !validWeapon(progress.currentWeapon) || progress.lives < 0 || progress.lives > GAME_LIVES_MAX ||
 	    settings[0] >= uint8_t(GameDifficulty::Count) || settings[1] >= uint8_t(GameMode::Count) ||
-	    settings[2] > 1 || (visualOptions & ~DEFAULT_VISUAL_OPTIONS))
+	    settings[2] > 1 || activeZero > 1 || (visualOptions & ~DEFAULT_VISUAL_OPTIONS))
 		return GameSlotStatus::Unreadable;
+	if (oldProgress)
+		progress.totalDeaths = UNKNOWN_DEATH_COUNT;
+	const int tankCapacity = etankCapacity(GameDifficulty(settings[0]));
+	progress.etankEnergy = std::max(0, std::min(progress.etankEnergy, tankCapacity *
+	                                         bitCount(progress.etanksCollected & ETANK_STAGES)));
 	// The single-slot port saved after the fortress and routed directly to Stage Select.
 	snapshot.settings = legacy ? DEFAULT_SETTINGS
 	                           : SlotSettings{ GameDifficulty(settings[0]), GameMode(settings[1]),
-	                                           settings[2] != 0, uint8_t(visualOptions) };
+	                                           settings[2] != 0, uint8_t(visualOptions), activeZero != 0 };
 	if (legacy)
 		snapshot.settings.introCleared = true;
+	if (snapshot.settings.mode == GameMode::Zero)
+		progress.zeroUnlocked = true;
 	clearDebug(progress);
 	return GameSlotStatus::Saved;
 }
@@ -212,13 +262,12 @@ bool removeIfPresent(const char* path)
 	return std::remove(path) == 0 || errno == ENOENT;
 }
 
-bool promoteSave(const SlotPaths& paths)
+bool promoteSave(const SlotPaths& paths, bool (*readable)(const char*))
 {
 	if (std::rename(paths.temp, paths.save) != 0)
 	{
 		// On FAT, keep a readable snapshot until the new one reaches the primary name.
-		SlotSnapshot snapshot;
-		if (readSnapshot(paths.save, snapshot) == GameSlotStatus::Saved)
+		if (readable(paths.save))
 		{
 			if (!removeIfPresent(paths.backup) || std::rename(paths.save, paths.backup) != 0)
 				return false;
@@ -232,29 +281,94 @@ bool promoteSave(const SlotPaths& paths)
 	return true;
 }
 
+FILE* openSaveTemp(const SlotPaths& paths)
+{
+	mkdir("sdmc:/3ds", 0777);
+	mkdir(SAVE_DIR, 0777);
+	return std::fopen(paths.temp, "wb");
+}
+
+bool finishWrite(FILE* file, const SlotPaths& paths, bool written, bool (*readable)(const char*))
+{
+	const bool flushed = written && std::fflush(file) == 0 && fsync(fileno(file)) == 0;
+	const bool closed = std::fclose(file) == 0;
+	if (flushed && closed && promoteSave(paths, readable))
+		return true;
+	removeIfPresent(paths.temp);
+	return false;
+}
+
 bool writeSlot(int slot, SlotSnapshot snapshot)
 {
 	const SlotPaths paths = slotPaths(slot);
-	mkdir("sdmc:/3ds", 0777);
-	mkdir(SAVE_DIR, 0777);
-	FILE* file = std::fopen(paths.temp, "wb");
+	FILE* file = openSaveTemp(paths);
 	if (!file)
 		return false;
 	clearDebug(snapshot.progress);
 	const uint8_t settings[] = { uint8_t(snapshot.settings.difficulty), uint8_t(snapshot.settings.mode),
-	                             uint8_t(snapshot.settings.introCleared), snapshot.settings.visualOptions };
+	                             uint8_t(snapshot.settings.introCleared), snapshot.settings.visualOptions,
+	                             uint8_t(snapshot.settings.activeZero) };
 	const bool written = std::fwrite(SAVE_VERSION, sizeof(SAVE_VERSION), 1, file) == 1 &&
 	                     std::fwrite(&snapshot.progress, sizeof(snapshot.progress), 1, file) == 1 &&
-	                     std::fwrite(settings, sizeof(settings), 1, file) == 1 &&
-	                     std::fflush(file) == 0 && fsync(fileno(file)) == 0;
-	const bool closed = std::fclose(file) == 0;
-	if (written && closed && promoteSave(paths))
+	                     std::fwrite(settings, sizeof(settings), 1, file) == 1;
+	if (finishWrite(file, paths, written, [](const char* path) {
+		    SlotSnapshot existing;
+		    return readSnapshot(path, existing) == GameSlotStatus::Saved;
+	    }))
 	{
 		s_saveRevision.fetch_add(1, std::memory_order_relaxed);
 		return true;
 	}
-	removeIfPresent(paths.temp);
 	return false;
+}
+
+bool readAchievements(const char* path, uint32_t& flags)
+{
+	FILE* file = std::fopen(path, "rb");
+	if (!file)
+		return false;
+	char version[sizeof(ACHIEVEMENT_VERSION)];
+	uint32_t data;
+	const bool valid = std::fread(version, sizeof(version), 1, file) == 1 &&
+	                   std::memcmp(version, ACHIEVEMENT_VERSION, sizeof(version)) == 0 &&
+	                   std::fread(&data, sizeof(data), 1, file) == 1;
+	std::fclose(file);
+	if (valid)
+		flags = data;
+	return valid;
+}
+
+bool readLanguage(const char* path, LanguageId& language)
+{
+	FILE* file = std::fopen(path, "rb");
+	if (!file)
+		return false;
+	char code[3] = {};
+	const bool validSize = std::fread(code, 1, 2, file) == 2 &&
+	                       std::fgetc(file) == EOF && !std::ferror(file);
+	std::fclose(file);
+	if (validSize)
+		for (unsigned i = 0; i < unsigned(LanguageId::Count); ++i)
+			if (std::memcmp(code, locGetCode(LanguageId(i)), 2) == 0)
+			{
+				language = LanguageId(i);
+				return true;
+			}
+	return false;
+}
+
+void writeAchievements(uint32_t flags)
+{
+	FILE* file = openSaveTemp(ACHIEVEMENT_PATHS);
+	if (!file)
+		return;
+	const bool written = std::fwrite(ACHIEVEMENT_VERSION, sizeof(ACHIEVEMENT_VERSION), 1, file) == 1 &&
+	                     std::fwrite(&flags, sizeof(flags), 1, file) == 1;
+	if (finishWrite(file, ACHIEVEMENT_PATHS, written, [](const char* path) {
+		    uint32_t data;
+		    return readAchievements(path, data);
+	    }))
+		s_savedAchievements.store(flags, std::memory_order_relaxed);
 }
 
 void saveWorker(void*)
@@ -267,10 +381,16 @@ void saveWorker(void*)
 			LightLock_Lock(&s_saveLock);
 			const SaveRequest request = s_pendingSave;
 			s_pendingSave.ticket = 0;
+			const uint32_t achievements = s_pendingAchievements;
+			s_pendingAchievements = 0;
 			const bool stopping = s_stopSaving;
 			LightLock_Unlock(&s_saveLock);
+			if (achievements && achievements != gameStateSavedAchievements())
+				writeAchievements(achievements);
 			if (!request.ticket)
 			{
+				if (achievements)
+					continue;
 				if (stopping)
 					return;
 				break;
@@ -313,6 +433,20 @@ void activateSlot(int slot, const SlotSnapshot& snapshot)
 	s_settings = snapshot.settings;
 	s_activeSlot = slot;
 	s_stageActive = false;
+	s_weaponBeforeZero = gameState.currentWeapon;
+	// Earlier builds activated Zero on new slots before the player chose a character.
+	s_settings.activeZero = s_settings.introCleared && s_settings.activeZero && gameStateZeroAvailable();
+	if (s_settings.activeZero)
+		gameState.currentWeapon = WEAPON_BUSTER;
+}
+
+SlotSnapshot activeSnapshot()
+{
+	SlotSnapshot snapshot = { gameState, s_settings };
+	if (s_settings.activeZero)
+		snapshot.progress.currentWeapon = s_weaponBeforeZero;
+	snapshot.settings.activeZero = s_settings.activeZero && gameStateZeroUnlocked();
+	return snapshot;
 }
 
 GameSlotSummary summarize(const SlotSnapshot& snapshot)
@@ -362,7 +496,9 @@ void gameStateFinishFortress()
 	gameState.sigma_level_1_complete = false;
 	gameState.sigma_level_2_complete = false;
 	gameState.sigma_level_3_complete = false;
-	gameState.currentWeapon = WEAPON_BUSTER;
+	gameState.gameBeaten = gameState.zeroUnlocked = true;
+	gameStateResetStageWeapon();
+	gameStateSelectCharacter(true);
 }
 
 bool gameStateStartSaving()
@@ -371,6 +507,7 @@ bool gameStateStartSaving()
 	LightEvent_Init(&s_saveWork, RESET_ONESHOT);
 	LightEvent_Init(&s_saveDone, RESET_ONESHOT);
 	s_pendingSave = {};
+	s_pendingAchievements = 0;
 	s_lastRequest = s_lastCompleted = 0;
 	s_stopSaving = false;
 	s32 priority = 0x30;
@@ -394,7 +531,7 @@ void gameStateStopSaving()
 
 uint32_t gameStateSave()
 {
-	SlotSnapshot snapshot = { gameState, s_settings };
+	SlotSnapshot snapshot = activeSnapshot();
 	restoreStageStart(snapshot.progress);
 	return queueSave(snapshot);
 }
@@ -413,6 +550,30 @@ GameSaveStatus gameStateSaveStatus(uint32_t ticket)
 uint32_t gameStateSaveRevision()
 {
 	return s_saveRevision.load(std::memory_order_relaxed);
+}
+
+uint32_t gameStateLoadAchievements()
+{
+	uint32_t flags = 0;
+	if (!readAchievements(ACHIEVEMENT_PATHS.save, flags))
+		readAchievements(ACHIEVEMENT_PATHS.backup, flags);
+	s_savedAchievements.store(flags, std::memory_order_relaxed);
+	return flags;
+}
+
+uint32_t gameStateSavedAchievements()
+{
+	return s_savedAchievements.load(std::memory_order_relaxed);
+}
+
+void gameStateQueueAchievements(uint32_t flags)
+{
+	if (!s_saveWorker)
+		return;
+	LightLock_Lock(&s_saveLock);
+	s_pendingAchievements = flags;
+	LightLock_Unlock(&s_saveLock);
+	LightEvent_Signal(&s_saveWork);
 }
 
 void gameStateBeginStage()
@@ -442,7 +603,7 @@ bool gameStateWasMaverickStageCleared(StageId stage)
 
 uint32_t gameStateSaveStageClear(StageId stage)
 {
-	SlotSnapshot snapshot = { gameState, s_settings };
+	SlotSnapshot snapshot = activeSnapshot();
 	applyStageClear(stage, snapshot.progress, snapshot.settings);
 	return queueSave(snapshot);
 }
@@ -477,7 +638,7 @@ bool gameStateLoadSlot(int slot)
 {
 	waitForSaves();
 	SlotSnapshot snapshot;
-	if (readSlot(slot, snapshot) != GameSlotStatus::Saved || snapshot.settings.mode != GameMode::Standard)
+	if (readSlot(slot, snapshot) != GameSlotStatus::Saved || !gameModePlayable(snapshot.settings.mode))
 		return false;
 	activateSlot(slot, snapshot);
 	return true;
@@ -487,10 +648,12 @@ bool gameStateCreateSlot(int slot, GameDifficulty difficulty, GameMode mode)
 {
 	waitForSaves();
 	SlotSnapshot ignored;
-	if (difficulty >= GameDifficulty::Count || mode != GameMode::Standard ||
+	if (difficulty >= GameDifficulty::Count || !gameModePlayable(mode) ||
 	    readSlot(slot, ignored) != GameSlotStatus::Empty)
 		return false;
-	SlotSnapshot snapshot = { newProgress(), { difficulty, mode, false, DEFAULT_VISUAL_OPTIONS } };
+	const bool zero = mode == GameMode::Zero;
+	SlotSnapshot snapshot = { newProgress(), { difficulty, mode, false, DEFAULT_VISUAL_OPTIONS, false } };
+	snapshot.progress.zeroUnlocked = zero;
 	if (difficulty == GameDifficulty::Easy)
 		snapshot.progress.lives = GAME_LIVES_EASY;
 	if (!writeSlot(slot, snapshot))
@@ -514,6 +677,34 @@ bool gameStateDeleteSlot(int slot)
 
 bool gameStateIntroCleared() { return s_settings.introCleared; }
 int gameStateActiveSlot() { return s_activeSlot; }
+bool gameStateIsZeroMode() { return s_settings.mode == GameMode::Zero; }
+bool gameStateZeroUnlocked() { return gameStateIsZeroMode() || gameState.zeroUnlocked; }
+bool gameStateZeroAvailable()
+{
+	return gameStateZeroUnlocked() || gameState.debugZeroSwap;
+}
+
+bool gameStateIsZeroActive() { return s_settings.activeZero; }
+
+void gameStateSelectCharacter(bool zero)
+{
+	if (zero == s_settings.activeZero || (zero && !gameStateZeroAvailable()))
+		return;
+	if (zero)
+	{
+		s_weaponBeforeZero = gameState.currentWeapon;
+		gameState.currentWeapon = WEAPON_BUSTER;
+	}
+	else
+		gameState.currentWeapon = weaponGranted(gameState, s_weaponBeforeZero) ? s_weaponBeforeZero : WEAPON_BUSTER;
+	s_settings.activeZero = zero;
+}
+
+void gameStateResetStageWeapon()
+{
+	gameState.currentWeapon = s_weaponBeforeZero = WEAPON_BUSTER;
+}
+
 GameDifficulty gameStateDifficulty() { return s_settings.difficulty; }
 
 GameOptions gameStateOptions()
@@ -522,12 +713,32 @@ GameOptions gameStateOptions()
 	         bool(s_settings.visualOptions & DISPLAY_FPS), bool(s_settings.visualOptions & LOW_HEALTH_PULSE) };
 }
 
+void gameStateLoadLanguage()
+{
+	LanguageId language = LanguageId::EN;
+	if (!readLanguage(LANGUAGE_PATHS.save, language))
+		readLanguage(LANGUAGE_PATHS.backup, language);
+	locSetLanguage(language);
+}
+
+bool gameStateSaveLanguage()
+{
+	FILE* file = openSaveTemp(LANGUAGE_PATHS);
+	if (!file)
+		return false;
+	const bool written = std::fwrite(locGetCode(), 1, 2, file) == 2;
+	return finishWrite(file, LANGUAGE_PATHS, written, [](const char* path) {
+		LanguageId ignored;
+		return readLanguage(path, ignored);
+	});
+}
+
 bool gameStateSaveOptions(const GameOptions& options)
 {
 	waitForSaves();
 	if (!validSlot(s_activeSlot))
 		return false;
-	SlotSnapshot snapshot = { gameState, s_settings };
+	SlotSnapshot snapshot = activeSnapshot();
 	snapshot.settings.visualOptions = (options.environmentParticles ? ENVIRONMENT : 0) |
 	                                  (options.displayFps ? DISPLAY_FPS : 0) |
 	                                  (options.lowHealthPulse ? LOW_HEALTH_PULSE : 0);
@@ -551,7 +762,8 @@ bool gameStateAddLife()
 bool gameStateLoseLife()
 {
 	++s_stageStats.retries;
-	++gameState.totalDeaths;
+	if (gameState.totalDeaths != UNKNOWN_DEATH_COUNT)
+		++gameState.totalDeaths;
 	if (--gameState.lives >= 0)
 		return false;
 	gameState.lives = s_settings.difficulty == GameDifficulty::Easy ? GAME_LIVES_EASY : GAME_LIVES_START;
@@ -573,6 +785,7 @@ void gameStateCollectHeart(int maverick)
 	if (validMaverick(maverick) && !gameStateHasHeart(maverick))
 	{
 		gameState.heartsCollected |= (uint8_t)(1u << maverick);
+		achievementsCheckArmor();
 		gameStateSave();
 	}
 }
@@ -587,8 +800,44 @@ void gameStateCollectEtank(int maverick)
 	if (validMaverick(maverick) && !gameStateHasEtank(maverick))
 	{
 		gameState.etanksCollected |= (uint8_t)(1u << maverick);
+		achievementsCheckArmor();
 		gameStateSave();
 	}
+}
+
+int gameStateEtankCount()
+{
+	return bitCount(gameState.etanksCollected & ETANK_STAGES);
+}
+
+int gameStateEtankCapacity()
+{
+	return etankCapacity(gameStateDifficulty());
+}
+
+int gameStateEtankCharge(int index)
+{
+	if (index < 0 || index >= gameStateEtankCount())
+		return 0;
+	const int capacity = gameStateEtankCapacity();
+	return std::max(0, std::min(capacity, gameState.etankEnergy - index * capacity));
+}
+
+bool gameStateStoreEtankEnergy(int amount)
+{
+	const int available = gameStateEtankCount() * gameStateEtankCapacity() - gameState.etankEnergy;
+	const int stored = std::min(amount, available);
+	if (stored <= 0)
+		return false;
+	gameState.etankEnergy += stored;
+	return true;
+}
+
+int gameStateSpendEtankEnergy(int index, int amount)
+{
+	const int spent = std::min(gameStateEtankCharge(index), std::max(0, amount));
+	gameState.etankEnergy -= spent;
+	return spent;
 }
 
 bool gameStateHasChip(int chip)
@@ -598,8 +847,12 @@ bool gameStateHasChip(int chip)
 
 void gameStateCollectChip(int chip)
 {
-	if (validChip(chip))
+	if (validChip(chip) && !gameStateHasChip(chip))
+	{
 		gameState.chipsCollected[chip >> 5] |= 1u << (chip & 31);
+		if (gameStateChipsCollected() == COLLECTIBLE_CHIPS)
+			achievementsUnlock(AchievementId::Collector);
+	}
 }
 
 int gameStateChipsCollected()
@@ -669,11 +922,22 @@ void gameStateCompleteSigma3()
 
 bool gameStateEverythingCollected()
 {
+	return gameStateArmorAndTanksCollected() &&
+	       (gameState.debugAllChips || gameStateChipsCollected() == COLLECTIBLE_CHIPS);
+}
+
+bool gameStateArmorAndTanksCollected()
+{
 	constexpr uint8_t ALL_HEARTS = (uint8_t)((1u << MAV_COUNT) - 1u);
 	return (gameState.upgradesUnlocked & ARMOR_UPGRADES) == ARMOR_UPGRADES &&
 	       (gameState.etanksCollected & ETANK_STAGES) == ETANK_STAGES &&
-	       (gameState.heartsCollected & ALL_HEARTS) == ALL_HEARTS &&
-	       (gameState.debugAllChips || gameStateChipsCollected() == COLLECTIBLE_CHIPS);
+	       (gameState.heartsCollected & ALL_HEARTS) == ALL_HEARTS;
+}
+
+bool gameStateHasArmorOrTanks()
+{
+	return (gameState.upgradesUnlocked & ARMOR_UPGRADES) || gameState.heartsCollected ||
+	       (gameState.etanksCollected & ETANK_STAGES);
 }
 
 bool gameStateWeaponAvailable(WeaponId weapon)
@@ -812,17 +1076,5 @@ void gameStateSetDebugAllWeapons(bool enabled)
 	if (enabled)
 		std::fill_n(s_debugWeaponAmmo + WEAPON_AIR, MAV_COUNT, GAME_WEAPON_MAX_AMMO);
 	else if (!gameStateWeaponAvailable(gameState.currentWeapon))
-		gameState.currentWeapon = WEAPON_BUSTER;
-}
-
-void gameStateSetDebugSwampWeapon(bool enabled)
-{
-	gameState.debugSwampWeapon = enabled;
-	if (enabled)
-	{
-		gameState.weaponMaxAmmo[WEAPON_SWAMP] = GAME_WEAPON_MAX_AMMO;
-		gameState.weaponAmmo[WEAPON_SWAMP] = GAME_WEAPON_MAX_AMMO;
-	}
-	else if (gameState.currentWeapon == WEAPON_SWAMP && !gameStateWeaponAvailable(WEAPON_SWAMP))
 		gameState.currentWeapon = WEAPON_BUSTER;
 }

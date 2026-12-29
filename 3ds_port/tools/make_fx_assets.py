@@ -23,6 +23,7 @@ The frames are taken from these scenes of the original game:
 ``scenes/FX/Shots/charge_shot_lvl1.tscn``    the charged shot of level one
 ``scenes/FX/Shots/charge_shot_lvl2.tscn``    the charged shot of level two
 ``scenes/FX/dash_smoke.tscn``                the smoke of the dash
+``scenes/FX/dash_spark.tscn``                the flash at the start of a ground dash
 ``scenes/FX/wall_smoke.tscn``                the smoke of the slide on a wall
 ``scenes/FX/wall_spark.tscn``                the sparks of the wall
 ``scenes/Player/player.tscn``                the aura that surrounds X while his
@@ -616,7 +617,7 @@ def build_animation_list(sources=SOURCES) -> tuple[list[dict], list[dict]]:
                 raise SystemExit(f"{texture} is missing.")
 
             start = len(frames)
-            for frame in anim["frames"]:
+            for frame in anim["frames"][:source.get("frame_limit")]:
                 speed = anim["speed"] if anim["speed"] > 0 else 1.0
                 milliseconds = int(round(frame["duration"] / speed * 1000.0))
                 if "w" not in frame:
@@ -1062,6 +1063,18 @@ def main() -> int:
         y = min(top, image.height - bottom)
         cropped = image.crop((x, y, image.width - x, image.height - y))
         frame.update(image=cropped, w=cropped.width, h=cropped.height)
+    # weapons.cpp reflects charged Buster shots at a fixed vertical/horizontal ratio.
+    # Bake the right-facing rebound so the GPU draws an axis-aligned quad at the viewport edge.
+    rebound_cels = []
+    cache = {}
+    rebound_angle = math.degrees(math.atan(0.8))
+    for charge in (1, 2):
+        anim = next(anim for anim in animations if anim["name"] == f"charge{charge}")
+        cels = []
+        for index in range(anim["start"], anim["start"] + anim["count"]):
+            cels.append(frame_image(frames[index], cache).rotate(
+                rebound_angle, resample=Image.Resampling.NEAREST, expand=True))
+        rebound_cels.append(cels)
     lights = {
         "FX_LIGHT_RADIAL_FRAME": build_light_radial(),
         "FX_STREETLIGHT_BEAM_FRAME": build_streetlight_beam(),
@@ -1220,6 +1233,11 @@ def main() -> int:
         air_frames.append({"image": frame, "w": frame.width, "h": frame.height, "duration": 18})
     air_anims.append({"name": "punchParticle", "start": particle_start, "count": particle_count,
                       "loop": 0, "speed": 1000.0 / 18.0})
+    # Use free space in this globally loaded atlas without growing the common FX sheet.
+    for charge, cels in enumerate(rebound_cels, 1):
+        light_frames[f"FX_CHARGE{charge}_REBOUND_FIRST_FRAME"] = len(frames) + len(air_frames)
+        for cel in cels:
+            air_frames.append({"image": bake_ambient(cel), "w": cel.width, "h": cel.height, "duration": 1})
     air_rects = pack_frames(air_frames, air_size - 1)
     assert air_rects is not None, "Air FX must fit in the 512x512 atlas"
     for index, frame in enumerate(air_frames):
@@ -1234,10 +1252,20 @@ def main() -> int:
     frames.extend(air_frames)
     animations.extend(air_anims)
 
-    water_sources = (*WATER_SOURCES, {
-        "scene": "scenes/FX/air_dash.tscn",
-        "animations": (("default", "airDash"),),
-    })
+    # This globally loaded atlas has room for both dash flashes.
+    water_sources = (
+        *WATER_SOURCES,
+        {
+            "scene": "scenes/FX/air_dash.tscn",
+            "animations": (("default", "airDash"),),
+        },
+        {
+            "scene": "scenes/FX/dash_spark.tscn",
+            "animations": (("default", "dashSpark"),),
+            # The final cel is transparent and holds until the scene frees itself.
+            "frame_limit": 9,
+        },
+    )
     water_frames, water_anims = build_animation_list(water_sources)
     light_frames["FX_WATER_FIRST_FRAME"] = len(frames)
     water_width, water_height = 512, 256

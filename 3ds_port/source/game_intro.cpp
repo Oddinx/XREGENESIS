@@ -55,14 +55,6 @@ constexpr float DSP_TAIL = 2 * STEP_TIME;
 
 float scrollExtension() { return s_bottom ? introDualScrollSeconds : 0.0f; }
 
-void loadBottomTarget()
-{
-	bootLog("game_intro: bottom target allocation begin, vram_free=%lu",
-	        static_cast<unsigned long>(vramSpaceFree()));
-	s_bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
-	bootLog("game_intro: C2D_CreateScreenTarget(bottom) ok=%d", s_bottom != nullptr);
-}
-
 float lerp(float a, float b, float t)
 {
 	return a + (b - a) * t;
@@ -341,13 +333,13 @@ void drawPanel(C3D_RenderTarget* target, const IntroView& view, bool logos, floa
 
 } // namespace
 
-bool load()
+bool load(C3D_RenderTarget* bottom)
 {
 	if (s_atlas.tex.data)
 		return true;
 	if (!s_atlas.load("romfs:/game_intro.t3x", introRects, countOf(introRects)))
 		return false;
-	loadBottomTarget();
+	s_bottom = bottom;
 
 	s_capcom = { INTRO_CAPCOM_DEFAULT, 0, 0, false };
 	s_justin = { INTRO_JUSTIN_DEFAULT, 0, 0, false };
@@ -375,12 +367,7 @@ void unload()
 		s_audio = false;
 	}
 	C3D_FrameSync();
-	if (s_bottom)
-	{
-		C3D_RenderTargetDetachOutput(s_bottom);
-		C3D_RenderTargetDelete(s_bottom);
-		s_bottom = nullptr;
-	}
+	s_bottom = nullptr;
 	s_atlas.release();
 }
 

@@ -1,6 +1,4 @@
 """Pack Sigma, his cape, projectiles and conversation from the Sigma 4 scene."""
-import csv
-import json
 import re
 
 from PIL import Image
@@ -270,11 +268,9 @@ def extra(atlas):
     dust = add_image(atlas, SOURCE / godot.res_path(body_nodes["AnimatedSprite2D/DashParticles"].props["texture"], body_exts))
     head = add_image(atlas, source / "sigmaHead.png")
     dialog = (SOURCE / "scripts/Cutscenes/Dialogs/Sigma4_Level/sigma4_sigma.tres").read_text(encoding="utf-8")
-    with (SOURCE / "translations/translations.csv").open(encoding="utf-8", newline="") as file:
-        lines = {row[0]: row[1] for row in csv.reader(file) if len(row) >= 2}
     entries = re.findall(r'speaker = "([^"]+)"\s+text = "([^"]+)"', dialog)
     assert len(entries) == 11
-    rows = "\n".join(f"    {{ DLG_{speaker.upper()}, {json.dumps(lines[key], ensure_ascii=False)} }},"
+    rows = "\n".join(f"    {{ DLG_{speaker.upper()}, LocKey::{key} }},"
                      for speaker, key in entries)
     return f"""constexpr int sigmaSpawn[] = {{ {x}, {y} }};
 constexpr int sigmaEntryClear = {clear};
@@ -287,7 +283,7 @@ constexpr DialogLine sigmaDialog[] = {{
 """ + combat_data() + health_geometry() + effect_data() + death_rays()
 
 
-def descent_lighting():
+def body_lighting():
     exts, _, nodes = godot.parse(SOURCE / BODY)
     sprite = "AnimatedSprite2D"
     frames = re.fullmatch(r'SubResource\("([^"]+)"\)', nodes[sprite].props["sprite_frames"])[1]
@@ -296,17 +292,35 @@ def descent_lighting():
     blackout = float(re.search(r"SIGMA4_FADE_DOWN_LIMIT = ([\d.]+)f", stage)[1])
     script = (SOURCE / "scripts/Enemies/Sigma/sigma.gd").read_text(encoding="utf-8")
     self_drop = float(re.search(r"self_light.energy -= ([\d.]+)", script)[1])
-    lights = [scene_light(SOURCE, exts, nodes, "SelfLight", energy_offset=entry - self_drop)]
-    lights.extend(scene_light(SOURCE, exts, nodes, f"{sprite}/{name}")
-                  for name in ("SelfLight", "HeadLight", "KneeLight", "KneeLight2"))
+    body_lights = [scene_light(SOURCE, exts, nodes, "SelfLight", energy_offset=entry - self_drop),
+                   scene_light(SOURCE, exts, nodes, f"{sprite}/SelfLight")]
+    cape_lights = body_lights + [scene_light(SOURCE, exts, nodes, f"{sprite}/{name}")
+                                 for name in ("HeadLight", "KneeLight", "KneeLight2")]
+    sword_positions = {
+        name: (-float(x), float(y))
+        for name, x, y in re.findall(
+            r'animation == "(\w+)":\s+sword_light.position = Vector2\((-?\d+) \* direction, (-?\d+)\)',
+            script)
+    }
+    # The source cels face left (direction = -1). The result mirrors with the sprite.
+    energy = float(re.search(r"sword_light.energy = ([\d.]+)", script)[1])
+    sword_mask, _, sword_sample = scene_light(SOURCE, exts, nodes, f"{sprite}/SwordLight",
+                                             energy_offset=energy)
+    combat_ambient = float(re.search(r"SIGMA4_FADE_UP_LIMIT = ([\d.]+)f", stage)[1])
 
     def transform(scene, key, _, frame):
-        if scene == BODY and key == (frames, "wearCape"):
-            return next(bake_sprite_frames((frame,), nodes, sprite, lights, ambient_energy=blackout))
-        return frame
+        if scene != BODY or key[0] != frames:
+            return frame
+        animation = key[1]
+        if animation == "wearCape":
+            return next(bake_sprite_frames((frame,), nodes, sprite, cape_lights, ambient_energy=blackout))
+        lights = body_lights
+        if animation in sword_positions:
+            lights = body_lights + [(sword_mask, sword_positions[animation], sword_sample)]
+        return next(bake_sprite_frames((frame,), nodes, sprite, lights, ambient_energy=combat_ambient))
 
     return transform
 
 
 if __name__ == "__main__":
-    export("sigma", SCENES, "SG_", extra, alternate=descent_lighting())
+    export("sigma", SCENES, "SG_", extra, alternate=body_lighting(), padding=1)

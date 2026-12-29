@@ -4,7 +4,6 @@
 #include "camera.h"
 #include "intro_enemy_internal.h"
 #include "stage.h"
-#include "vfx.h"
 
 namespace introEnemy {
 
@@ -42,7 +41,7 @@ bool stormerHit(Enemy& e)
 	if (e.hp > 0)
 		return false;
 	e.deathTimer = 180;
-	vfxSpawnExplosion(e.x, e.y);
+	enemySpawnExplosion(e.x, e.y);
 	return true;
 }
 
@@ -79,8 +78,8 @@ void updateStormerDying(Enemy& enemy, float dt)
 {
 	enemy.y += 20.0f * dt;
 	if (enemy.deathTimer % 12 == 0)
-		vfxSpawnExplosion(enemy.x + 18.0f * ((enemy.deathTimer % 24 == 0) ? 1 : -1),
-		                  enemy.y - 25.0f + (enemy.deathTimer % 84));
+		enemySpawnExplosion(enemy.x + 18.0f * ((enemy.deathTimer % 24 == 0) ? 1 : -1),
+		                    enemy.y - 25.0f + (enemy.deathTimer % 84));
 }
 
 bool cityStormerInRange(const Enemy& enemy)

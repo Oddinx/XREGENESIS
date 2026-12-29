@@ -11,6 +11,7 @@ from make_gameplay_assets import pack_animations, sections, table_rows
 from make_lighting_assets import world_matrix
 from make_snow_stage_assets import pow2
 from make_swamp_stage_assets import cpp_float, float_row, row, sub_id
+from ride_armor_assets import pack_ride_pilot
 
 RES = stage.RESOURCES
 RIDE_SCENE = "scenes/Player/ride_armor_space.tscn"
@@ -207,6 +208,7 @@ def export_enemies(tex3ds, export_texture, nodes, write_header):
     export_hogan_flame(write_header)
     atlas = BossAtlas(512, 512)
     steps, animations = pack_enemy_animations(atlas)
+    pilot = pack_ride_pilot(atlas, RES, RIDE_SCENE, ANIMATIONS[RIDE_SCENE], animations)
 
     def debris_table(name, entries):
         items = [row(map(str, (rect, ox, oy, d))) for rect, ox, oy, d in entries]
@@ -229,7 +231,9 @@ def export_enemies(tex3ds, export_texture, nodes, write_header):
     assert all(0 <= x < x + w <= width and 0 <= y < y + h <= height for x, y, w, h in atlas.rects)
     export_texture(tex3ds, "space_enemies", atlas.image.crop((0, 0, width, height)))
 
-    write_header("enemy_art", f'''namespace space::enemies {{
+    write_header("enemy_art", f'''#include "../source/ride_armor.h"
+
+namespace space::enemies {{
 struct ArtRect {{ int x, y, w, h; }};
 struct ArtStep {{ int rect, ticks, centerX2, centerY2; }};
 struct ArtClip {{ int start, count, loop; }};
@@ -250,5 +254,6 @@ constexpr ArtClip clips[] = {{
 {debris_table("rideArmorSpaceDebris", ride_debris)}
 constexpr int SPACE_RIDE_BAR_RECT = {ride_bar};
 constexpr int SPACE_RIDE_PIP_RECT = {ride_pip};
+{pilot}
 }}
 ''')

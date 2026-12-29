@@ -90,6 +90,18 @@ def sprite_profile(path, clip, frame, direction):
     return sprite, origin, moving, hidden
 
 
+def bake_enemy_frame(path, clip, frame_index, frame, mirror, nodes, lighting, ambient):
+    sprite, origin, moving, hidden = sprite_profile(path, clip, frame_index, 1 if mirror else -1)
+    lights = [(mask, moving.get(name, pos), sample)
+              for name, (mask, pos, sample) in lighting.items() if name not in hidden]
+    if mirror:
+        frame = ImageOps.mirror(frame)
+    # The renderer applies Jet's authored opacity.
+    rgba = (1, 1, 1, 1) if sprite == "Jet" else None
+    return next(bake_sprite_frames([frame], nodes, sprite, lights, ambient_energy=ambient,
+                                   modulate=rgba, origin=origin))
+
+
 def pack_lighting(atlas, resources, level, native_clips, native_animations):
     clips = {**native_clips, **REUSED_CLIPS}
     directional = level["AmbientLight"]
@@ -100,17 +112,8 @@ def pack_lighting(atlas, resources, level, native_clips, native_animations):
     scenes = {path: read_enemy_lights(resources, path, level_energy) for path in clips}
 
     def bake(path, key, frame_index, frame, mirror):
-        nodes, lighting = scenes[path]
         clip = clips[path][key] if isinstance(key, tuple) else key
-        sprite, origin, moving, hidden = sprite_profile(path, clip, frame_index, 1 if mirror else -1)
-        lights = [(mask, moving.get(name, pos), sample)
-                  for name, (mask, pos, sample) in lighting.items() if name not in hidden]
-        if mirror:
-            frame = ImageOps.mirror(frame)
-        # The renderer applies Jet's authored opacity for both variants.
-        rgba = (1, 1, 1, 1) if sprite == "Jet" else None
-        return next(bake_sprite_frames([frame], nodes, sprite, lights, ambient_energy=ambient,
-                                       modulate=rgba, origin=origin))
+        return bake_enemy_frame(path, clip, frame_index, frame, mirror, *scenes[path], ambient)
 
     steps = []
     starts = [{}, {}, {}]

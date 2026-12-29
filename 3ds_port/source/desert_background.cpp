@@ -5,6 +5,7 @@
 #include "desert_art.h"
 #include "desert_progression.h"
 #include "enemy_common.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "stage_manager.h"
 
@@ -50,7 +51,18 @@ void drawLayer(const DesertParallaxLayer& layer, float yOffset)
 			continue;
 		drawEdge(index, s_topRows, x, y - layer.topPadding, y);
 		if (bottom > 0.0f && y < VIEW_HEIGHT)
-			C2D_DrawImageAt({ s_bgTexture, &rect }, VIEW_X + x, VIEW_Y + y, 0.0f);
+		{
+			C2D_ImageTint tint;
+			const bool litForeground = layer.foreground && gameState.lightsEnabled;
+			if (litForeground)
+			{
+				const float sampleX = (fmaxf(0.0f, x) + fminf(VIEW_WIDTH, x + rect.width)) * 0.5f;
+				const float sampleY = (fmaxf(0.0f, y) + fminf(VIEW_HEIGHT, bottom)) * 0.5f;
+				const u8 gain = sunlightBrightness(gameview::camPixelX + sampleX, gameview::camPixelY + sampleY, 2048);
+				C2D_PlainImageTint(&tint, C2D_Color32(gain, gain, gain, 255), 1.0f);
+			}
+			C2D_DrawImageAt({ s_bgTexture, &rect }, VIEW_X + x, VIEW_Y + y, 0.0f, litForeground ? &tint : nullptr);
+		}
 		drawEdge(index, s_bottomRows, x, bottom, bottom + layer.bottomPadding);
 	}
 }
@@ -160,9 +172,13 @@ void drawParallax(const Player& player, bool foreground)
 	if (!s_bgTexture || (foreground && ((x > ROCKS_HIDE_BEGIN_X && x < ROCKS_HIDE_END_X) || x > ROCKS_HIDE_FINAL_X)))
 		return;
 	const float yOffset = foreground && x > ROCKS_OFFSET_CHANGE_X ? ROCKS_OFFSET_DELTA_Y : 0.0f;
+	if (foreground && gameState.lightsEnabled)
+		C2D_SetTintMode(C2D_TintMult);
 	for (const DesertParallaxLayer& layer : desertParallaxLayers)
 		if (layer.foreground == foreground)
 			drawLayer(layer, yOffset);
+	if (foreground && gameState.lightsEnabled)
+		C2D_SetTintMode(C2D_TintSolid);
 }
 
 } // namespace desert

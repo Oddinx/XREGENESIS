@@ -60,7 +60,7 @@ def export_card(stage, tex3ds):
     for width, height in ((512, 512), (1024, 512), (1024, 1024)):
         atlas.image = Image.new("RGBA", (width, height))
         try:
-            atlas.layout(bounds=(width, height))
+            atlas.layout(bounds=(width, height), padding=1)
         except ValueError:
             continue
         break

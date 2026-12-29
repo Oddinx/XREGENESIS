@@ -12,7 +12,8 @@ struct BusterSweep;
 
 bool propsLoad();
 void propsExit();
-void propsReset(bool startInIntroRoom, bool pastBeeBlader);
+void propsReset(bool pastBeeBlader);
+void propsBreakIntroOpening(const Player& player);
 void propsBreakBeeBridge();
 bool propsBeeBridgeFalling();
 void propsUpdate(Player* player, bool upPressed, bool downPressed, float dt);
@@ -24,12 +25,12 @@ bool propsDoorActive(int* direction, bool* walking);
 void propsConstrainDoors(Player& player);
 void propsCheckIntroGate(const Player& player);
 void propsDraw(float offsetX, float offsetY);
+void propsDrawWakeLight(float offsetX, float offsetY, int elapsed);
 void propsDrawDoors(float offsetX, float offsetY);
 void propsDrawAmbient(float offsetX, float offsetY);
 void propsDrawBackgroundBees(float offsetX, float offsetY, C2D_Image beam);
 void propsDrawSpinningLamps(float offsetX, float offsetY, C2D_Image cone);
 void propsDrawSwingingLamps(float offsetX, float offsetY, C2D_Image cone);
-void propsDrawRailGlows(float offsetX, float offsetY, C2D_Image radial);
 C2D_Image propsImage(int index);
 
 // World collision combines the baked tile masks with the live prop bounds.

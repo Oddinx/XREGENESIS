@@ -1,11 +1,15 @@
 #include <citro2d.h>
+#include <cmath>
 #include <string.h>
 
 #include "audio.h"
 #include "game_state.h"
 #include "menu.h"
 #include "menu_data.h"
+#include "stage_select.h"
 #include "tex_loader.h"
+
+bool menuLegacyStageSelect = false;
 
 namespace {
 
@@ -61,7 +65,7 @@ C2D_Image image(int id) { return { &s_texture, &s_sub[id] }; }
 
 void draw(int id, float x, float y)
 {
-	C2D_DrawImageAt(image(id), x, y, 0.5f, nullptr);
+	C2D_DrawImageAt(image(id), std::round(x), std::round(y), 0.5f, nullptr);
 }
 
 void drawRect(float x, float y, float w, float h, u32 color)
@@ -108,10 +112,12 @@ int moveCell(int from, int dx, int dy)
 
 }
 
-bool menuLoaded() { return s_loaded; }
+bool menuLoaded() { return s_loaded || stageSelect::loaded(); }
 
 bool menuLoad()
 {
+	if (!menuLegacyStageSelect)
+		return stageSelect::loaded() || stageSelect::load();
 	if (s_loaded)
 		return true;
 	if (!texLoad("romfs:/ui_menu.t3x", s_texture, TextureMemory::Vram))
@@ -149,6 +155,7 @@ bool menuLoad()
 
 void menuUnload()
 {
+	stageSelect::unload();
 	if (s_textBuf)
 	{
 		C2D_TextBufDelete(s_textBuf);
@@ -163,6 +170,11 @@ void menuUnload()
 
 void menuShow(MenuScreen screen)
 {
+	if (stageSelect::loaded())
+	{
+		stageSelect::open();
+		return;
+	}
 	s_screen = screen;
 	s_ticks = 0;
 	s_fade = 255;
@@ -177,6 +189,8 @@ void menuShow(MenuScreen screen)
 
 MenuEvent menuUpdate(u32 down, int dx, int dy)
 {
+	if (stageSelect::loaded())
+		return stageSelect::update(down, dx, dy);
 	if (!s_loaded)
 		return MENU_EVENT_NONE;
 	++s_ticks;
@@ -322,6 +336,11 @@ MenuEvent menuUpdate(u32 down, int dx, int dy)
 
 void menuDraw()
 {
+	if (stageSelect::loaded())
+	{
+		stageSelect::draw();
+		return;
+	}
 	if (!s_loaded)
 		return;
 	const u32 white = C2D_Color32(235, 243, 255, 255);

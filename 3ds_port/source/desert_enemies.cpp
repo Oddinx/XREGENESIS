@@ -4,6 +4,7 @@
 #include "desert_enemy_spawns.h"
 #include "enemy_catalog.h"
 #include "game_state.h"
+#include "gameplay_anims.h"
 #include "props.h"
 
 namespace desert { namespace enemies {
@@ -11,7 +12,6 @@ namespace {
 
 constexpr int MARKER_COUNT = sizeof(desertEnemySpawns) / sizeof(desertEnemySpawns[0]);
 constexpr int FINAL_CHECKPOINT = 4;
-constexpr float PHUNTER_SELF_LIGHT_REDUCTION = 0.05f; // phunter.gd
 static_assert(MARKER_COUNT <= MAX_ENEMY_SPAWNS, "Desert has too many enemy spawn markers");
 
 C3D_Tex s_texture;
@@ -41,17 +41,29 @@ bool spawnAllowed(const EnemySpawn& spawn)
 
 void drawDefault(const Enemy& e, const EnemyDrawCtx& ctx, bool flip)
 {
-	const u8 brightness = e.type == ENEMY_PHUNTER ? selfLitBrightness(PHUNTER_SELF_LIGHT_REDUCTION) : 255;
-	const bool shaded = !ctx.tint && brightness < 255;
-	C2D_ImageTint tint;
-	if (shaded)
+	if (e.type == ENEMY_PHUNTER)
 	{
-		C2D_SetTintMode(C2D_TintMult);
-		C2D_PlainImageTint(&tint, C2D_Color32(brightness, brightness, brightness, 255), 1.0f);
+		constexpr int art[][3] = {
+			{ DESERT_PHUNTER_IDLE_LEFT, DESERT_PHUNTER_IDLE_RIGHT, DESERT_PHUNTER_IDLE_RAW },
+			{ DESERT_PHUNTER_RUN_LEFT, DESERT_PHUNTER_RUN_RIGHT, DESERT_PHUNTER_RUN_RAW },
+			{ DESERT_PHUNTER_SHOOT_LEFT, DESERT_PHUNTER_SHOOT_RIGHT, DESERT_PHUNTER_SHOOT_RAW },
+			{ DESERT_PHUNTER_HURT_LEFT, DESERT_PHUNTER_HURT_RIGHT, DESERT_PHUNTER_HURT_RAW },
+			{ DESERT_PHUNTER_DYING_SABER_LEFT, DESERT_PHUNTER_DYING_SABER_RIGHT, DESERT_PHUNTER_DYING_SABER_RAW },
+		};
+		int pose = 0;
+		switch (e.anim.id)
+		{
+			case PHUNTER_RUN: pose = 1; break;
+			case PHUNTER_SHOOT: pose = 2; break;
+			case PHUNTER_HURT: pose = 3; break;
+			case PHUNTER_DYING_SABER: pose = 4; break;
+		}
+		const bool lights = gameState.lightsEnabled;
+		const SpriteAnim anim = { art[pose][lights ? int(flip) : 2], e.anim.frame, 0 };
+		drawClip(anim, ctx.x, ctx.y, !lights && flip, ctx.tint);
+		return;
 	}
-	introEnemy::drawIntroAnimation(ctx.images, e.anim, ctx.x, ctx.y, flip, shaded ? &tint : ctx.tint);
-	if (shaded)
-		C2D_SetTintMode(C2D_TintSolid);
+	introEnemy::drawIntroAnimation(ctx.images, e.anim, ctx.x, ctx.y, flip, ctx.tint);
 }
 
 const StageEnemySet SET = {

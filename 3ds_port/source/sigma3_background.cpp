@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "enemy_common.h"
+#include "game_state.h"
 #include "game_view.h"
 #include "sigma3_art.h"
 #include "sigma3_internal.h"
@@ -50,7 +51,7 @@ void drawLayer(const Sigma3ParallaxLayer& layer)
 	const float stepX = layer.period[0] > 0.0f ? layer.period[0] : VIEW_WIDTH + w;
 	const float stepY = layer.period[1] > 0.0f ? layer.period[1] : VIEW_HEIGHT + totalH;
 
-	const float ambient = ambientGain();
+	const float ambient = gameState.lightsEnabled ? ambientGain() * sigmaLighting::DISPLAY_GAIN : 1.0f;
 	const u8 tintR = static_cast<u8>(std::round(layer.rgb[0] * ambient));
 	const u8 tintG = static_cast<u8>(std::round(layer.rgb[1] * ambient));
 	const u8 tintB = static_cast<u8>(std::round(layer.rgb[2] * ambient));
@@ -179,7 +180,8 @@ void updateBridgeFlags()
 
 void drawBridgeFlags(int zIndex)
 {
-	const u8 shade = static_cast<u8>(std::round(ambientGain() * 255.0f));
+	const float ambient = gameState.lightsEnabled ? ambientGain() * sigmaLighting::DISPLAY_GAIN : 1.0f;
+	const u8 shade = static_cast<u8>(std::round(ambient * 255.0f));
 	C2D_ImageTint tint;
 	bool tinted = false;
 	for (int i = 0; i < FLAG_COUNT; ++i)

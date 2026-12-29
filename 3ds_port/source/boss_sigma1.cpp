@@ -637,16 +637,8 @@ bool startedDying()
 
 void update(Player& player, float dt, bool worldFrozen)
 {
-	if (player.hp <= 0)
-	{
-		if (g_boss.phase != Phase::Dormant)
-		{
-			clearShotsAndBabies(false);
-			worldBindBossSolids(nullptr, 0);
-			worldBindBossDecks(nullptr, 0);
-		}
+	if (player.hp <= 0 && g_boss.phase != Phase::Fight)
 		return;
-	}
 	if (g_boss.phase == Phase::Fight && worldFrozen)
 		return;
 
@@ -790,9 +782,9 @@ void trace(BusterSweep& sweep)
 		return;
 	const float ex = S1B_SPAWN_X + g_boss.eyeX + EYE_DAMAGE_OFF_X;
 	const float ey = S1B_SPAWN_Y + g_boss.eyeY + EYE_DAMAGE_OFF_Y;
-	sweep.test(ex - EYE_DAMAGE_RADIUS, ey - EYE_DAMAGE_RADIUS,
-	           ex + EYE_DAMAGE_RADIUS, ey + EYE_DAMAGE_RADIUS,
-	           BUSTER_SIGMA1_BOSS, INDEX_EYE, g_boss.protectedEye || g_boss.invuln > 0);
+	sweep.testBoss(ex - EYE_DAMAGE_RADIUS, ey - EYE_DAMAGE_RADIUS,
+	               ex + EYE_DAMAGE_RADIUS, ey + EYE_DAMAGE_RADIUS,
+	               BUSTER_SIGMA1_BOSS, INDEX_EYE, g_boss.protectedEye, g_boss.invuln > 0);
 	traceBabies(sweep);
 }
 
@@ -807,34 +799,7 @@ int shotDamage(int index, const PlayerShot& shot)
 {
 	if (index != INDEX_EYE)
 		return babyShotDamage(shot);
-	if (shot.kind == SHOT_NONE)
-		return shot.damage;
-	// sigma_boss_1.gd: weakness_to_air = true.
-	if (shot.weapon == WEAPON_AIR)
-		return (shot.kind == SHOT_AIR_CHARGED || shot.pierces) ? 8 : 6;
-	if (shot.weapon != WEAPON_BUSTER)
-	{
-		switch (shot.kind)
-		{
-			case SHOT_FIRE_CHARGED:
-			case SHOT_SWAMP_SHIELD:
-			case SHOT_SNOW_CHARGED:
-			case SHOT_DESERT_CHARGED:
-			case SHOT_TRAIN_CHARGED:
-			case SHOT_WATER_CHARGED:
-			case SHOT_SPACE_SHIELD:
-				return 3;
-			default:
-				return shot.pierces ? 3 : 2;
-		}
-	}
-	switch (shot.kind)
-	{
-		case SHOT_CHARGE1: return 3;
-		case SHOT_CHARGE2: return (gameState.upgradesUnlocked & UPGRADE_BUSTER) ? 5 : 4;
-		case SHOT_CHARGE_BEAM: return 5;
-		default: return shot.damage > 2 ? 3 : 2;
-	}
+	return weaponsBossShotDamage(shot, WEAPON_AIR);
 }
 
 void hit(int index, int damage, WeaponId weapon)
@@ -846,7 +811,7 @@ void hit(int index, int damage, WeaponId weapon)
 		hitBaby(index - INDEX_BABY_BASE, damage);
 		return;
 	}
-	if (g_boss.protectedEye || g_boss.invuln > 0)
+	if ((g_boss.protectedEye && !weaponsSaberThroughGuard()) || (g_boss.invuln > 0 && !weaponsSaberFollowup()))
 		return;
 
 	g_boss.hp = g_boss.hp > damage ? g_boss.hp - damage : 0;
@@ -863,7 +828,7 @@ void hit(int index, int damage, WeaponId weapon)
 		g_boss.eyePlaying = false;
 		g_boss.smokeInterval = 0;
 		g_boss.gunFrame = 0;
-		animPlay(g_boss.eye, S1B_EYE_DYING);
+		animPlay(g_boss.eye, weaponsApplyingSaberHit() ? S1B_EYE_DYING_SABER : S1B_EYE_DYING);
 		audioStopLoops();
 		setPhase(Phase::Dying);
 		return;

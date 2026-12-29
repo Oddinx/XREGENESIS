@@ -41,6 +41,7 @@ bool introBossLoad()
 
 void introBossExit()
 {
+	syncBodySolids(false);
 	drawFree();
 }
 
@@ -65,6 +66,7 @@ void introBossReset(bool past)
 	for (Truck& truck : s_trucks)
 		truck = {};
 	syncTruckSolids();
+	syncBodySolids(false);
 }
 
 bool introBossLocksControls()
@@ -74,6 +76,10 @@ bool introBossLocksControls()
 
 void introBossUpdate(Player& player, float dt, int activeCheckpoint)
 {
+	if (player.hp <= 0 && s_b.phase != Phase::Fight)
+		return;
+	// The boss queries stage collision during its own turn, with its body unbound.
+	syncBodySolids(false);
 	if (s_warn < WARNING_TICKS)
 	{
 		++s_warn;
@@ -102,9 +108,10 @@ void introBossUpdate(Player& player, float dt, int activeCheckpoint)
 				spawnBoss();
 			break;
 		case Phase::Fight:
-			fightTick(player, dt);
 			if (s_b.orbHp <= 0)
 				startDying();
+			else
+				fightTick(player, dt);
 			break;
 		case Phase::Dying:
 			updateDying();
@@ -112,6 +119,7 @@ void introBossUpdate(Player& player, float dt, int activeCheckpoint)
 		case Phase::Done:
 			break;
 	}
+	syncBodySolids(s_b.phase == Phase::Fight && s_b.orbHp > 0);
 }
 
 void introBossDamagePlayer(Player& player)
@@ -167,7 +175,8 @@ void introBossTraceBuster(BusterSweep& sweep)
 	sweep.test(x - 60.25f, y - 89.75f, x - 51.75f, y - 68.25f, BUSTER_INTRO_BOSS, 3, true);
 	sweep.test(x - 18.0f, y - 92.0f, x + 80.0f, y - 2.0f, BUSTER_INTRO_BOSS, 3, true);
 	sweep.test(x - 18.0f, y - 403.0f, x - 10.0f, y - 91.0f, BUSTER_INTRO_BOSS, 3, true);
-	sweep.test(x - 47.0f, y - 127.0f, x - 11.0f, y - 91.0f, BUSTER_INTRO_BOSS, 0, s_b.invuln > 0);
+	sweep.testBoss(x - 47.0f, y - 127.0f, x - 11.0f, y - 91.0f,
+	               BUSTER_INTRO_BOSS, 0, false, s_b.invuln > 0);
 	if (!s_b.gunDead[0])
 		sweep.test(x - 101.0f, y - 34.0f, x - 52.0f, y - 5.0f, BUSTER_INTRO_BOSS, 1, false);
 	if (!s_b.gunDead[1])
@@ -185,31 +194,29 @@ int introBossBusterHp(int slot)
 	return 0;
 }
 
-void introBossApplyBuster(int slot, int damage, WeaponId weapon)
+void introBossApplyBuster(int slot, int damage)
 {
-	/* No weakness is ported yet: the boss takes the damage the shot carries. */
-	(void)weapon;
-	const int amount = damage <= 2 ? (int)IB_LEMON_DAMAGE : damage <= 4 ? (int)IB_CHARGED1_DAMAGE
-	                                                                       : (int)IB_CHARGED2_DAMAGE;
 	audioPlaySfx(SFX_ENEMY_HIT);
 	if (slot == 0)
 	{
-		s_b.orbHp -= amount;
+		s_b.orbHp -= damage;
 		if (s_b.orbHp < 0)
 			s_b.orbHp = 0;
+		if (s_b.orbHp == 0)
+			syncBodySolids(false);
 		s_b.invuln = INVULN_TICKS;
 		cameraShake(3.0f);
 	}
 	else if (slot >= 4 && slot < 4 + MAX_TRUCKS)
 	{
 		Truck& truck = s_trucks[slot - 4];
-		truck.hp -= amount;
+		truck.hp -= damage;
 		truck.flash = 4;
 	}
 	else if (slot == 1 || slot == 2)
 	{
 		const int i = slot - 1;
-		s_b.gunHp[i] -= amount;
+		s_b.gunHp[i] -= damage;
 		s_b.gunFlash[i] = GUN_FLASH_TICKS;
 		if (s_b.gunHp[i] <= 0)
 		{

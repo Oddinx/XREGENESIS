@@ -304,8 +304,8 @@ WEAPON_LABEL_STYLES = {
 }
 
 
-def build_scene_labels(scene, *, anchor="mt", authored_fonts=False):
-    """Bake the label material and clipped colour bands onto the 3DS sprite atlas."""
+def build_scene_labels(scene, *, backdrop, anchor="mt", authored_fonts=False):
+    """Bake the scene's labels and clipped colour bands onto the 3DS sprite atlas."""
     exts, _, nodes = godot.parse(scene)
     resources = dict(sections(scene.read_text(encoding="utf-8")))
     if authored_fonts:
@@ -317,13 +317,16 @@ def build_scene_labels(scene, *, anchor="mt", authored_fonts=False):
                        ("Weapon", nodes["CanvasLayer/Weapon"].props["text"].strip('"'))):
         path = f"CanvasLayer/{name}"
         props = nodes[path].props
-        material_id = sub_id(props["material"])
-        body = resources[f'sub_resource type="ShaderMaterial" id="{material_id}"']
-        material = dict(re.findall(r"^shader_parameter/(\w+) = (.+)$", body, re.M))
-        front = particle_resource(resources, "GradientTexture2D", material["front_tex"])
-        gradient = particle_resource(resources, "Gradient", front["gradient"])
-        stops = particle_values(gradient["offsets"])
-        colors = particle_values(gradient["colors"])
+        stops, colors, depth = (0.0,), (1.0, 1.0, 1.0, 1.0), 0
+        if "material" in props:
+            material_id = sub_id(props["material"])
+            body = resources[f'sub_resource type="ShaderMaterial" id="{material_id}"']
+            material = dict(re.findall(r"^shader_parameter/(\w+) = (.+)$", body, re.M))
+            front = particle_resource(resources, "GradientTexture2D", material["front_tex"])
+            gradient = particle_resource(resources, "Gradient", front["gradient"])
+            stops = particle_values(gradient["offsets"])
+            colors = particle_values(gradient["colors"])
+            depth = round(-math.sin(float(material["angle"])) * float(material["thickness"]))
         font_size = int(props["theme_override_font_sizes/font_size"])
         spacing_top = 0
         if authored_fonts:
@@ -341,36 +344,50 @@ def build_scene_labels(scene, *, anchor="mt", authored_fonts=False):
             # Keep the caption on the reference's 8-pixel cells while using the scene's glyphs.
             left = (width - len(text) * font_size) // 2
             baseline = y - font.getbbox(text, mode="1", anchor="ls")[1]
-            for index, glyph in enumerate(text):
-                x = left + index * font_size + font_size // 2
-                draw.text((x, baseline), glyph, font=font, anchor="ms", fill=255)
+            runs = [((left + index * font_size + font_size // 2, baseline), glyph, "ms")
+                    for index, glyph in enumerate(text)]
         else:
             # Water anchors its glyphs at the line top, so both bands meet the face.
-            draw.text((width // 2, y), text, font=font, anchor="mt" if water_title else anchor, fill=255)
+            runs = [((width // 2, y), text, "mt" if water_title else anchor)]
+        for pos, value, alignment in runs:
+            draw.text(pos, value, font=font, anchor=alignment, fill=255)
 
         x0, y0, x1, y1 = mask.getbbox()
         face = particle_values(props["theme_override_colors/font_color"])
         shadow = particle_values(props["theme_override_colors/font_shadow_color"])
         sx = int(props["theme_override_constants/shadow_offset_x"])
         sy = int(props["theme_override_constants/shadow_offset_y"])
-        angle = float(material["angle"])
-        thickness = float(material["thickness"])
-        depth = round(-math.sin(angle) * thickness)
-
         result = Image.new("RGBA", mask.size)
         bounds = (0, 0, width, mask.height)
         shadow_mask = ImageChops.offset(mask, sx, sy)
         shadow_color = tuple(round(v * 255) for v in shadow)
         shadow_after_outline = water_title or authored_fonts
+        band_mask = mask
         outline_color = (14, 14, 25)
-        if water_title:
+        if "material" not in props:
+            outline_radius = int(props["theme_override_constants/outline_size"])
             *outline_rgb, opacity = particle_values(props["theme_override_colors/font_outline_color"])
-            # Preserve the blue hue of the translucent outline in the one-bit-alpha atlas.
+            # Match the translucent outline against the scene's sky in the RGBA5551 atlas.
             outline_color = tuple(round(base * (1 - opacity) + channel * 255 * opacity)
-                                  for base, channel in zip(outline_color, outline_rgb))
+                                  for base, channel in zip(backdrop, outline_rgb))
+            outline = Image.new("L", mask.size)
+            stroke = ImageDraw.Draw(outline)
+            stroke.fontmode = "1"
+            for pos, value, alignment in runs:
+                stroke.text(pos, value, font=font, anchor=alignment, fill=255, stroke_width=outline_radius)
+            # Clip the bars to the full Label, including its shadow and translucent outline.
+            shadow_alpha = shadow_mask.point(lambda alpha: round(alpha * shadow[3]))
+            outline_alpha = outline.point(lambda alpha: round(alpha * opacity))
+            band_mask = ImageChops.lighter(mask, ImageChops.lighter(shadow_alpha, outline_alpha))
+        else:
+            if water_title:
+                *outline_rgb, opacity = particle_values(props["theme_override_colors/font_outline_color"])
+                # Preserve the blue hue of the translucent outline in the one-bit-alpha atlas.
+                outline_color = tuple(round(base * (1 - opacity) + channel * 255 * opacity)
+                                      for base, channel in zip(outline_color, outline_rgb))
+            outline = mask.filter(ImageFilter.MaxFilter(3))
         if not shadow_after_outline:
             result.paste(shadow_color, bounds, shadow_mask)
-        outline = mask.filter(ImageFilter.MaxFilter(3))
         result.paste((*outline_color, 255), bounds, outline)
         for x in range(depth, 0, -1):
             result.paste((23, 24, 34, 255), bounds, ImageChops.offset(mask, x, 0))
@@ -397,7 +414,7 @@ def build_scene_labels(scene, *, anchor="mt", authored_fonts=False):
             x, y, right, bottom = (int(float(band[f"offset_{edge}"]))
                                    for edge in ("left", "top", "right", "bottom"))
             box = (x, y + pad, right, bottom + pad)
-            result.paste(tuple(round(v * 255) for v in particle_values(band["color"])), box, mask.crop(box))
+            result.paste(tuple(round(v * 255) for v in particle_values(band["color"])), box, band_mask.crop(box))
 
         crop = result.getbbox()
         labels.append((result.crop(crop), (crop[0], int(float(props["offset_top"])) + crop[1] - pad)))
@@ -417,8 +434,7 @@ def build_obtain(weapon, palette, tex3ds):
     for anim in x_anims:
         pieces.extend(frame["image"] for frame in anim["frames"])
     has_demo = weapon not in ("fire", "water")
-    scene_labels = weapon in ("fire", "desert", "train", "air", "water", "space")
-    has_labels = scene_labels or weapon in WEAPON_LABEL_STYLES
+    scene_labels = weapon not in WEAPON_LABEL_STYLES
     if has_demo:
         demo, bat_ticks = build_swamp_demo()
         pieces.extend(demo)
@@ -426,9 +442,9 @@ def build_obtain(weapon, palette, tex3ds):
         # Air uses the font ascender as the label anchor. This puts the glyphs
         # below the first ColorRect and aligns the second one with their middle.
         labels = build_scene_labels(scene, anchor="ma" if weapon in ("air", "water") else "mt",
-                                    authored_fonts=weapon == "fire")
+                                    authored_fonts=weapon in ("fire", "swamp"), backdrop=star.getpixel((0, 0))[:3])
         pieces.extend(image for image, _ in labels)
-    elif has_labels:
+    else:
         obtained_img, title_img = build_weapon_labels(*WEAPON_LABEL_STYLES[weapon])
         pieces.extend((obtained_img, title_img))
 
@@ -509,7 +525,7 @@ def build_obtain(weapon, palette, tex3ds):
     lines.append("")
     GENERATED.mkdir(parents=True, exist_ok=True)
     if has_demo:
-        bat_end = len(rects) - (2 if has_labels else 0)
+        bat_end = len(rects) - 2
         lines.extend([
             "static const WeaponObtainRect woPlatformRect = { %d, %d, %d, %d };" % rects[cursor],
             "static const WeaponObtainRect woBatRects[] = {",
@@ -518,9 +534,8 @@ def build_obtain(weapon, palette, tex3ds):
             "struct BatStep { int ticks; };",
             "constexpr BatStep WO_BAT_STEPS[] = { " + ", ".join(f"{{ {n} }}" for n in bat_ticks) + " };",
         ])
-    if has_labels:
-        lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
-        lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
+    lines.append("static const WeaponObtainRect woObtainedRect = { %d, %d, %d, %d };" % rects[-2])
+    lines.append("static const WeaponObtainRect woTitleRect = { %d, %d, %d, %d };" % rects[-1])
     if scene_labels:
         for label, (_, (x, y)) in zip(("OBTAINED", "TITLE"), labels):
             lines.extend([f"constexpr int WO_{label}_X = {x};", f"constexpr int WO_{label}_Y = {y};"])

@@ -21,17 +21,6 @@ ShotDef s_shots[SHOT_KIND_COUNT];
 int s_checkpoint;
 unsigned s_tick;
 
-// introEnemy::SMASHER_DEF forces dir = -1 in init; Sigma 2 spawns Smashers facing right (dir = 1).
-const EnemyDef SMASHER_DEF = [] {
-	EnemyDef def = introEnemy::SMASHER_DEF;
-	def.init = [](Enemy& e, const Player& player) {
-		const int dir = e.dir;
-		introEnemy::SMASHER_DEF.init(e, player);
-		e.dir = dir;
-	};
-	return def;
-}();
-
 bool spawnsEnabled()
 {
 	return s_checkpoint != SIGMA2_FINAL_CHECKPOINT;
@@ -52,14 +41,13 @@ const StageEnemySet SET = {
 	.shots = s_shots,
 	.armorFirst = true,
 	.hitFlashBlend = 0.6f,
-	.trainWeaponHits = true,
 };
 
 void bindDefs()
 {
 	s_defs[ENEMY_SPIKE_ROLLER] = &desert::enemies::SPIKE_ROLLER_DEF;
 	s_defs[ENEMY_PUSHER] = &introEnemy::PUSHER_DEF;
-	s_defs[ENEMY_SMASHER] = &SMASHER_DEF;
+	s_defs[ENEMY_SMASHER] = &introEnemy::SMASHER_DEF;
 	s_defs[ENEMY_FROST_HOGANMER] = &snow::enemies::FROST_HOGANMER_DEF;
 	s_defs[ENEMY_SPIKY] = &introEnemy::SPIKY_DEF;
 	s_defs[ENEMY_AIR_CANNON] = &air::enemies::AIR_CANNON_DEF;

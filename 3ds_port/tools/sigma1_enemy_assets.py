@@ -1,7 +1,7 @@
-"""Export Sigma 1 enemy spawn markers and the RAM atlas for Caterkiller & ExplodingPlatform."""
+"""Export Sigma 1 enemy spawn markers and stage-specific sprites."""
 
 import re
-from PIL import Image
+from PIL import Image, ImageOps
 
 import audit_godot_stage as godot
 import make_stage_assets as stage
@@ -14,6 +14,7 @@ from sprite_lighting import bake_sprite_frames, scene_light
 
 RES = stage.RESOURCES
 AMBIENT_LEVEL = 0.4
+HEAD_BANGER = "scenes/Enemies/head_banger.tscn"
 CATERKILLER = "scenes/Enemies/caterkiller.tscn"
 KILLER_SHOT = "scenes/FX/killer_shot.tscn"
 EXPLODING_PLATFORM = "scenes/Objects/exploding_platform.tscn"
@@ -119,7 +120,48 @@ constexpr EnemySpawn sigma1EnemySpawns[] = {{
     print(f"Sigma 1 enemy spawns: {len(spawns)} markers (skip CP7 indices {cp7_indices})")
 
 
-def export_enemy_art(tex3ds, write_header):
+def export_caterkiller_lighting(atlas, steps, anims, ambient):
+    exts, _, nodes = godot.parse(RES / CATERKILLER)
+    body, eye = "AnimatedSprite2D", "AnimatedSprite2D/Eye"
+    sprite_for_rect = {
+        rect: (eye if name.startswith("CATER_EYE_") else body)
+        for name, start, count, _ in anims if name.startswith("CATER_")
+        for rect, *_ in steps[start:start + count]
+    }
+    lights = [scene_light(RES, exts, nodes, name, energy_offset=AMBIENT_LEVEL)
+              for name in ("SelfLight", "GlowLight")]
+    origins = [godot.world_pos(nodes[sprite], nodes) for sprite in (body, eye)]
+    # caterkiller.gd _ready() positions the mirrored body, eye and lights individually.
+    flipped_body_x = 11
+    flipped_eye_x = flipped_body_x - 5
+    flipped = [(flipped_body_x, origins[0][1]), (flipped_eye_x, origins[1][1])]
+    flipped_lights = [(mask, (x, y), sample)
+                      for (mask, (_, y), sample), x in zip(lights, (7, 8))]
+    rect_count = max(sprite_for_rect) + 1
+    lit_by_facing = []
+    for mirror, positions, profiles in ((False, origins, lights), (True, flipped, flipped_lights)):
+        lit = [-1] * rect_count
+        for rect, sprite in sprite_for_rect.items():
+            frame = atlas.images[rect]
+            if mirror:
+                frame = ImageOps.mirror(frame)
+            lit[rect] = atlas.add(next(bake_sprite_frames(
+                [frame], nodes, sprite, profiles, ambient_energy=ambient,
+                origin=positions[1 if sprite == eye else 0],
+            )))
+        lit_by_facing.append(row(map(str, lit)))
+    positions = [row(cpp_float(value) for point in facing for value in point)
+                 for facing in (origins, flipped)]
+    return f"""constexpr float caterkillerOrigins[][4] = {{
+{rows(positions)}
+}};
+constexpr int caterkillerLitRects[][{rect_count}] = {{
+{rows(lit_by_facing)}
+}};
+"""
+
+
+def export_enemy_art(tex3ds, nodes, write_header):
     atlas = BossAtlas(256, 256)
     clips = {
         CATERKILLER: {
@@ -141,7 +183,8 @@ def export_enemy_art(tex3ds, write_header):
         },
     }
     steps, anims = pack_animations(atlas, clips, ticks_per_second=60, cumulative_timing=clips)
-
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    cater_lighting = export_caterkiller_lighting(atlas, steps, anims, ambient)
     # Lit frames for ExplodingPlatform body (SelfLight + GlowLight + ambient_level).
     ep_exts, _, ep_base = godot.parse(RES / EXPLODING_PLATFORM)
     ep_lights = [scene_light(RES, ep_exts, ep_base, name, energy_offset=AMBIENT_LEVEL)
@@ -166,7 +209,8 @@ def export_enemy_art(tex3ds, write_header):
         with Image.open(RES / f"assets/sprites/Objects/ExplodingPlatform/ExplodingPlatformBrokenPart{idx}.png") as im:
             ep_debris.append(row(map(str, (atlas.add(im.convert("RGBA")), 0, 0, d))))
 
-    atlas.layout(bounds=(atlas.image.width - 1, atlas.image.height - 1))
+    # Odd-sized projectile frames can sample an adjacent texel at a subpixel edge.
+    atlas.layout(bounds=atlas.image.size, padding=1)
     width = pow2(max(x + w + 1 for x, _, w, _ in atlas.rects))
     height = pow2(max(y + h + 1 for _, y, _, h in atlas.rects))
     assert width <= atlas.image.width and height <= atlas.image.height
@@ -188,7 +232,7 @@ constexpr ArtStep steps[] = {{
 constexpr ArtClip clips[] = {{
 {rows(row(map(str, clip[1:])) for clip in anims)}
 }};
-{"".join(lit_tables)}constexpr DebrisPart caterkillerDebris[] = {{
+{cater_lighting}{"".join(lit_tables)}constexpr DebrisPart caterkillerDebris[] = {{
 {rows(cater_debris)}
 }};
 constexpr DebrisPart explodingPlatformDebris[] = {{
@@ -199,6 +243,56 @@ constexpr DebrisPart explodingPlatformDebris[] = {{
           f"({width * height * 2 // 1024} KiB in RAM)")
 
 
+def export_head_banger_lighting(tex3ds, nodes, write_header):
+    ambient = float(nodes["AmbientLight"].props["energy"])
+    _, _, sigma3 = godot.parse(RES / "scenes/Levels/sigma3_level.tscn")
+    assert float(sigma3["AmbientLight"].props["energy"]) == ambient
+    exts, _, enemy = godot.parse(RES / HEAD_BANGER)
+    origin = godot.world_pos(enemy["AnimatedSprite2D"], enemy)
+    # Both EnemyBase and HeadBanger apply the fortress entry energy.
+    self_light, glow = [scene_light(RES, exts, enemy, name, energy_offset=2 * AMBIENT_LEVEL)
+                        for name in ("SelfLight", "GlowLight")]
+    glow_mask, (glow_x, glow_y), glow_sample = glow
+    atlas = BossAtlas(256, 256)
+    steps, clips = [], []
+    for facing in ("LEFT", "RIGHT"):
+        mirror = facing == "RIGHT"
+        lights = (self_light, (glow_mask, (-glow_x if mirror else glow_x, glow_y), glow_sample))
+
+        def light_frame(_path, _clip, _index, frame):
+            if mirror:
+                frame = ImageOps.mirror(frame)
+            return next(bake_sprite_frames([frame], enemy, "AnimatedSprite2D", lights,
+                                           ambient_energy=ambient))
+
+        poses = {name: f"LIT_{name.upper()}_{facing}" for name in ("idle", "shoot")}
+        facing_steps, facing_clips = pack_animations(
+            atlas, {HEAD_BANGER: poses}, trim=True, cumulative_timing=(HEAD_BANGER,), transform=light_frame,
+        )
+        clips.extend((clip, start + len(steps)) for clip, start, _, _ in facing_clips)
+        steps.extend((rect, center_x2, center_y2) for rect, _, center_x2, center_y2 in facing_steps)
+
+    atlas.layout(bounds=(atlas.image.width - 1, atlas.image.height - 1))
+    assert all(0 <= x < x + w < atlas.image.width and 0 <= y < y + h < atlas.image.height
+               for x, y, w, h in atlas.rects)
+    export_texture(tex3ds, "sigma_head_banger", atlas.image)
+    write_header("head_banger_lighting", f"""constexpr float HEAD_BANGER_SPRITE_X = {cpp_float(origin[0])};
+constexpr float HEAD_BANGER_SPRITE_Y = {cpp_float(origin[1])};
+struct LitHeadBangerRect {{ int x, y, w, h; }};
+struct LitHeadBangerStep {{ int rect, centerX2, centerY2; }};
+enum LitHeadBangerClip {{
+{rows(f"{name} = {start}" for name, start in clips)}
+}};
+constexpr LitHeadBangerRect litHeadBangerRects[] = {{
+{table_rows(atlas.rects)}
+}};
+constexpr LitHeadBangerStep litHeadBangerSteps[] = {{
+{table_rows(steps)}
+}};
+""")
+
+
 def export_enemies(tex3ds, nodes, write_header):
     export_spawns(nodes, write_header)
-    export_enemy_art(tex3ds, write_header)
+    export_enemy_art(tex3ds, nodes, write_header)
+    export_head_banger_lighting(tex3ds, nodes, write_header)
